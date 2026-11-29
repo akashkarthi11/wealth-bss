@@ -34,6 +34,16 @@ public class WealthAccountBalanceDaoImple extends WealthBaseDaoImple implements 
 	}
 
 	@Override
+	public List<WealthAccountBalanceEntity> findMovementsByUser(PaginationDto paginationDto) {
+		String methodName = "findMovementsByUser";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		List<WealthAccountBalanceEntity> rows = jdbcTemplate.query(QueryConstants.FIND_BALANCE_MOVEMENTS_BY_USER,
+				new BeanPropertyRowMapper<>(WealthAccountBalanceEntity.class), paginationDto.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + rows.size());
+		return rows;
+	}
+
+	@Override
 	public List<WealthAccountBalanceEntity> findHistory(PaginationDto paginationDto) {
 		String methodName = "findHistory";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);

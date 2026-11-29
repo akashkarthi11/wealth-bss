@@ -24,6 +24,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.config.RedisEndpoint;
+import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusEventService;
 import com.wealth.common.model.dto.CachedValueDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
@@ -278,6 +279,18 @@ class NexusReadServiceImpleTest {
 		RequestHeaderUtil.setUserId(OTHER);
 		nexus.remember("summary", "a", TTL, LIST, this::loadList);
 		assertEquals(3, loads.get(), "another user never sees this user's copy");
+	}
+
+	@Test
+	void changingTheTransactionsAlsoDropsTheAccountsOverviewBuiltFromThem() {
+		nexus.read(WealthServiceConstants.NEXUS_READ_ACCOUNTS, String.class, this::load);
+		nexus.read(WealthServiceConstants.NEXUS_READ_ACCOUNTS, String.class, this::load);
+		assertEquals(1, loads.get(), "the second read comes from the cache");
+
+		nexus.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, USER);
+		nexus.read(WealthServiceConstants.NEXUS_READ_ACCOUNTS, String.class, this::load);
+
+		assertEquals(2, loads.get(), "the balances are built again after a transaction changed");
 	}
 
 	@Test

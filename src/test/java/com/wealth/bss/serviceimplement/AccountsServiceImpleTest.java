@@ -39,6 +39,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.AccountIdRequestDto;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
+import com.wealth.common.model.dto.account.AccountDto;
 import com.wealth.common.model.dto.account.AccountDetailDto;
 import com.wealth.common.model.dto.account.FdTermsDto;
 import com.wealth.common.model.dto.account.AccountSplitDto;
@@ -225,6 +226,28 @@ class AccountsServiceImpleTest {
 		assertEquals(0, BigDecimal.ZERO.compareTo(overview.getTotals().getCasa()));
 		assertEquals(0, new BigDecimal("50").compareTo(overview.getBanks().get(0).getAccounts().get(0).getBalance()));
 		assertEquals(2, overview.getBanks().size());
+	}
+
+	@Test
+	void transactionsAfterTheLatestBalanceMoveTheBalanceShownAndMarkItAnEstimate() {
+		when(accounts.findByUser(any())).thenReturn(List.of(account("a1", "Atom", "savings", "INR", "active"), account("a2", "Atom", "savings", "INR", "active"),
+				account("a3", "HDFC", "card", "INR", "active"), account("a4", "Atom", "savings", "INR", "active")));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(balance("a1", "1000", "verified"), balance("a2", "70", "pending_reconciliation"), balance("a3", "300", "verified"),
+				balance("a4", "500", "verified")));
+		when(balances.findMovementsByUser(any())).thenReturn(List.of(balance("a1", "-250", "move"), balance("a2", "10", "move"), balance("a3", "40", "move"), balance("a4", "0", "move"),
+				balance("gone", "5", "move")));
+
+		AccountsOverviewDto overview = service.overview();
+
+		var byId = overview.getBanks().stream().flatMap(bank -> bank.getAccounts().stream()).collect(java.util.stream.Collectors.toMap(AccountDto::getId, a -> a));
+		assertEquals(0, new BigDecimal("750").compareTo(byId.get("a1").getBalance()), "money out of a bank account lowers it");
+		assertEquals("estimated", byId.get("a1").getBalanceStatus());
+		assertEquals(0, new BigDecimal("70").compareTo(byId.get("a2").getBalance()), "a balance waiting for reconciliation is left alone");
+		assertEquals("pending_reconciliation", byId.get("a2").getBalanceStatus());
+		assertEquals(0, new BigDecimal("340").compareTo(byId.get("a3").getBalance()), "spending on a card raises what is owed");
+		assertEquals("verified", byId.get("a4").getBalanceStatus(), "no move leaves the evidence status as it was");
+		assertEquals(0, new BigDecimal("1250").compareTo(overview.getTotals().getCasa()));
+		assertEquals(0, new BigDecimal("340").compareTo(overview.getTotals().getLiability()));
 	}
 
 	@Test

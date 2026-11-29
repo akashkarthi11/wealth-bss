@@ -103,6 +103,14 @@ public class AccountsServiceImple implements IfAccountsService {
 		for (WealthAccountBalanceEntity balance : wealthAccountBalanceDao.findLatestByUser(paginationDto)) {
 			latest.put(balance.getAccountId(), balance);
 		}
+		// Every transaction dated after the latest balance moves the balance shown; the balance itself is never written, so a delete or a dismissal moves it back (rules 13).
+		for (WealthAccountBalanceEntity move : wealthAccountBalanceDao.findMovementsByUser(paginationDto)) {
+			WealthAccountBalanceEntity base = latest.get(move.getAccountId());
+			if (base != null && move.getBalance() != null && move.getBalance().signum() != 0 && !WealthServiceConstants.BALANCE_PENDING_RECONCILIATION.equals(base.getStatus())) {
+				base.setBalance(base.getBalance().add(move.getBalance()));
+				base.setStatus(WealthServiceConstants.BALANCE_ESTIMATED);
+			}
+		}
 		Map<String, WealthAccountBalanceEntity> held = holdingValues(paginationDto);
 		Map<String, BankDto> banks = new LinkedHashMap<>();
 		AccountTotalsDto totals = emptyTotals();

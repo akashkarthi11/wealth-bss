@@ -10,6 +10,9 @@ public interface IfWealthAccountBalanceDao {
 	// userId is the caller; the latest balance of each of that user's accounts that has one.
 	List<WealthAccountBalanceEntity> findLatestByUser(PaginationDto paginationDto);
 
+	// Per account, the net move of the transactions dated after its latest balance (in the balance field).
+	List<WealthAccountBalanceEntity> findMovementsByUser(PaginationDto paginationDto);
+
 	// userId and id (the account); newest first, rejected rows left out, pageSize rows (30 when 0).
 	List<WealthAccountBalanceEntity> findHistory(PaginationDto paginationDto);
 

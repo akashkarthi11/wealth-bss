@@ -106,6 +106,10 @@ public class NexusReadServiceImple implements IfNexusReadService {
 	public void evict(String name, String userId) {
 		if (userId != null) {
 			cache.remove(key(name, userId));
+			// the balances shown are built from the user's transactions, so a change to them drops the accounts overview too
+			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name)) {
+				cache.remove(key(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId));
+			}
 			// the remembered variants of this user are found through a version: a new one leaves the old copies unread until they expire
 			try {
 				cache.put(versionKey(name, userId), String.valueOf(clock.getAsLong()), Duration.ofDays(WealthServiceConstants.NEXUS_MEMO_VERSION_DAYS));

@@ -70,6 +70,14 @@ public final class QueryConstants {
 	public static final String FIND_LATEST_BALANCES_BY_USER = "SELECT B.ACCOUNT_ID, B.AS_OF, B.BALANCE, B.STATUS, B.NOTE FROM " + WEALTH_V_LATEST_BALANCES + " B JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.ID = B.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID)";
 
+	// The net move of each balance account's transactions dated after its latest balance day (rules 13): income adds and money out subtracts on a bank account, spending adds to a card or loan.
+	// A duplicate or dismissed entry is left out, and a transfer has no counter account here, so it moves nothing.
+	public static final String FIND_BALANCE_MOVEMENTS_BY_USER = "SELECT T.ACCOUNT_ID, SUM(CASE WHEN S.CATEGORY = 'CASA' THEN CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT "
+			+ "WHEN 'investment' THEN -T.AMOUNT WHEN 'liability' THEN -T.AMOUNT ELSE 0 END WHEN S.CATEGORY = 'LIABILITY' AND T.KIND = 'expense' THEN T.AMOUNT ELSE 0 END) AS BALANCE "
+			+ "FROM WEALTH_TRANSACTIONS T JOIN " + WEALTH_ACCOUNTS + " A ON A.ID = T.ACCOUNT_ID JOIN " + WEALTH_ACCOUNT_SUBTYPES + " S ON S.CODE = A.SUBTYPE_CODE JOIN " + WEALTH_V_LATEST_BALANCES
+			+ " B ON B.ACCOUNT_ID = T.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND S.VALUATION = 'balance' AND A.CURRENCY = 'INR' AND T.DUPLICATE_OF IS NULL "
+			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.OCCURRED_ON > CAST(B.AS_OF AT TIME ZONE 'Asia/Kolkata' AS DATE) GROUP BY T.ACCOUNT_ID";
+
 	public static final String FIND_BALANCE_HISTORY = "SELECT B.ACCOUNT_ID, B.AS_OF, B.BALANCE, B.STATUS, B.NOTE, B.ENTERED_BY, B.CONFIRMED_AT, B.REJECTED_AT, B.REJECTED_REASON FROM "
 			+ WEALTH_ACCOUNT_BALANCES + " B JOIN " + WEALTH_ACCOUNTS + " A ON A.ID = B.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND B.ACCOUNT_ID = CAST(? AS UUID) "
 			+ "AND B.REJECTED_AT IS NULL ORDER BY B.AS_OF DESC LIMIT ?";

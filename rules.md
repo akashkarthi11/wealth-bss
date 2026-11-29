@@ -119,6 +119,15 @@ Owner rule, 2026-11-28. Measured from the laptop: one Redis or Neon round trip i
 - **Screens:** load one data set once per page and share it with every component (do not call `accounts/list` from each one); load independent data in parallel; show the data already held first and refresh quietly; page long lists.
 - **Measure** with the BSS log line `API END ... Time=` and the API usage screen. Over 300 ms warm is slow and needs a reason in the change.
 
+
+### 13. The balance shown: the latest evidence plus the transactions after it
+Owner rule, 2026-11-29. It replaces "a transaction never changes a balance" for what is **shown**; what is **stored** is unchanged.
+- A balance row is never written because a transaction was saved, accepted, deleted or dismissed. Balance rows still come only from bank evidence (verified, reported, pending reconciliation).
+- The balance shown for an account is its latest balance plus the net move of its transactions dated after that balance's day (India time), marked **Estimate**. A newer balance replaces the estimate, so nothing is counted twice, and a delete or a dismissal moves the balance back by itself.
+- **Counted:** every saved transaction on the account, including one waiting for review. **Not counted:** a duplicate or dismissed one, a foreign-currency account, an account with no balance yet, a balance waiting for reconciliation, and a broker account (valued by its holdings).
+- **Bank account:** income adds; expense, investment and loan payment subtract. A transfer moves nothing, because the row names only one account. **Card or loan account:** spending adds to what is owed; every other kind moves nothing.
+- One query does it (`FIND_BALANCE_MOVEMENTS_BY_USER`, applied in the accounts overview). A change to the user's transactions drops the cached accounts overview (rule 10), so the balance changes at once.
+
 ## wealth-bss rules
 - The BSS owns business rules, database access, jobs and provider calls. It is reached only from the BFF.
 - Base path `/wealth-service/api/v1/<module>/<action>`. The `-service` marker is already in the base, so module names carry no suffix.
