@@ -17,8 +17,8 @@ public final class SmsAlertParser {
 	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure) {
 	}
 
-	// The sender name (VM-HDFCBK-S, AX-SLICEB-S, HDFCBK ...) holds one of these letters; the right side is the bank name used on accounts.
-	private static final List<String[]> BANKS = List.of(new String[] { "HDFC", "HDFC" }, new String[] { "SLICE", "slice" });
+	// The sender name (VM-HDFCBK-S, AX-SLICEB-S, JX-SLCBNK-S, JM-UNTBNK-S ...) holds one of these letters; the right side is the bank name used on accounts.
+	private static final List<String[]> BANKS = List.of(new String[] { "HDFC", "HDFC" }, new String[] { "SLICE", "slice" }, new String[] { "SLCBNK", "slice" }, new String[] { "UNTBNK", "Unity Bank" });
 
 	private static final Pattern NOT_A_TRANSACTION = Pattern.compile("\\botp\\b|one[- ]time|verification|will be debited|has been requested|requested|e-?mandate|auto-?pay|reminder|payment due|is due|due (?:on|by|date)",
 			Pattern.CASE_INSENSITIVE);

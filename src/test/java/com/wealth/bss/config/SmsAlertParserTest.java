@@ -65,6 +65,39 @@ class SmsAlertParserTest {
 	}
 
 	@Test
+	void sliceCreditCardSpendFromTheRealSender() {
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JX-SLCBNK-S", "Rs. 1,597 spent on your credit card xx6136 at Ixigo on 28-Nov-26 (UPI Ref: 928866124876). Not you? Call 080-4832-9999 - slice", DAY);
+		assertNotNull(alert);
+		assertEquals("slice", alert.bank());
+		assertEquals(new BigDecimal("1597"), alert.amount());
+		assertEquals("6136", alert.lastDigits());
+		assertEquals("2026-11-28", alert.date());
+		assertEquals("Ixigo", alert.party());
+		assertTrue(alert.sure());
+	}
+
+	@Test
+	void sliceOwnTransferBetweenItsAccountsIsNotRead() {
+		assertNull(SmsAlertParser.parse("JX-SLCBNK-S", "You transferred Rs. 8,142 from Rent to slice xx3731 savings successfully. For queries, call 080-4832-9999 - slice", DAY));
+	}
+
+	@Test
+	void unityBankDebitAndCreditWithNoDateGoToReview() {
+		SmsAlertParser.Alert debit = SmsAlertParser.parse("JM-UNTBNK-S", "Dear Customer, your account XXXXXXXXX4284 has been Debited with Rs. 370.80 by Transfer. Available Balance: Rs. 279.85. Unity Bank.", DAY);
+		assertNotNull(debit);
+		assertEquals("Unity Bank", debit.bank());
+		assertEquals("expense", debit.kind());
+		assertEquals(new BigDecimal("370.80"), debit.amount());
+		assertEquals("4284", debit.lastDigits());
+		assertEquals("2026-11-28", debit.date());
+		assertFalse(debit.sure());
+		SmsAlertParser.Alert credit = SmsAlertParser.parse("JM-UNTBNK-S", "Dear Customer, your account XXXXXXXXX4284 has been Credited with Rs. 100.00 by Transfer. Available Balance: Rs. 600.00. Unity Bank.", DAY);
+		assertNotNull(credit);
+		assertEquals("income", credit.kind());
+		assertEquals(new BigDecimal("100.00"), credit.amount());
+	}
+
+	@Test
 	void aMissingDetailMakesItUnsureNotLost() {
 		// no last digits and no date in the text: still a transaction, dated the day it arrived, but held for review
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("VM-HDFCBK-S", "Rs.99.00 debited via UPI to TEA STALL", DAY);
