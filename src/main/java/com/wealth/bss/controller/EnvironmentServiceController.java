@@ -12,6 +12,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 @RestController
@@ -25,6 +26,24 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public EnvironmentServiceController(IfEnvironmentService environmentService, ApiResponseTemplate responseTemplate) {
 		this.environmentService = environmentService;
 		this.responseTemplate = responseTemplate;
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsGet() throws KarthiException {
+		LOGGER.info("Entering gmailJobsGet");
+		return responseTemplate.apires(environmentService.gmailJobsGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsUpdate(GmailJobSettingsDto request) throws KarthiException {
+		LOGGER.info("Entering gmailJobsUpdate");
+		return responseTemplate.apires(environmentService.gmailJobsUpdate(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsReset() throws KarthiException {
+		LOGGER.info("Entering gmailJobsReset");
+		return responseTemplate.apires(environmentService.gmailJobsReset(), BaseError.Success);
 	}
 
 	@Override

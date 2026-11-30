@@ -17,6 +17,7 @@ import com.wealth.bss.common.model.dao.IfWealthSettingDao;
 import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // The table wealth_settings is the source of truth for Redis, Kafka and the two service addresses. When the BSS boots it picks Redis and Kafka from
@@ -34,8 +35,10 @@ public class EnvironmentSettings {
 	private final RedisEndpoint redis;
 	private final KafkaEndpoint kafka;
 	private final JobSettings jobs;
+	private final GmailJobSettings gmailJobs;
 
-	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs) {
+	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs) {
+		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
 		this.redis = redis;
@@ -52,6 +55,7 @@ public class EnvironmentSettings {
 			pickKafka(find(rows, WealthServiceConstants.SETTING_KAFKA));
 			LOGGER.info("Environment settings picked from wealth_settings");
 			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
+			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -73,6 +77,45 @@ public class EnvironmentSettings {
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// Same as the Angel One job settings: on their own, so a missing migration or a row that is not valid leaves the deployed defaults in use.
+	private void pickGmailJobs(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_GMAIL, gmailJobsJson(GmailJobSettings.defaults()), null, null)));
+				return;
+			}
+			GmailJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), GmailJobSettingsDto.class);
+			GmailJobSettings.Values values = new GmailJobSettings.Values(saved.isEnabled(), saved.getDefaultMinutes(), saved.getMinutes());
+			if (GmailJobSettings.valid(values)) {
+				gmailJobs.set(values);
+			} else {
+				LOGGER.warn("The saved Gmail job settings are not valid; the deployed ones are used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The Gmail job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveGmailJobs(GmailJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_GMAIL, gmailJobsJson(values), null, null));
+	}
+
+	public void resetGmailJobs() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_GMAIL, gmailJobsJson(GmailJobSettings.defaults()), null, null));
+	}
+
+	private static String gmailJobsJson(GmailJobSettings.Values values) {
+		GmailJobSettingsDto dto = new GmailJobSettingsDto();
+		dto.setEnabled(values.enabled());
+		dto.setDefaultMinutes(values.defaultMinutes());
+		dto.setMinutes(values.minutes());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The Gmail job settings could not be written", e);
 		}
 	}
 

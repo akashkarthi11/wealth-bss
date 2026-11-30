@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // Admin only. Not public: the interceptor needs a valid token, and the service checks the role.
@@ -63,6 +64,15 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_JOBS_RESET)
 	ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsReset() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_GMAIL_JOBS_GET)
+	ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_GMAIL_JOBS_UPDATE)
+	ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsUpdate(@RequestBody GmailJobSettingsDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_GMAIL_JOBS_RESET)
+	ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsReset() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_SIGNUP_GET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> signupGet() throws KarthiException;

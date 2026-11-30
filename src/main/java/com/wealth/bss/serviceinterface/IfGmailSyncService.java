@@ -12,4 +12,8 @@ public interface IfGmailSyncService {
 
 	// Where the caller's read is: idle before the first one.
 	GmailSyncStatusDto status();
+
+	// Service to service: the BFF calls this once a minute with the shared service key. Starts a background read (alerts and statements) for every user with the timed read on whose interval has
+	// passed since their last read began and who has none running. Nothing while an admin has the job off. Returns how many were started. SERVICE_KEY_REJECTED without the key.
+	int startDue(String serviceKey);
 }

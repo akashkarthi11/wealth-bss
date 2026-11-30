@@ -34,6 +34,7 @@ class EnvironmentServiceImpleTest {
 	private PostgresEndpoint postgres;
 	private EnvironmentSettings settings;
 	private JobSettings jobs;
+	private com.wealth.bss.config.GmailJobSettings gmailJobs;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -44,7 +45,8 @@ class EnvironmentServiceImpleTest {
 		postgres = mock(PostgresEndpoint.class);
 		settings = mock(EnvironmentSettings.class);
 		jobs = new JobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, "the-service-key", "deployed-code");
+		gmailJobs = new com.wealth.bss.config.GmailJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -120,6 +122,56 @@ class EnvironmentServiceImpleTest {
 		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveJobs(any());
 		assertThrows(IllegalStateException.class, () -> service.jobsUpdate(jobRequest(false, 10, java.util.List.of(1, 5, 10, 15, 30, 60), 3, 30)));
 		assertTrue(jobs.current().enabled(), "not saved, so not used");
+	}
+
+	private com.wealth.common.model.dto.admin.GmailJobSettingsDto gmailRequest(boolean enabled, int defaultMinutes, java.util.List<Integer> minutes) {
+		com.wealth.common.model.dto.admin.GmailJobSettingsDto r = new com.wealth.common.model.dto.admin.GmailJobSettingsDto();
+		r.setEnabled(enabled);
+		r.setDefaultMinutes(defaultMinutes);
+		r.setMinutes(minutes);
+		return r;
+	}
+
+	@Test
+	void theGmailJobSettingsStartAtTheDefaultsAndAnUpdateIsSavedBeforeItIsUsedThenReset() {
+		var now = service.gmailJobsGet();
+		assertTrue(now.isEnabled() && !now.isCustomised());
+		assertEquals(15, now.getDefaultMinutes());
+		assertEquals(java.util.List.of(5, 15, 30, 60), now.getMinutes());
+
+		var changed = service.gmailJobsUpdate(gmailRequest(false, 30, java.util.List.of(30, 60)));
+		verify(settings).saveGmailJobs(new com.wealth.bss.config.GmailJobSettings.Values(false, 30, java.util.List.of(30, 60)));
+		assertTrue(!changed.isEnabled() && changed.isCustomised());
+		assertEquals(java.util.List.of(30, 60), gmailJobs.current().minutes());
+
+		var back = service.gmailJobsReset();
+		verify(settings).resetGmailJobs();
+		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	@Test
+	void aGmailJobSettingThatIsNotUsableIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(null)));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 15, null))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 15, java.util.List.of()))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 10, java.util.List.of(10, 15)))), "10 is not a supported interval");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 5, java.util.List.of(15, 30)))), "the default must be allowed");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 5, java.util.List.of(5, 5)))), "no repeats");
+		verify(settings, never()).saveGmailJobs(any());
+		assertEquals(com.wealth.bss.config.GmailJobSettings.defaults(), gmailJobs.current());
+	}
+
+	@Test
+	void theGmailJobSettingsAreForAnAdminOnlyAndAFailedSaveChangesNothing() {
+		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveGmailJobs(any());
+		assertThrows(IllegalStateException.class, () -> service.gmailJobsUpdate(gmailRequest(false, 15, java.util.List.of(5, 15, 30, 60))));
+		assertTrue(gmailJobs.current().enabled(), "not saved, so not used");
+
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::gmailJobsGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 15, java.util.List.of(5, 15, 30, 60)))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::gmailJobsReset));
+		verify(settings, never()).resetGmailJobs();
 	}
 
 	@Test
@@ -372,7 +424,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

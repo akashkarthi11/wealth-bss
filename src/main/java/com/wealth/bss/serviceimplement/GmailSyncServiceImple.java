@@ -1,5 +1,11 @@
 package com.wealth.bss.serviceimplement;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -9,6 +15,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,7 +23,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.entity.WealthUserSyncEntity;
+import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfApiUsageService;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.nexus.service.IfNexusEventService;
 import com.wealth.bss.serviceinterface.IfGmailService;
 import com.wealth.bss.serviceinterface.IfGmailSyncService;
@@ -47,13 +57,26 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 	private final Executor workers;
 	private final ScheduledExecutorService beat;
 	private final long[] retryPausesMillis;
+	private final IfNexusCacheService nexusCache;
+	private final IfApiUsageService usage;
+	private final GmailJobSettings jobs;
+	private final Clock clock;
+	private final String serviceKey;
 
 	@Autowired
-	public GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events) {
-		this(userDao, gmail, events, Executors.newFixedThreadPool(WealthServiceConstants.SYNC_WORKERS, daemon("gmail-sync")), Executors.newSingleThreadScheduledExecutor(daemon("gmail-sync-beat")), java.util.Arrays.stream(WealthServiceConstants.SYNC_RETRY_PAUSE_SECONDS).mapToLong(seconds -> seconds * 1000L).toArray());
+	public GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, IfNexusCacheService nexusCache, IfApiUsageService usage, GmailJobSettings jobs,
+			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(userDao, gmail, events, Executors.newFixedThreadPool(WealthServiceConstants.SYNC_WORKERS, daemon("gmail-sync")), Executors.newSingleThreadScheduledExecutor(daemon("gmail-sync-beat")), java.util.Arrays.stream(WealthServiceConstants.SYNC_RETRY_PAUSE_SECONDS).mapToLong(seconds -> seconds * 1000L).toArray(),
+				nexusCache, usage, jobs, Clock.systemUTC(), serviceKey);
 	}
 
-	GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, Executor workers, ScheduledExecutorService beat, long[] retryPausesMillis) {
+	GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, Executor workers, ScheduledExecutorService beat, long[] retryPausesMillis,
+			IfNexusCacheService nexusCache, IfApiUsageService usage, GmailJobSettings jobs, Clock clock, String serviceKey) {
+		this.nexusCache = nexusCache;
+		this.usage = usage;
+		this.jobs = jobs;
+		this.clock = clock;
+		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.userDao = userDao;
 		this.gmail = gmail;
 		this.events = events;
@@ -83,14 +106,60 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 		if (userDao.find(userId, WealthServiceConstants.GMAIL_USER) == null) {
 			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
-		if (userDao.claimSync(userId, WealthServiceConstants.GMAIL_USER, kind, WealthServiceConstants.SYNC_STALE_SECONDS)) {
-			ObjectNode payload = MAPPER.createObjectNode().put(KEY_USER, userId).put(KEY_KIND, kind);
-			if (!events.publishGmailSync(userId, payload.toString())) {
-				workers.execute(() -> run(userId, kind));
-			}
-		}
+		begin(userId, kind);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return status();
+	}
+
+	// Takes the user's read and hands it to Kafka, or to a worker when Kafka is off or down. False when one is already in progress.
+	private boolean begin(String userId, String kind) {
+		if (!userDao.claimSync(userId, WealthServiceConstants.GMAIL_USER, kind, WealthServiceConstants.SYNC_STALE_SECONDS)) {
+			return false;
+		}
+		ObjectNode payload = MAPPER.createObjectNode().put(KEY_USER, userId).put(KEY_KIND, kind);
+		if (!events.publishGmailSync(userId, payload.toString())) {
+			workers.execute(() -> run(userId, kind));
+		}
+		return true;
+	}
+
+	// The BFF calls this once a minute with the service key. Starts a read of alerts and statements for every user with the timed read on whose own interval has passed since their last read
+	// began (a manual one counts) and who has none in progress. The reads run in the background, so this returns at once. Nothing happens while an admin has the job off. The nexus lock
+	// (Redis, or internal when Redis is down) keeps a second instance from running the same minute. Returns how many reads were started.
+	@Override
+	public int startDue(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
+		}
+		if (!jobs.current().enabled() || !nexusCache.tryLock(WealthServiceConstants.GMAIL_TICK_LOCK, Duration.ofSeconds(WealthServiceConstants.GMAIL_TICK_LOCK_SECONDS))) {
+			return 0;
+		}
+		long now = clock.millis();
+		List<String> due = new ArrayList<>();
+		for (IfGmailService.AutoFetch auto : gmail.autoFetchUsers()) {
+			WealthUserSyncEntity row = userDao.findSync(auto.userId(), WealthServiceConstants.GMAIL_USER, WealthServiceConstants.SYNC_STALE_SECONDS);
+			boolean running = row != null && row.getSyncStage() != null && isActive(row.getSyncStage()) && !row.isStale();
+			boolean elapsed = row == null || row.getSyncStartedAt() == null
+					|| now - row.getSyncStartedAt().getTime() >= auto.intervalMinutes() * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS;
+			if (!running && elapsed) {
+				due.add(auto.userId());
+			}
+		}
+		if (due.isEmpty()) {
+			return 0;
+		}
+		LOGGER.info(WealthServiceConstants.ENTERING + "startDue | due=" + due.size());
+		int[] started = { 0 };
+		usage.runJob(WealthServiceConstants.USAGE_JOB_GMAIL_FETCH, () -> {
+			for (String userId : due) {
+				if (begin(userId, WealthServiceConstants.SYNC_KIND_ALL)) {
+					started[0]++;
+				}
+			}
+			return true;
+		});
+		return started[0];
 	}
 
 	@Override

@@ -33,6 +33,7 @@ import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.config.BankAlertParser;
 import com.wealth.bss.config.GeminiClient;
 import com.wealth.bss.config.GmailClient;
+import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.StatementReader;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -43,6 +44,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.GmailAppSaveRequestDto;
+import com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectUrlDto;
 import com.wealth.common.model.dto.admin.GmailFetchResultDto;
@@ -100,6 +102,9 @@ public class GmailServiceImple implements IfGmailService {
 	private static final String KEY_STATEMENT_DAYS = "statementDays";
 	private static final String KEY_STATEMENT_MAX = "statementMax";
 	private static final String KEY_ALERT_DAYS = "alertDays";
+	// the user's timed read: the switch ("true") and the interval in minutes, in the same encrypted block
+	private static final String KEY_AUTO = "autoFetch";
+	private static final String KEY_INTERVAL = "intervalMinutes";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	// The Google client as saved: both values, the API address from the main row, and how far back and how many mails a read looks at.
@@ -117,10 +122,12 @@ public class GmailServiceImple implements IfGmailService {
 	private final IfBankImportService importService;
 	private final IfWealthStatementFigureDao statementDao;
 	private final GeminiClient gemini;
+	private final GmailJobSettings jobs;
 
 	public GmailServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthCommonConnectionDao commonDao,
 			IfWealthUserConnectionDao userDao, IfWealthTransactionDao transactionDao, IfNexusReadService nexusReadService, SettingsCipher cipher, GmailClient client, IfBankImportService importService,
-			IfWealthStatementFigureDao statementDao, GeminiClient gemini) {
+			IfWealthStatementFigureDao statementDao, GeminiClient gemini, GmailJobSettings jobs) {
+		this.jobs = jobs;
 		this.statementDao = statementDao;
 		this.gemini = gemini;
 		this.importService = importService;
@@ -180,6 +187,55 @@ public class GmailServiceImple implements IfGmailService {
 		userDao.saveCredential(userId, WealthServiceConstants.GMAIL_USER, cipher.encrypt(pack(values)));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return statusOf(userId);
+	}
+
+	@Override
+	public GmailStatusDto autoSave(GmailAutoSaveRequestDto request) {
+		String methodName = "autoSave";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String userId = currentUser();
+		WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
+		if (row == null) {
+			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
+		}
+		Integer minutes = request == null ? null : request.getIntervalMinutes();
+		if (request == null || (request.getAutoFetch() == null && minutes == null) || (minutes != null && !jobs.allowed(minutes))) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		Map<String, String> values = unpack(row.getCredentialEnc());
+		if (request.getAutoFetch() != null) {
+			values.put(KEY_AUTO, String.valueOf(request.getAutoFetch()));
+		}
+		if (minutes != null) {
+			values.put(KEY_INTERVAL, String.valueOf(minutes));
+		}
+		userDao.saveCredential(userId, WealthServiceConstants.GMAIL_USER, cipher.encrypt(pack(values)));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return statusOf(userId);
+	}
+
+	// Every connected user with the timed read on and the interval that applies to them (their own while an admin still allows it, else the default). Nobody while the Google client is not set up.
+	@Override
+	public List<AutoFetch> autoFetchUsers() {
+		List<AutoFetch> users = new ArrayList<>();
+		if (app() == null) {
+			return users;
+		}
+		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.GMAIL_USER)) {
+			Map<String, String> values = unpack(row.getCredentialEnc());
+			if ("true".equals(values.get(KEY_AUTO)) && !blank(values.get("refreshToken"))) {
+				users.add(new AutoFetch(row.getUserId(), intervalOf(values)));
+			}
+		}
+		return users;
+	}
+
+	private int intervalOf(Map<String, String> values) {
+		try {
+			return jobs.intervalOr(Integer.parseInt(values.getOrDefault(KEY_INTERVAL, "")));
+		} catch (NumberFormatException e) {
+			return jobs.current().defaultMinutes();
+		}
 	}
 
 	@Override
@@ -1107,7 +1163,11 @@ public class GmailServiceImple implements IfGmailService {
 			dto.setLastStatementsLocked(count(values.get(KEY_LOCKED)));
 			dto.setStatus(row.getLastStatus());
 			dto.setCheckedAt(row.getLastCheckedAt());
+			dto.setAutoFetch("true".equals(values.get(KEY_AUTO)));
+			dto.setIntervalMinutes(intervalOf(values));
 		}
+		dto.setIntervalOptions(new ArrayList<>(jobs.current().minutes()));
+		dto.setJobOn(jobs.current().enabled());
 		return dto;
 	}
 

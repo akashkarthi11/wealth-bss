@@ -161,8 +161,10 @@ class GmailServiceImpleTest {
 		workflow = mock(com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao.class);
 		statements = mock(com.wealth.bss.common.model.dao.IfWealthStatementFigureDao.class);
 		service = new GmailServiceImple(context, main, common, users, transactions, nexus, cipher, client,
-				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), nexus), statements, gemini);
+				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), nexus), statements, gemini, jobs);
 	}
+
+	private com.wealth.bss.config.GmailJobSettings jobs = new com.wealth.bss.config.GmailJobSettings();
 
 	private void setUpApp() {
 		GmailAppSaveRequestDto app = new GmailAppSaveRequestDto();
@@ -439,6 +441,78 @@ class GmailServiceImpleTest {
 		assertFalse(service.status().isConnected());
 		assertNull(service.status().getEmail());
 		assertEquals(BaseError.GMAIL_NOT_CONNECTED, codeOf(service::test));
+	}
+
+	// ---- the timed read: the user's own switch and interval ----
+
+	private com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto auto(Boolean on, Integer minutes) {
+		com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto r = new com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto();
+		r.setAutoFetch(on);
+		r.setIntervalMinutes(minutes);
+		return r;
+	}
+
+	@Test
+	void theTimedReadStartsOffWithTheAdminsDefaultIntervalAndTheListOfIntervalsIsShown() {
+		connected();
+		GmailStatusDto status = service.status();
+		assertFalse(status.isAutoFetch());
+		assertEquals(15, status.getIntervalMinutes());
+		assertEquals(List.of(5, 15, 30, 60), status.getIntervalOptions());
+		assertTrue(status.isJobOn());
+		assertTrue(service.autoFetchUsers().isEmpty(), "nobody has switched it on");
+	}
+
+	@Test
+	void aUserSwitchesTheTimedReadOnAndPicksAnIntervalAndAMissingValueKeepsTheSavedOne() {
+		connected();
+		GmailStatusDto status = service.autoSave(auto(true, 30));
+		assertTrue(status.isAutoFetch());
+		assertEquals(30, status.getIntervalMinutes());
+		assertEquals(List.of(new com.wealth.bss.serviceinterface.IfGmailService.AutoFetch("user-1", 30)), service.autoFetchUsers());
+
+		assertEquals(30, service.autoSave(auto(false, null)).getIntervalMinutes(), "only the switch changed");
+		assertTrue(service.autoFetchUsers().isEmpty());
+		assertTrue(service.autoSave(auto(null, 60)).getIntervalMinutes() == 60 && !service.status().isAutoFetch(), "only the interval changed");
+		assertEquals(30, service.autoSave(auto(true, 30)).getIntervalMinutes());
+	}
+
+	@Test
+	void anIntervalTheAdminDoesNotAllowOrAnEmptyRequestOrNoConnectionIsRefused() {
+		assertEquals(BaseError.GMAIL_NOT_CONNECTED, codeOf(() -> service.autoSave(auto(true, 15))));
+		connected();
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.autoSave(null)));
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.autoSave(auto(null, null))));
+		for (int bad : new int[] { 1, 10, 45, 61, -5 }) {
+			assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.autoSave(auto(true, bad))), "interval " + bad);
+		}
+		assertFalse(service.status().isAutoFetch(), "a refused request changes nothing");
+	}
+
+	@Test
+	void theAdminsSettingsDecideTheIntervalsAndAnIntervalNoLongerAllowedFallsBackToTheDefault() {
+		connected();
+		jobs.set(new com.wealth.bss.config.GmailJobSettings.Values(true, 5, List.of(5, 60)));
+		assertEquals(List.of(5, 60), service.status().getIntervalOptions());
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.autoSave(auto(true, 30))));
+		service.autoSave(auto(true, 60));
+		assertEquals(60, service.autoFetchUsers().get(0).intervalMinutes());
+
+		jobs.set(new com.wealth.bss.config.GmailJobSettings.Values(true, 5, List.of(5, 15)));
+		assertEquals(5, service.autoFetchUsers().get(0).intervalMinutes(), "60 is not allowed any more: the default");
+		jobs.set(new com.wealth.bss.config.GmailJobSettings.Values(false, 5, List.of(5, 15)));
+		assertFalse(service.status().isJobOn());
+	}
+
+	@Test
+	void nobodyIsListedWhileTheGoogleClientIsNotSetUpOrTheMailboxWasDisconnected() {
+		connected();
+		service.autoSave(auto(true, 15));
+		assertEquals(1, service.autoFetchUsers().size());
+		service.disconnect();
+		assertTrue(service.autoFetchUsers().isEmpty(), "a disconnected mailbox has no token to read with");
+		service.appRemove();
+		assertTrue(service.autoFetchUsers().isEmpty());
 	}
 
 	// ---- reading bank alerts (made-up alert text, never real mail) ----

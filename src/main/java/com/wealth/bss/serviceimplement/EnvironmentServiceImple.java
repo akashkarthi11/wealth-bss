@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.config.EnvironmentSettings;
+import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.config.PostgresEndpoint;
@@ -23,6 +24,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 @Service
@@ -40,12 +42,14 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final PostgresEndpoint postgres;
 	private final EnvironmentSettings settings;
 	private final JobSettings jobs;
+	private final GmailJobSettings gmailJobs;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			JobSettings jobs, GmailJobSettings gmailJobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
 		this.jobs = jobs;
+		this.gmailJobs = gmailJobs;
 		this.requestContextService = requestContextService;
 		this.redis = redis;
 		this.kafka = kafka;
@@ -219,6 +223,45 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		settings.resetJobs();
 		jobs.reset();
 		return jobsInfo();
+	}
+
+	@Override
+	public GmailJobSettingsDto gmailJobsGet() {
+		requestContextService.requireAdmin();
+		return gmailJobsInfo();
+	}
+
+	@Override
+	public GmailJobSettingsDto gmailJobsUpdate(GmailJobSettingsDto request) {
+		String methodName = "gmailJobsUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		GmailJobSettings.Values values = request == null ? null : new GmailJobSettings.Values(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes());
+		if (!GmailJobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveGmailJobs(values);
+		gmailJobs.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return gmailJobsInfo();
+	}
+
+	@Override
+	public GmailJobSettingsDto gmailJobsReset() {
+		requestContextService.requireAdmin();
+		settings.resetGmailJobs();
+		gmailJobs.reset();
+		return gmailJobsInfo();
+	}
+
+	private GmailJobSettingsDto gmailJobsInfo() {
+		GmailJobSettings.Values now = gmailJobs.current();
+		GmailJobSettingsDto dto = new GmailJobSettingsDto();
+		dto.setEnabled(now.enabled());
+		dto.setDefaultMinutes(now.defaultMinutes());
+		dto.setMinutes(now.minutes());
+		dto.setCustomised(gmailJobs.isCustomised());
+		return dto;
 	}
 
 	private JobSettingsDto jobsInfo() {

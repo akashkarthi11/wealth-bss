@@ -2,6 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // Environment settings an admin can see and change: where Redis and Kafka are. Admin only. A change is used at once, is saved only when the
@@ -46,6 +47,14 @@ public interface IfEnvironmentService {
 
 	// Back to the deployed settings.
 	JobSettingsDto jobsReset();
+
+	// The Gmail timed read settings (admin only): on or off, the default interval and the intervals a user may pick (from 5, 15, 30, 60). Saved to wealth_settings first, then used at once.
+	// INVALID_REQUEST for a set that is not usable.
+	GmailJobSettingsDto gmailJobsGet();
+
+	GmailJobSettingsDto gmailJobsUpdate(GmailJobSettingsDto request);
+
+	GmailJobSettingsDto gmailJobsReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);

@@ -29,6 +29,7 @@ class EnvironmentSettingsTest {
 	private KafkaEndpoint kafka;
 	private EnvironmentSettings settings;
 	private JobSettings jobs;
+	private GmailJobSettings gmailJobs;
 
 	@BeforeEach
 	void setUp() {
@@ -37,7 +38,8 @@ class EnvironmentSettingsTest {
 		redis = mock(RedisEndpoint.class);
 		kafka = mock(KafkaEndpoint.class);
 		jobs = new JobSettings();
-		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs);
+		gmailJobs = new GmailJobSettings();
+		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs);
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(kafka.defaultServers()).thenReturn("");
@@ -91,7 +93,7 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
 
 		JobSettings fresh = new JobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh);
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(JobSettings.defaults(), fresh.current());
@@ -117,6 +119,47 @@ class EnvironmentSettingsTest {
 		settings.pickAtBoot();
 		verify(redis).set("other.example.com", 6380, null, null);
 		assertEquals(JobSettings.defaults(), jobs.current());
+	}
+
+	private static final String SAVED_GMAIL_JOBS = "{\"enabled\":false,\"defaultMinutes\":30,\"minutes\":[30,60],\"customised\":true}";
+
+	@Test
+	void atBootTheSavedGmailJobSettingsAreUsedAnAbsentRowIsCreatedAndABadOneKeepsTheDefaults() {
+		when(dao.findAll()).thenReturn(List.of(row("job_gmail_fetch", SAVED_GMAIL_JOBS, null, null)));
+		settings.pickAtBoot();
+		assertEquals(new GmailJobSettings.Values(false, 30, List.of(30, 60)), gmailJobs.current());
+		verify(dao, never()).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey())));
+
+		GmailJobSettings fresh = new GmailJobSettings();
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh);
+		when(dao.findAll()).thenReturn(List.of());
+		second.pickAtBoot();
+		assertEquals(GmailJobSettings.defaults(), fresh.current());
+		verify(dao).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"minutes\":[5,15,30,60]") && "cron".equals(e.getActor())));
+
+		GmailJobSettings bad = new GmailJobSettings();
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad);
+		when(dao.findAll()).thenReturn(List.of(row("job_gmail_fetch", "{\"enabled\":true,\"defaultMinutes\":10,\"minutes\":[10],\"customised\":false}", null, null)));
+		third.pickAtBoot();
+		assertEquals(GmailJobSettings.defaults(), bad.current());
+	}
+
+	@Test
+	void beforeTheGmailMigrationTheRowCannotBeCreatedAndTheAngelOneSettingsStillLoad() {
+		when(dao.findAll()).thenReturn(List.of(row("job_broker_fetch", SAVED_JOBS, null, null)));
+		doThrow(new IllegalStateException("violates check constraint")).when(dao).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey())));
+		settings.pickAtBoot();
+		assertEquals(new JobSettings.Values(false, 5, List.of(5, 15), 4, 45), jobs.current());
+		assertEquals(GmailJobSettings.defaults(), gmailJobs.current());
+	}
+
+	@Test
+	void savingAndResettingTheGmailJobSettingsWritesTheRowAsJson() {
+		settings.saveGmailJobs(new GmailJobSettings.Values(false, 30, List.of(30, 60)));
+		verify(dao).upsert(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":false") && e.getSettingValue().contains("\"minutes\":[30,60]")
+				&& e.getUsername() == null && e.getPasswordEnc() == null));
+		settings.resetGmailJobs();
+		verify(dao).upsert(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"defaultMinutes\":15")));
 	}
 
 	@Test

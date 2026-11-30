@@ -9,6 +9,7 @@ import com.wealth.common.model.dto.admin.StatementRetryRequestDto;
 import com.wealth.common.model.dto.admin.StatementUploadRequestDto;
 
 import com.wealth.common.model.dto.admin.GmailAppSaveRequestDto;
+import com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectUrlDto;
 import com.wealth.common.model.dto.admin.GmailFetchResultDto;
@@ -41,6 +42,17 @@ public interface IfGmailService {
 
 	// Saves the PAN and date of birth that statement PDFs are locked with, encrypted with the Gmail token. A blank value keeps the saved one.
 	GmailStatusDto statementSave(GmailStatementSettingsRequestDto request);
+
+	// The user's own switch for the timed read (alerts and statements) and its interval; a value left out keeps the saved one. GMAIL_NOT_CONNECTED, GMAIL_REQUEST_INVALID for nothing sent
+	// or an interval an admin does not allow (Settings > Environment > Jobs).
+	GmailStatusDto autoSave(GmailAutoSaveRequestDto request);
+
+	// One user with the timed read on and the interval that applies to them.
+	record AutoFetch(String userId, int intervalMinutes) {
+	}
+
+	// Every connected user with the timed read on (empty while the Google client is not set up). For the timed job, not for a screen.
+	List<AutoFetch> autoFetchUsers();
 
 	// The caller's own saved PAN, date of birth and name letters, for the screen to show on request (masked until the user taps reveal). Only the caller's own, only on this call: the status
 	// never carries them, and they are never logged. A value that is not saved is empty. GMAIL_NOT_CONNECTED when there is no Gmail connection.

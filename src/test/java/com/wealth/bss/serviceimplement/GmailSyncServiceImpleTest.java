@@ -56,6 +56,40 @@ class GmailSyncServiceImpleTest {
 	private ScheduledFuture<?> heartbeat;
 	private GmailSyncServiceImple service;
 	private Consumer<String> kafkaHandler;
+	private static final String SERVICE_KEY = "the-service-key";
+	private static final String OTHER_USER = "7f9c1a52-0000-4000-8000-000000000002";
+	private com.wealth.bss.nexus.service.IfNexusCacheService nexusCache;
+	private com.wealth.bss.nexus.service.IfApiUsageService usage;
+	private com.wealth.bss.config.GmailJobSettings jobs;
+	private Moving moving;
+
+	// A clock the test moves.
+	private static final class Moving extends java.time.Clock {
+		private java.time.Instant now;
+
+		Moving(java.time.Instant start) {
+			this.now = start;
+		}
+
+		void plusMinutes(long minutes) {
+			now = now.plusSeconds(minutes * 60);
+		}
+
+		@Override
+		public java.time.ZoneId getZone() {
+			return java.time.ZoneOffset.UTC;
+		}
+
+		@Override
+		public java.time.Clock withZone(java.time.ZoneId zone) {
+			return this;
+		}
+
+		@Override
+		public java.time.Instant instant() {
+			return now;
+		}
+	}
 
 	@BeforeEach
 	@SuppressWarnings("unchecked")
@@ -67,7 +101,16 @@ class GmailSyncServiceImpleTest {
 		heartbeat = mock(ScheduledFuture.class);
 		doReturn(heartbeat).when(beat).scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), any(TimeUnit.class));
 		Executor direct = Runnable::run;
-		service = new GmailSyncServiceImple(dao, gmail, events, direct, beat, new long[] { 0, 0 });
+		nexusCache = mock(com.wealth.bss.nexus.service.IfNexusCacheService.class);
+		when(nexusCache.tryLock(any(), any(java.time.Duration.class))).thenReturn(true);
+		usage = mock(com.wealth.bss.nexus.service.IfApiUsageService.class);
+		org.mockito.Mockito.doAnswer(i -> {
+			((java.util.function.BooleanSupplier) i.getArgument(1)).getAsBoolean();
+			return null;
+		}).when(usage).runJob(any(), any());
+		jobs = new com.wealth.bss.config.GmailJobSettings();
+		moving = new Moving(java.time.Instant.parse("2026-12-01T10:00:00Z"));
+		service = new GmailSyncServiceImple(dao, gmail, events, direct, beat, new long[] { 0, 0 }, nexusCache, usage, jobs, moving, SERVICE_KEY);
 		ArgumentCaptor<Consumer<String>> captor = ArgumentCaptor.forClass(Consumer.class);
 		verify(events).onGmailSync(captor.capture());
 		kafkaHandler = captor.getValue();
@@ -230,6 +273,112 @@ class GmailSyncServiceImpleTest {
 		kafkaHandler.accept("not json");
 		kafkaHandler.accept("{\"userId\":\"\",\"kind\":\"all\"}");
 		verify(gmail).fetch();
+	}
+
+	// ---- the timed read: the BFF tick once a minute ----
+
+	private WealthUserSyncEntity startedAgo(String stage, boolean stale, long minutes) {
+		WealthUserSyncEntity row = row(stage, stale);
+		row.setSyncStartedAt(new Timestamp(moving.millis() - minutes * 60_000L));
+		return row;
+	}
+
+	private void withAutoUsers(IfGmailService.AutoFetch... users) {
+		when(gmail.autoFetchUsers()).thenReturn(java.util.List.of(users));
+		when(events.publishGmailSync(anyString(), anyString())).thenReturn(true);
+	}
+
+	@Test
+	void theTickIsRefusedWithoutTheServiceKeyAndDoesNothing() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15));
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.startDue(null)).getMessage());
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.startDue("another-key")).getMessage());
+		verify(dao, never()).claimSync(anyString(), anyString(), anyString(), anyInt());
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+	}
+
+	@Test
+	void whenAnAdminSwitchesTheJobOffOrAnotherInstanceHoldsTheLockNothingStarts() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15));
+		jobs.set(new com.wealth.bss.config.GmailJobSettings.Values(false, 15, java.util.List.of(5, 15, 30, 60)));
+		assertEquals(0, service.startDue(SERVICE_KEY));
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+
+		jobs.reset();
+		when(nexusCache.tryLock(eq("wealth:gmail-fetch:lock"), any(java.time.Duration.class))).thenReturn(false);
+		assertEquals(0, service.startDue(SERVICE_KEY));
+		verify(dao, never()).claimSync(anyString(), anyString(), anyString(), anyInt());
+	}
+
+	@Test
+	void aUserWithNoReadYetIsDueAtOnceAndTheReadIsAlertsAndStatementsCountedAsOneRunOfTheJob() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15));
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(null);
+		when(dao.claimSync(USER, GMAIL, "all", STALE)).thenReturn(true);
+
+		assertEquals(1, service.startDue(SERVICE_KEY));
+
+		verify(events).publishGmailSync(eq(USER), contains("\"kind\":\"all\""));
+		verify(usage).runJob(eq("gmail-fetch"), any());
+	}
+
+	@Test
+	void aUserIsStartedOnlyWhenTheirOwnIntervalHasPassedSinceTheLastReadBegan() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15), new IfGmailService.AutoFetch(OTHER_USER, 60));
+		when(dao.claimSync(anyString(), eq(GMAIL), eq("all"), eq(STALE))).thenReturn(true);
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(startedAgo("done", false, 10));
+		when(dao.findSync(OTHER_USER, GMAIL, STALE)).thenReturn(startedAgo("done", false, 10));
+		assertEquals(0, service.startDue(SERVICE_KEY), "10 minutes: neither is due");
+		verify(usage, never()).runJob(any(), any());
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(startedAgo("done", false, 15));
+		assertEquals(1, service.startDue(SERVICE_KEY), "15 minutes: only the 15-minute user");
+		verify(dao).claimSync(USER, GMAIL, "all", STALE);
+		verify(dao, never()).claimSync(eq(OTHER_USER), anyString(), anyString(), anyInt());
+
+		when(dao.findSync(OTHER_USER, GMAIL, STALE)).thenReturn(startedAgo("done", false, 60));
+		assertEquals(2, service.startDue(SERVICE_KEY), "an hour for the other one");
+	}
+
+	@Test
+	void aReadAlreadyInProgressIsNeverStartedAgainButOneThatStoppedMovingIs() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 5));
+		when(dao.claimSync(USER, GMAIL, "all", STALE)).thenReturn(true);
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(startedAgo("reading_statements", false, 30));
+		assertEquals(0, service.startDue(SERVICE_KEY), "still reading, however long it has been");
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(startedAgo("reading_statements", true, 30));
+		assertEquals(1, service.startDue(SERVICE_KEY), "a stuck read is replaced");
+	}
+
+	@Test
+	void aClaimThatAManualReadWonMeansNothingIsStartedForThatUserAndNobodyIsDueWithoutTheSwitch() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15));
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(null);
+		when(dao.claimSync(USER, GMAIL, "all", STALE)).thenReturn(false);
+		assertEquals(0, service.startDue(SERVICE_KEY));
+		verify(events, never()).publishGmailSync(anyString(), anyString());
+
+		withAutoUsers();
+		assertEquals(0, service.startDue(SERVICE_KEY));
+	}
+
+	@Test
+	void theTimedReadWorksWithoutKafkaByHandingTheReadToAWorker() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15));
+		when(events.publishGmailSync(anyString(), anyString())).thenReturn(false);
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(null);
+		when(dao.claimSync(USER, GMAIL, "all", STALE)).thenReturn(true);
+		GmailFetchResultDto alerts = new GmailFetchResultDto();
+		alerts.setRead(3);
+		when(gmail.fetch()).thenReturn(alerts);
+		when(gmail.statements()).thenReturn(new GmailStatementResultDto());
+
+		assertEquals(1, service.startDue(SERVICE_KEY));
+
+		verify(gmail).fetch();
+		verify(gmail).statements();
+		verify(dao).finishSync(eq(USER), eq(GMAIL), eq("done"), eq(null), anyString());
 	}
 
 	@Test

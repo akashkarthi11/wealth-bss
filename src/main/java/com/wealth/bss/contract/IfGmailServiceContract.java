@@ -17,6 +17,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.GmailAppSaveRequestDto;
+import com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailSyncRequestDto;
 import com.wealth.common.model.dto.admin.GmailSyncStatusDto;
@@ -48,6 +49,9 @@ public interface IfGmailServiceContract {
 
 	@PostMapping(WealthServiceConstants.GMAIL_DISCONNECT)
 	ResponseEntity<ApiResponse<Boolean, Void>> disconnect() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.GMAIL_AUTO_SAVE)
+	ResponseEntity<ApiResponse<GmailStatusDto, Void>> autoSave(@RequestBody GmailAutoSaveRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.GMAIL_STATEMENT_SAVE)
 	ResponseEntity<ApiResponse<GmailStatusDto, Void>> statementSave(@RequestBody GmailStatementSettingsRequestDto request) throws KarthiException;

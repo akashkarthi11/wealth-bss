@@ -63,6 +63,19 @@ public final class WealthServiceConstants {
 	public static final String ENV_JOBS_RESET = "/jobs/reset";
 	// The row of wealth_settings that holds the Angel One fetch job settings (JSON text).
 	public static final String SETTING_JOB_BROKER = "job_broker_fetch";
+	// The Gmail timed read: its settings row, the admin routes, the user's auto-save route, the internal tick and its lock.
+	public static final String SETTING_JOB_GMAIL = "job_gmail_fetch";
+	public static final String ENV_GMAIL_JOBS_GET = "/jobs/gmail/get";
+	public static final String ENV_GMAIL_JOBS_UPDATE = "/jobs/gmail/update";
+	public static final String ENV_GMAIL_JOBS_RESET = "/jobs/gmail/reset";
+	public static final String GMAIL_AUTO_SAVE = "/auto-save";
+	public static final String INTERNAL_GMAIL_BASE = "/wealth-service/api/v1/internal/gmail";
+	public static final String INTERNAL_GMAIL_SYNC_DUE = "/sync-due";
+	public static final String GMAIL_TICK_LOCK = "wealth:gmail-fetch:lock";
+	public static final int GMAIL_TICK_LOCK_SECONDS = 50;
+	public static final String USAGE_JOB_GMAIL_FETCH = "gmail-fetch";
+	public static final int GMAIL_INTERVAL_DEFAULT = 15;
+	public static final int[] GMAIL_INTERVALS = { 5, 15, 30, 60 };
 	public static final int JOB_HOLIDAY_RUNS_MIN = 2;
 	public static final int JOB_HOLIDAY_RUNS_MAX = 10;
 	public static final int JOB_HOLIDAY_MINUTES_MIN = 10;
