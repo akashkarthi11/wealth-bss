@@ -224,7 +224,7 @@ class GmailServiceImpleTest {
 
 	@Test
 	void savingTheGoogleClientIsAdminOnlyEncryptedAndTurnsTheServiceOn() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		GmailAppSaveRequestDto app = new GmailAppSaveRequestDto();
 		app.setClientId("client-id-1234");
 		app.setClientSecret("client-secret-xyz");
@@ -271,7 +271,7 @@ class GmailServiceImpleTest {
 		assertEquals(90, service.status().getStatementDays());
 		assertEquals(40, service.status().getStatementMax(), "the other numbers keep their value");
 
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertNull(service.status().getClientIdMasked(), "a user who is not an admin gets no part of the id");
 		assertTrue(service.status().isAppConfigured());
 	}

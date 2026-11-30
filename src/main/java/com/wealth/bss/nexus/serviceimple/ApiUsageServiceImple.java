@@ -440,7 +440,7 @@ public class ApiUsageServiceImple implements IfApiUsageService, ApiUsageRecorder
 	public ApiUsageDto list(ApiUsageRequestDto request) {
 		String methodName = "list";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_API_USAGE);
 		int days = request == null || request.getDays() == null ? WealthServiceConstants.USAGE_DAYS_DEFAULT : request.getDays();
 		if (days < 1 || days > WealthServiceConstants.USAGE_DAYS_MAX) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);

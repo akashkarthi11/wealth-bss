@@ -65,7 +65,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto redisGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return redisInfo();
 	}
 
@@ -73,7 +73,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto redisUpdate(ConnectionRequestDto request) {
 		String methodName = "redisUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		Matcher address = parseOne(request == null ? null : request.getUrl());
 		String host = address.group(1);
 		int port = Integer.parseInt(address.group(3));
@@ -90,7 +90,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto redisReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetRedis();
 		redis.reset();
 		return redisInfo();
@@ -100,7 +100,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto redisActive(ConnectionRequestDto request) {
 		String methodName = "redisActive";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		redis.setEnabled(switchValue(request));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return redisInfo();
@@ -110,7 +110,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto kafkaActive(ConnectionRequestDto request) {
 		String methodName = "kafkaActive";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		kafka.setEnabled(switchValue(request));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return kafkaInfo();
@@ -120,7 +120,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto kafkaRefreshTime(ConnectionRequestDto request) {
 		String methodName = "kafkaRefreshTime";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		Integer seconds = request == null ? null : request.getRefreshSeconds();
 		if (seconds == null || seconds < WealthServiceConstants.NEXUS_REFRESH_MIN_SECONDS || seconds > WealthServiceConstants.NEXUS_REFRESH_MAX_SECONDS) {
 			throw new KarthiException(BaseError.REFRESH_TIME_INVALID);
@@ -132,7 +132,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto kafkaGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return kafkaInfo();
 	}
 
@@ -140,7 +140,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto kafkaUpdate(ConnectionRequestDto request) {
 		String methodName = "kafkaUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		String servers = parseList(request == null ? null : request.getUrl());
 		String username = username(request);
 		String password = password(request);
@@ -155,7 +155,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto kafkaReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetKafka();
 		kafka.reset();
 		return kafkaInfo();
@@ -163,7 +163,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto postgresGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return postgresInfo();
 	}
 
@@ -171,7 +171,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto postgresUpdate(ConnectionRequestDto request) {
 		String methodName = "postgresUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		Matcher address = parseOne(request == null ? null : request.getUrl());
 		String username = username(request);
 		String password = password(request);
@@ -185,14 +185,14 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto postgresReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		postgres.reset();
 		return postgresInfo();
 	}
 
 	@Override
 	public ConnectionDto addressSave(ConnectionRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		String key = serviceAddressKey(request);
 		String url = origin(request.getUrl());
 		settings.saveAddress(key, url);
@@ -201,7 +201,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public JobSettingsDto jobsGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return jobsInfo();
 	}
 
@@ -209,7 +209,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public JobSettingsDto jobsUpdate(JobSettingsDto request) {
 		String methodName = "jobsUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		JobSettings.Values values = request == null ? null
 				: new JobSettings.Values(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes(), request.getHolidayRuns(), request.getHolidayMinutes());
 		if (!JobSettings.valid(values)) {
@@ -223,7 +223,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public JobSettingsDto jobsReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetJobs();
 		jobs.reset();
 		return jobsInfo();
@@ -231,7 +231,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public EvidenceJobSettingsDto evidenceJobGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return evidenceJobInfo();
 	}
 
@@ -239,7 +239,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public EvidenceJobSettingsDto evidenceJobUpdate(EvidenceJobSettingsDto request) {
 		String methodName = "evidenceJobUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		EvidenceJobSettings.Values values = request == null ? null : new EvidenceJobSettings.Values(request.isEnabled(), request.getRunHour(), request.getRunMinute());
 		if (!EvidenceJobSettings.valid(values)) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -252,7 +252,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public EvidenceJobSettingsDto evidenceJobReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetEvidenceJob();
 		evidenceJob.reset();
 		return evidenceJobInfo();
@@ -272,7 +272,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public GmailJobSettingsDto gmailJobsGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return gmailJobsInfo();
 	}
 
@@ -280,7 +280,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public GmailJobSettingsDto gmailJobsUpdate(GmailJobSettingsDto request) {
 		String methodName = "gmailJobsUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		GmailJobSettings.Values values = request == null ? null : new GmailJobSettings.Values(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes());
 		if (!GmailJobSettings.valid(values)) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -293,7 +293,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public GmailJobSettingsDto gmailJobsReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetGmailJobs();
 		gmailJobs.reset();
 		return gmailJobsInfo();
@@ -323,7 +323,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto signupGet() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		return signupInfo();
 	}
 
@@ -331,7 +331,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto signupUpdate(ConnectionRequestDto request) {
 		String methodName = "signupUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		String code = request == null ? null : request.getPassword();
 		if (code == null || code.length() < WealthServiceConstants.ACCESS_CODE_MIN_LENGTH) {
 			throw new KarthiException(BaseError.ACCESS_CODE_TOO_SHORT);
@@ -346,14 +346,14 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	@Override
 	public ConnectionDto signupClose() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.closeSignup();
 		return signupInfo();
 	}
 
 	@Override
 	public ConnectionDto signupReset() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		settings.resetSignup();
 		return signupInfo();
 	}

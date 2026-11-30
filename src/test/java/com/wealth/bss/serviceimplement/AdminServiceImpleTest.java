@@ -102,7 +102,7 @@ class AdminServiceImpleTest {
 
 	@Test
 	void everyActionIsAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::rolesOverview));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.updateRoleMenus(menus("user", "overview"))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.listRecords(null)));
@@ -155,10 +155,46 @@ class AdminServiceImpleTest {
 		assertEquals(BaseError.CHOOSE_A_MENU, codeOf(() -> service.updateRoleMenus(menus("user"))));
 		assertEquals(BaseError.CHOOSE_A_MENU, codeOf(() -> service.updateRoleMenus(menus("user", (String[]) null))));
 		assertEquals(BaseError.UNKNOWN_MENU, codeOf(() -> service.updateRoleMenus(menus("user", "overview", "secrets"))));
-		assertEquals(BaseError.UNKNOWN_MENU, codeOf(() -> service.updateRoleMenus(menus("user", "overview", "records"))), "admin only entries cannot be given");
-		assertEquals(BaseError.UNKNOWN_MENU, codeOf(() -> service.updateRoleMenus(menus("user", "settings-menus"))));
 		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.updateRoleMenus(null)));
 		verify(roles, never()).saveMenus(any());
+	}
+
+	@Test
+	void anyRoleCanBeGivenTheEntriesFlaggedAdminOnlyAndTheirSubmenusNeedTheirMenu() {
+		RoleMenusDto saved = service.updateRoleMenus(menus("family", "settings-menus", "overview", "records", "settings"));
+
+		assertEquals(List.of("overview", "records", "settings", "settings-menus"), saved.getMenus(), "saved in the order of the menu list");
+		ArgumentCaptor<WealthRoleMenuEntity> entity = ArgumentCaptor.forClass(WealthRoleMenuEntity.class);
+		verify(roles).saveMenus(entity.capture());
+		assertEquals("overview,records,settings,settings-menus", entity.getValue().getMenus());
+		assertEquals(BaseError.MENU_NEEDS_PARENT, codeOf(() -> service.updateRoleMenus(menus("family", "overview", "settings-menus"))), "a submenu still needs its menu");
+	}
+
+	@Test
+	void theOverviewStillFlagsAdminOnlyEntriesAndALockedAdminRoleHasNoList() {
+		when(roles.countUsersByRole(any())).thenReturn(1L);
+		when(users.findMenusByRole(any())).thenReturn("overview,records,settings,settings-menus");
+
+		RolesOverviewDto overview = service.rolesOverview();
+
+		assertEquals(List.of("overview", "records", "settings", "settings-menus"), overview.getRoles().get(1).getMenus(), "a saved admin-only entry is kept for the role");
+		assertEquals(true, overview.getMenus().get(4).isAdminOnly(), "the flag only means off by default");
+	}
+
+	@Test
+	void onlyAnAdminCanMakeAnAdminOrChangeOneEvenForARoleThatHoldsTheUsersScreen() {
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user"));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.setUserRole(roleChange(OTHER_ID, "admin"))), "making an admin");
+
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "admin"));
+		when(roles.countUsersByRole(any())).thenReturn(2L);
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.setUserRole(roleChange(OTHER_ID, "user"))), "changing an admin");
+		verify(users, never()).updateRole(any());
+
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user"));
+		when(users.updateRole(any())).thenReturn(user(OTHER_ID, "b@example.com", "family"));
+		assertEquals("family", service.setUserRole(roleChange(OTHER_ID, "family")).getRole(), "any other change is allowed");
 	}
 
 	@Test
@@ -210,7 +246,7 @@ class AdminServiceImpleTest {
 
 	@Test
 	void addRoleAndTheUsersActionsAreAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.createRole(named("Family"))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::listUsers));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.setUserRole(roleChange("3f2b8c1e-0a4d-4c55-9d0e-1b6c7a8d9e11", "user"))));

@@ -102,8 +102,21 @@ class MenusServiceImpleTest {
 		signedInAs("user");
 		when(users.findMenusByRole(any())).thenReturn("overview,banks,banks-cards,investments,records,settings");
 		List<NavMenuDto> nav = service.navigation();
-		assertEquals(List.of("overview", "banks"), keys(nav), "investments is not active, records and settings are admin only");
+		assertEquals(List.of("overview", "banks", "records", "settings"), keys(nav), "investments is not active; records and settings are flagged admin only but were given to this role");
 		assertEquals(List.of("banks-cards"), keys(nav.get(1).getChildren()));
+		assertTrue(nav.get(3).getChildren().isEmpty(), "settings-menus was not given");
+	}
+
+	@Test
+	void aRoleThatWasGivenAnAdminOnlyScreenAndItsMenuSeesBothAndOneWithNothingSavedSeesNeither() {
+		signedInAs("co-admin");
+		when(users.findMenusByRole(any())).thenReturn("overview,settings,settings-menus");
+		List<NavMenuDto> nav = service.navigation();
+		assertEquals(List.of("overview", "settings"), keys(nav));
+		assertEquals(List.of("settings-menus"), keys(nav.get(1).getChildren()));
+
+		when(users.findMenusByRole(any())).thenReturn(null);
+		assertEquals(List.of("overview", "banks"), keys(service.navigation()), "nothing saved: the admin-only entries stay off");
 	}
 
 	@Test

@@ -222,9 +222,33 @@ class CustomerUserServiceImpleTest {
 	@Test
 	void onlyAnAdminCanResetAPassword() {
 		callerIs("user");
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(contextService).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(contextService).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, code(() -> service.resetPassword(reset("a@b.co", GOOD))));
 		verify(dao, never()).updatePassword(any());
+	}
+
+	@Test
+	void aRoleThatHoldsTheResetScreenCanResetAnyPasswordExceptAnAdminsWhichStaysWithAnAdmin() {
+		callerIs("co-admin");
+		WealthUserEntity admin = new WealthUserEntity();
+		admin.setId("admin-id");
+		admin.setEmail("boss@b.co");
+		admin.setRole("admin");
+		WealthUserEntity plain = new WealthUserEntity();
+		plain.setId("plain-id");
+		plain.setEmail("a@b.co");
+		plain.setRole("user");
+		when(dao.findAll()).thenReturn(java.util.List.of(admin, plain));
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(contextService).requireAdmin();
+		WealthUserEntity updated = new WealthUserEntity();
+		updated.setId("plain-id");
+		when(dao.updatePassword(any())).thenReturn(updated);
+
+		service.resetPassword(reset("a@b.co", GOOD));
+		verify(dao).updatePassword(any());
+
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, code(() -> service.resetPassword(reset("BOSS@b.co", GOOD))), "an admin's account, whatever the case of the email");
+		verify(dao, org.mockito.Mockito.times(1)).updatePassword(any());
 	}
 
 	@Test

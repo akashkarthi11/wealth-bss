@@ -267,7 +267,7 @@ class ApiUsageServiceImpleTest {
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.list(days(0))).getMessage());
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.list(days(31))).getMessage());
 
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.list(days(7))).getMessage());
 		verify(dao, never()).findTotalsSince(any(), any());
 	}

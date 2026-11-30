@@ -209,7 +209,7 @@ public class SmsServiceImple implements IfSmsService {
 
 	@Override
 	public List<SmsSenderDto> listSenders() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_SMS_SENDERS);
 		return senderDao.findAll().stream().map(SmsServiceImple::senderDto).toList();
 	}
 
@@ -217,7 +217,7 @@ public class SmsServiceImple implements IfSmsService {
 	public SmsSenderDto decideSender(SmsSenderDecideRequestDto request) {
 		String methodName = "decideSender";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_SMS_SENDERS);
 		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()
 				|| !senderDao.decide(request.getId(), request.isApprove() ? WealthServiceConstants.SMS_SENDER_APPROVED : WealthServiceConstants.SMS_SENDER_REJECTED, RequestHeaderUtil.getUserId())) {
 			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
@@ -230,7 +230,7 @@ public class SmsServiceImple implements IfSmsService {
 	public SmsSenderDto addSender(SmsSenderAddRequestDto request) {
 		String methodName = "addSender";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_SMS_SENDERS);
 		String bank = request == null || request.getBank() == null ? "" : request.getBank().trim();
 		if (bank.length() < 2 || bank.length() > WealthServiceConstants.SMS_BANK_WORD_MAX) {
 			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
@@ -256,7 +256,7 @@ public class SmsServiceImple implements IfSmsService {
 	public SmsSenderDto updateSender(SmsSenderUpdateRequestDto request) {
 		String methodName = "updateSender";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_SMS_SENDERS);
 		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
 			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
 		}
@@ -280,7 +280,7 @@ public class SmsServiceImple implements IfSmsService {
 	public void deleteSender(IdRequestDto request) {
 		String methodName = "deleteSender";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_SMS_SENDERS);
 		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches() || !senderDao.delete(request.getId())) {
 			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
 		}

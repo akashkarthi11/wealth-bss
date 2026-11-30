@@ -65,7 +65,7 @@ public class AdminServiceImple implements IfAdminService {
 	public RolesOverviewDto rolesOverview() {
 		String methodName = "rolesOverview";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_MENUS);
 		List<MenuDto> menus = new ArrayList<>();
 		for (WealthMenuEntity entry : inOrder()) {
 			MenuDto dto = new MenuDto();
@@ -92,7 +92,7 @@ public class AdminServiceImple implements IfAdminService {
 	public RoleMenusDto updateRoleMenus(RoleMenusDto request) {
 		String methodName = "updateRoleMenus";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_MENUS);
 		if (request == null || request.getRole() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -136,7 +136,7 @@ public class AdminServiceImple implements IfAdminService {
 	public List<SnapshotDto> listRecords(RecordsRequestDto request) {
 		String methodName = "listRecords";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_RECORDS);
 		PaginationDto paginationDto = new PaginationDto();
 		paginationDto.setUserId(RequestHeaderUtil.getUserId());
 		paginationDto.setSearchText(request == null ? null : request.getQ());
@@ -154,7 +154,7 @@ public class AdminServiceImple implements IfAdminService {
 	public RoleDto createRole(RoleCreateRequestDto request) {
 		String methodName = "createRole";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_MENUS);
 		String label = request == null || request.getLabel() == null ? "" : request.getLabel().trim();
 		String key = keyFrom(label);
 		if (label.isEmpty() || label.length() > WealthServiceConstants.ROLE_LABEL_MAX_LENGTH || !ROLE_KEY.matcher(key).matches()) {
@@ -179,7 +179,7 @@ public class AdminServiceImple implements IfAdminService {
 
 	@Override
 	public List<UserAccessDto> listUsers() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_USERS);
 		return wealthUserDao.findAll().stream().map(this::toAccess).toList();
 	}
 
@@ -187,7 +187,7 @@ public class AdminServiceImple implements IfAdminService {
 	public UserAccessDto setUserRole(UserRoleRequestDto request) {
 		String methodName = "setUserRole";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_USERS);
 		if (request == null || request.getUserId() == null || request.getRole() == null || !USER_ID.matcher(request.getUserId()).matches()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -202,6 +202,10 @@ public class AdminServiceImple implements IfAdminService {
 		WealthUserEntity user = wealthUserDao.findById(lookup);
 		if (user == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		// A role that was given the Users screen can change any other account's role, but only an admin can make an admin or change one (or a role could give itself every right).
+		if (WealthServiceConstants.ROLE_ADMIN.equals(request.getRole()) || WealthServiceConstants.ROLE_ADMIN.equals(user.getRole())) {
+			requestContextService.requireAdmin();
 		}
 		if (WealthServiceConstants.ROLE_ADMIN.equals(user.getRole()) && !WealthServiceConstants.ROLE_ADMIN.equals(request.getRole())) {
 			PaginationDto admins = new PaginationDto();
@@ -260,23 +264,29 @@ public class AdminServiceImple implements IfAdminService {
 		return dto;
 	}
 
-	// A role with nothing saved sees every menu; saved keys that are no longer known are dropped.
+	// A role with nothing saved has the menus that are not admin only; saved keys that are no longer known are dropped.
 	private List<String> savedMenusOrAll(String role) {
 		PaginationDto paginationDto = new PaginationDto();
 		paginationDto.setSearchText(role);
 		String csv = wealthUserDao.findMenusByRole(paginationDto);
 		if (csv == null || csv.isBlank()) {
-			return allKeys();
+			return defaultKeys();
 		}
 		List<String> known = allKeys();
 		return Arrays.stream(csv.split(",")).filter(known::contains).toList();
 	}
 
+	// Every entry a role can be given: all of them, the admin-only ones too.
 	private List<String> allKeys() {
 		return assignable().stream().map(WealthMenuEntity::getMenuKey).toList();
 	}
 
-	// Every entry, each top-level menu followed by its submenus: what the permission screen shows (admin-only ones are marked and cannot be ticked).
+	// What a role has when nothing is saved for it: the entries not flagged admin only (a submenu of an admin-only menu is flagged too).
+	private List<String> defaultKeys() {
+		return assignable().stream().filter(entry -> !entry.isAdminOnly() && !parentIsAdminOnly(entry)).map(WealthMenuEntity::getMenuKey).toList();
+	}
+
+	// Every entry, each top-level menu followed by its submenus: what the permission screen shows.
 	private List<WealthMenuEntity> inOrder() {
 		List<WealthMenuEntity> all = wealthMenuDao.findAll();
 		List<WealthMenuEntity> result = new ArrayList<>();
@@ -299,21 +309,8 @@ public class AdminServiceImple implements IfAdminService {
 		return entry.getParentKey() != null && wealthMenuDao.findAll().stream().anyMatch(top -> top.getMenuKey().equals(entry.getParentKey()) && top.isAdminOnly());
 	}
 
-	// The entries a role can be given, from the table: not admin only (the admin always sees those), each top-level menu followed by its submenus.
+	// The entries a role can be given, from the table: every one (the ones flagged admin only are off by default, but any role can be given them), each top-level menu followed by its submenus.
 	private List<WealthMenuEntity> assignable() {
-		List<WealthMenuEntity> all = wealthMenuDao.findAll();
-		List<WealthMenuEntity> result = new ArrayList<>();
-		for (WealthMenuEntity top : all) {
-			if (top.getParentKey() != null || top.isAdminOnly()) {
-				continue;
-			}
-			result.add(top);
-			for (WealthMenuEntity child : all) {
-				if (top.getMenuKey().equals(child.getParentKey()) && !child.isAdminOnly()) {
-					result.add(child);
-				}
-			}
-		}
-		return result;
+		return inOrder();
 	}
 }

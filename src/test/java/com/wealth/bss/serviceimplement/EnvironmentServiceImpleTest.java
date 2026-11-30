@@ -169,7 +169,7 @@ class EnvironmentServiceImpleTest {
 		assertThrows(IllegalStateException.class, () -> service.gmailJobsUpdate(gmailRequest(false, 15, java.util.List.of(5, 15, 30, 60))));
 		assertTrue(gmailJobs.current().enabled(), "not saved, so not used");
 
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::gmailJobsGet));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 15, java.util.List.of(5, 15, 30, 60)))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::gmailJobsReset));
@@ -225,7 +225,7 @@ class EnvironmentServiceImpleTest {
 		assertThrows(IllegalStateException.class, () -> service.evidenceJobUpdate(evidenceRequest(false, 17, 0)));
 		assertTrue(evidenceJob.current().enabled(), "not saved, so not used");
 
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::evidenceJobGet));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.evidenceJobUpdate(evidenceRequest(true, 17, 0))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::evidenceJobReset));
@@ -234,7 +234,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void theJobSettingsAreForAnAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::jobsGet));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, java.util.List.of(1, 5, 10, 15, 30, 60), 3, 30))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::jobsReset));
@@ -244,7 +244,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void everyActionIsForAnAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::redisGet));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.redisUpdate(request("a.example.com:6379"))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::redisReset));
@@ -263,7 +263,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void theActiveSwitchIsForAnAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.redisActive(active(false))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaActive(active(false))));
 		verify(redis, never()).setEnabled(org.mockito.ArgumentMatchers.anyBoolean());
@@ -315,7 +315,7 @@ class EnvironmentServiceImpleTest {
 		}
 		assertEquals(BaseError.REFRESH_TIME_INVALID, codeOf(() -> service.kafkaRefreshTime(null)));
 
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaRefreshTime(refreshTime(20))));
 		verify(kafka, never()).setRefreshSeconds(20);
 	}
@@ -405,7 +405,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void postgresIsForAnAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::postgresGet));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.postgresUpdate(request("db2.example.com:5432"))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::postgresReset));
@@ -561,7 +561,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void theSignupCodeIsAdminOnlyAndNeverReturned() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.signupGet()));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.signupUpdate(codeRequest("a-long-enough-code"))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.signupClose()));

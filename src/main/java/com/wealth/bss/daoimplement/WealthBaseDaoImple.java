@@ -21,7 +21,11 @@ public abstract class WealthBaseDaoImple {
 	// First statement of every write, in the same transaction: the audit log, the external-balance guard and the crtd_by / updt_by trigger
 	// read wealth.actor and wealth.user_id. Cron writes carry no user: the trigger records them as the system user 1.
 	protected void setActor(GenericEntity entity) {
-		String actor = entity.getActor() == null ? WealthServiceConstants.ACTOR_OWNER : entity.getActor();
+		setActor(entity.getActor());
+	}
+
+	protected void setActor(String writer) {
+		String actor = writer == null ? WealthServiceConstants.ACTOR_OWNER : writer;
 		String userId = WealthServiceConstants.ACTOR_CRON.equals(actor) ? null : RequestHeaderUtil.getUserId();
 		jdbcTemplate.queryForObject(QueryConstants.SET_ACTOR, String.class, actor, userId == null ? "" : userId);
 	}

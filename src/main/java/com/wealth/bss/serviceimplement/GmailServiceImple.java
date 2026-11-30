@@ -1230,7 +1230,7 @@ public class GmailServiceImple implements IfGmailService {
 	public GmailStatusDto appSave(GmailAppSaveRequestDto request) {
 		String methodName = "appSave";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		if (request == null) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
@@ -1270,7 +1270,7 @@ public class GmailServiceImple implements IfGmailService {
 	public boolean appRemove() {
 		String methodName = "appRemove";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		commonDao.delete(WealthServiceConstants.GMAIL_APP);
 		switchService(false);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
@@ -1365,7 +1365,7 @@ public class GmailServiceImple implements IfGmailService {
 			dto.setStatementMax(configured.statementMax());
 			dto.setAlertDays(configured.alertDays());
 			try {
-				requestContextService.requireAdmin();
+				requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 				dto.setClientIdMasked(maskedStart(configured.clientId()));
 			} catch (KarthiException e) {
 				dto.setClientIdMasked(null);

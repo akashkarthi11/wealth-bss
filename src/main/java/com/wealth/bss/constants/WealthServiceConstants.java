@@ -617,7 +617,47 @@ public final class WealthServiceConstants {
 
 	public static final String ROLE_USER = "user";
 	public static final String ROLE_ADMIN = "admin";
+	// The menu keys of the screens that used to be admin only. A role that has the key may use that screen and its APIs (the admin always may); the keys are rows of wealth_menus.
+	public static final String MENU_RECORDS = "records";
+	public static final String MENU_CONNECTION_HEALTH = "connection-health";
+	public static final String MENU_SETTINGS_MENUS = "settings-menus";
+	public static final String MENU_SETTINGS_USERS = "settings-users";
+	public static final String MENU_SETTINGS_PASSWORD = "settings-password";
+	public static final String MENU_SETTINGS_CONNECTIONS = "settings-connections";
+	public static final String MENU_SETTINGS_SMS_SENDERS = "settings-sms-senders";
+	public static final String MENU_SETTINGS_API_USAGE = "settings-api-usage";
+	public static final String MENU_SETTINGS_ENVIRONMENT = "settings-environment";
 	public static final String SESSION_VERSION_CLAIM = "sv";
+
+	// Interest: the screen's routes, the nightly job's tick, the references of the income entries and the accrual's schedule.
+	public static final String INTEREST_BASE = "/wealth-service/api/v1/interest";
+	public static final String INTEREST_VIEW = "/view";
+	public static final String INTEREST_ACCOUNT_UPDATE = "/accounts/update";
+	public static final String INTERNAL_INTEREST_BASE = "/wealth-service/api/v1/internal/interest";
+	public static final String INTERNAL_INTEREST_RUN_DUE = "/run-due";
+	public static final String INTEREST_JOB_LOCK_PREFIX = "wealth:interest-job:";
+	public static final int INTEREST_JOB_LOCK_HOURS = 20;
+	// 01:30 IST, the old nightly time: the accrual runs through yesterday.
+	public static final int INTEREST_JOB_START_MINUTE = 90;
+	public static final String USAGE_JOB_INTEREST = "interest-accrual";
+	public static final String INTEREST_REF_MONTH = "interest-month:";
+	public static final String INTEREST_REF_DAY = "interest-day:";
+	public static final String INTEREST_REF_CREDIT = "interest-credit:";
+	public static final String INTEREST_ENTRY_ONCE = "once";
+	public static final String INTEREST_ENTRY_AMOUNT = "amount";
+	public static final String INTEREST_ENTRY_MONTH = "month";
+	public static final String INTEREST_RECORD_DAY = "day";
+	public static final String INTEREST_RECORD_MONTH = "month";
+	public static final String INTEREST_FREQ_DAILY = "daily";
+	public static final String INTEREST_FREQ_ON_MATURITY = "on_maturity";
+	public static final String INTEREST_PRODUCT_PREFIX = "my-";
+	public static final String SUBTYPE_SAVINGS = "savings";
+	public static final String SUBTYPE_CURRENT = "current";
+	// An account of the user's own accrues from a balance up to 60 days old (changeable per account, 1 to 120); the engine's 2 days is for a product with a published rate.
+	public static final int INTEREST_OWN_MAX_AGE_DAYS = 60;
+	public static final int INTEREST_MAX_AGE_LIMIT = 120;
+	public static final int INTEREST_START_AHEAD_DAYS = 366;
+	public static final long INTEREST_FD_AMOUNT_MAX = 10_000_000_000L;
 
 	// Same limits and window as the Node login: 5 per email, 20 per IP, 15 minutes.
 	public static final int LOGIN_EMAIL_LIMIT = 5;

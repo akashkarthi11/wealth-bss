@@ -89,7 +89,8 @@ public class MenusServiceImple implements IfMenusService {
 		if (!entry.isActive()) {
 			return false;
 		}
-		return admin || (!entry.isAdminOnly() && (allowed == null || allowed.contains(entry.getMenuKey())));
+		// A role with nothing saved has the entries that are not flagged admin only (a flagged top menu hides its submenus too); a saved list is what the role has, whatever the flag says.
+		return admin || (allowed == null ? !entry.isAdminOnly() : allowed.contains(entry.getMenuKey()));
 	}
 
 	private NavMenuDto toDto(WealthMenuEntity entry, String group) {

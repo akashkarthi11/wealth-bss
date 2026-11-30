@@ -248,7 +248,7 @@ class SmsServiceTest {
 		WealthBankSenderEntity pending = sender("Slice", "SLICEIT", "pending");
 		when(senders.findAll()).thenReturn(List.of(pending));
 		assertEquals("SLICEIT", service.listSenders().get(0).getSender());
-		verify(context).requireAdmin();
+		verify(context).requireMenu("settings-sms-senders");
 
 		SmsSenderDecideRequestDto decide = new SmsSenderDecideRequestDto();
 		decide.setId(pending.getId());
@@ -279,7 +279,7 @@ class SmsServiceTest {
 		when(senders.update(row.getId(), "Kotak Mahindra", "KOTAKM")).thenReturn(true);
 		when(senders.findById(row.getId())).thenReturn(sender("Kotak Mahindra", "KOTAKM", "approved"));
 		assertEquals("KOTAKM", service.updateSender(edit).getSender());
-		verify(context).requireAdmin();
+		verify(context).requireMenu("settings-sms-senders");
 		WealthBankSenderEntity twin = sender("Kotak Mahindra", "KOTAKM", "approved");
 		twin.setId("71111111-1111-4111-8111-111111111111");
 		when(senders.find("Kotak Mahindra", "KOTAKM")).thenReturn(twin);

@@ -87,7 +87,7 @@ class ThirdPartyServiceImpleTest {
 
 	@Test
 	void everyActionIsForAnAdminOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::list));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.save(save("gemini", "G", "https://a.example.com", "k", true, 1))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.test(provider("gemini"))));
@@ -134,9 +134,24 @@ class ThirdPartyServiceImpleTest {
 	}
 
 	@Test
+	void aRoleGivenOnlyConnectionHealthOrOnlyTheConnectionsSettingSeesTheFullOverview() {
+		when(dao.overview(any(), any())).thenReturn(List.of(overviewRow("gmail", null)));
+		for (String menu : new String[] { "connection-health", "settings-connections" }) {
+			org.mockito.Mockito.reset(context);
+			doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.argThat(key -> !menu.equals(key)));
+
+			assertTrue(service.overview().isAdmin(), menu);
+		}
+		org.mockito.Mockito.reset(context);
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.argThat(key -> !"settings-sms-senders".equals(key)));
+		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("user-1");
+		assertFalse(service.overview().isAdmin(), "an unrelated menu does not show every user's connections");
+	}
+
+	@Test
 	void aUserSeesOnlyTheirOwnConnectionsAndNoCommonKeys() {
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("user-1");
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		when(dao.overview("main", "")).thenReturn(List.of(overviewRow("gmail", null)));
 		when(dao.overview("user", "user-1")).thenReturn(List.of(overviewRow("gmail-user", "me@example.com")));
 

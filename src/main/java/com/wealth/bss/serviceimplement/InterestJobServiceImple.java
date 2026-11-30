@@ -1,0 +1,105 @@
+package com.wealth.bss.serviceimplement;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.wealth.bss.config.InterestEngine;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfApiUsageService;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.nexus.service.IfNexusReadService;
+import com.wealth.bss.serviceinterface.IfInterestAccrualService;
+import com.wealth.bss.serviceinterface.IfInterestAccrualService.Outcome;
+import com.wealth.bss.serviceinterface.IfInterestJobService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+
+@Service
+public class InterestJobServiceImple implements IfInterestJobService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(InterestJobServiceImple.class);
+
+	private final IfInterestAccrualService accrual;
+	private final IfNexusCacheService nexusCache;
+	private final IfNexusReadService nexusRead;
+	private final IfApiUsageService usage;
+	private final String serviceKey;
+	private final Clock clock;
+	private final Executor worker;
+
+	@Autowired
+	public InterestJobServiceImple(IfInterestAccrualService accrual, IfNexusCacheService nexusCache, IfNexusReadService nexusRead, IfApiUsageService usage,
+			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(accrual, nexusCache, nexusRead, usage, serviceKey, Clock.system(InterestEngine.IST), Executors.newSingleThreadExecutor(runnable -> {
+			Thread thread = new Thread(runnable, "interest-job");
+			thread.setDaemon(true);
+			return thread;
+		}));
+	}
+
+	InterestJobServiceImple(IfInterestAccrualService accrual, IfNexusCacheService nexusCache, IfNexusReadService nexusRead, IfApiUsageService usage, String serviceKey, Clock clock, Executor worker) {
+		this.accrual = accrual;
+		this.nexusCache = nexusCache;
+		this.nexusRead = nexusRead;
+		this.usage = usage;
+		this.serviceKey = serviceKey == null ? "" : serviceKey;
+		this.clock = clock;
+		this.worker = worker;
+	}
+
+	@Override
+	public int runDue(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
+		}
+		ZonedDateTime time = ZonedDateTime.now(clock);
+		if (time.getHour() * 60 + time.getMinute() < WealthServiceConstants.INTEREST_JOB_START_MINUTE) {
+			return 0;
+		}
+		// One run a day: the lock for today's date is taken once and kept for the day, so a restart or a second instance does not run it again.
+		if (!nexusCache.tryLock(WealthServiceConstants.INTEREST_JOB_LOCK_PREFIX + time.toLocalDate(), Duration.ofHours(WealthServiceConstants.INTEREST_JOB_LOCK_HOURS))) {
+			return 0;
+		}
+		worker.execute(this::runOnce);
+		return 1;
+	}
+
+	// Every user with interest set up, one after the other. A user that fails does not stop the others; the run is then recorded as partly failed.
+	private void runOnce() {
+		LOGGER.info(WealthServiceConstants.ENTERING + "interestJob");
+		usage.runJob(WealthServiceConstants.USAGE_JOB_INTEREST, (BooleanSupplier) () -> {
+			boolean clean = true;
+			List<String> users = accrual.userIds();
+			int rows = 0;
+			for (String userId : users) {
+				try {
+					List<Outcome> outcomes = accrual.accrue(userId);
+					for (Outcome outcome : outcomes) {
+						rows += outcome.rowsWritten();
+						clean &= !"failed".equals(outcome.status());
+					}
+					nexusRead.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
+					nexusRead.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
+				} catch (RuntimeException e) {
+					clean = false;
+					LOGGER.warn("The interest job failed for one user (" + e.getClass().getSimpleName() + ")");
+				}
+			}
+			LOGGER.info(WealthServiceConstants.EXITING + "interestJob | users=" + users.size() + " rowsWritten=" + rows);
+			return clean;
+		});
+	}
+}

@@ -23,7 +23,8 @@ class RequireAdminTest {
 	private static final String ID = "3f2b8c1e-0a4d-4c55-9d0e-1b6c7a8d9e10";
 
 	private NexusServiceClient nexus;
-	private final RequestContextServiceImple service = new RequestContextServiceImple(mock(IfRequestHeaderService.class), mock(IfWealthUserDao.class));
+	private final IfWealthUserDao users = mock(IfWealthUserDao.class);
+	private final RequestContextServiceImple service = new RequestContextServiceImple(mock(IfRequestHeaderService.class), users);
 
 	@SuppressWarnings("unchecked")
 	@BeforeEach
@@ -63,5 +64,36 @@ class RequireAdminTest {
 	void noCallerIsRefused() {
 		RequestHeaderUtil.clear();
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, service::requireAdmin).getMessage());
+	}
+
+	@Test
+	void anAdminHasEveryMenuWithoutAskingTheTable() {
+		callerHasRole("admin");
+		service.requireMenu("settings-environment");
+		org.mockito.Mockito.verifyNoInteractions(users);
+	}
+
+	@Test
+	void aRoleThatWasGivenTheMenuPassesAndOneThatWasNotIsRefused() {
+		callerHasRole("co-admin");
+		when(users.findMenusByRole(org.mockito.ArgumentMatchers.argThat(p -> p != null && "co-admin".equals(p.getSearchText())))).thenReturn("overview,settings,settings-environment");
+		service.requireMenu("settings-environment");
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-users")).getMessage());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-environ")).getMessage(), "a part of a key is not the key");
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu(null)).getMessage());
+	}
+
+	@Test
+	void aRoleWithNothingSavedHasNoAdminScreenAndNoCallerOrRoleIsRefused() {
+		callerHasRole("user");
+		when(users.findMenusByRole(org.mockito.ArgumentMatchers.any())).thenReturn(null);
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-environment")).getMessage());
+		when(users.findMenusByRole(org.mockito.ArgumentMatchers.any())).thenReturn("  ");
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-environment")).getMessage());
+
+		callerHasRole(null);
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-environment")).getMessage());
+		RequestHeaderUtil.clear();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.requireMenu("settings-environment")).getMessage());
 	}
 }

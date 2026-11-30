@@ -50,7 +50,7 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 
 	@Override
 	public List<ThirdPartyDto> list() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		// The Gmail rows have their own cards (Connections and My connections), not a key box here.
 		return connectionDao.findAll().stream().filter(row -> !row.getProvider().startsWith(WealthServiceConstants.GMAIL_APP)).map(this::toDto).toList();
 	}
@@ -59,7 +59,7 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 	public ThirdPartyDto save(ThirdPartySaveRequestDto request) {
 		String methodName = "save";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		if (request == null || request.getProvider() == null || !PROVIDER.matcher(request.getProvider()).matches()) {
 			throw new KarthiException(BaseError.PROVIDER_INVALID);
 		}
@@ -102,7 +102,7 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 	public ThirdPartyDto test(ProviderRequestDto request) {
 		String methodName = "test";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		WealthConnectionEntity row = find(request);
 		String key = cipher.decrypt(row.getCredentialEnc());
 		boolean worked;
@@ -123,19 +123,15 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 
 	@Override
 	public void remove(ProviderRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		WealthConnectionEntity row = find(request);
 		connectionDao.delete(row.getProvider());
 	}
 
 	@Override
 	public com.wealth.common.model.dto.admin.ConnectionsOverviewDto overview() {
-		boolean admin = true;
-		try {
-			requestContextService.requireAdmin();
-		} catch (KarthiException e) {
-			admin = false;
-		}
+		// The full view (every provider and every user's connections) is for an admin or a role given Connection health or the Connections setting.
+		boolean admin = allowed(WealthServiceConstants.MENU_CONNECTION_HEALTH) || allowed(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
 		com.wealth.common.model.dto.admin.ConnectionsOverviewDto result = new com.wealth.common.model.dto.admin.ConnectionsOverviewDto();
 		result.setAdmin(admin);
 		result.setMain(connectionDao.overview("main", ""));
@@ -144,6 +140,15 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 		}
 		result.setUser(connectionDao.overview("user", admin ? "" : RequestHeaderUtil.getUserId()));
 		return result;
+	}
+
+	private boolean allowed(String menuKey) {
+		try {
+			requestContextService.requireMenu(menuKey);
+			return true;
+		} catch (KarthiException e) {
+			return false;
+		}
 	}
 
 	// A real sign-in, so a wrong PIN or TOTP secret shows up on Test; the reason is logged without any secret.

@@ -228,11 +228,15 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 	public void resetPassword(PasswordResetRequestDto request) {
 		String methodName = "resetPassword";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_PASSWORD);
 		String email = requireEmail(request == null ? null : request.getEmail());
 		String newPassword = requirePassword(request.getNewPassword());
 		limitAuthPerIp();
 		throwOnPasswordProblem(newPassword);
+		// A role that was given this screen can reset any password except an admin's: that stays with an admin, or the screen would be a way to take over the admin account.
+		if (wealthUserDao.findAll().stream().anyMatch(account -> email.equalsIgnoreCase(account.getEmail()) && WealthServiceConstants.ROLE_ADMIN.equals(account.getRole()))) {
+			requestContextService.requireAdmin();
+		}
 		WealthUserEntity updated = wealthUserDao.updatePassword(credentialFor(email, newPassword));
 		if (updated == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);
