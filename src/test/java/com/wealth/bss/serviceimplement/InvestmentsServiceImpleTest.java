@@ -291,19 +291,16 @@ class InvestmentsServiceImpleTest {
 	}
 
 	@Test
-	void aUserWhoIsNotAnAdminSeesOnlyTheStocksTheyHoldThemselves() {
-		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity own = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
-		own.setSymbol("ITC");
-		own.setDays(10);
+	void aUserWhoIsNotAnAdminSeesTheSameListOfEveryStockAnyoneHoldsAndIsOnlyToldTheyCannotFetch() {
 		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
-		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(own));
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(historyRow("HAL", "NSE"), historyRow("ITC", "NSE")));
 
 		com.wealth.common.model.dto.invest.PriceHistoryDto result = service.priceHistory();
 
-		org.junit.jupiter.api.Assertions.assertFalse(result.isEveryone());
-		org.junit.jupiter.api.Assertions.assertEquals(1, result.getStocks().size());
-		org.junit.jupiter.api.Assertions.assertEquals("ITC", result.getStocks().get(0).getSymbol());
-		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryAll(org.mockito.ArgumentMatchers.any());
+		org.junit.jupiter.api.Assertions.assertFalse(result.isEveryone(), "the flag only says the caller is not an admin");
+		org.junit.jupiter.api.Assertions.assertEquals(2, result.getStocks().size());
+		org.junit.jupiter.api.Assertions.assertEquals("HAL", result.getStocks().get(0).getSymbol());
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryByUser(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 	}
 
 	private static com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity historyRow(String symbol, String exchange) {
@@ -351,14 +348,26 @@ class InvestmentsServiceImpleTest {
 	}
 
 	@Test
-	void aStockTheUserDoesNotHoldIsRefusedAndItsClosesAreNeverRead() {
-		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
-		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(historyRow("ITC", "NSE")));
+	void aStockNobodyHoldsIsRefusedAndItsClosesAreNeverRead() {
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(historyRow("ITC", "NSE")));
 
 		com.wealth.common.generic.KarthiException refused = org.junit.jupiter.api.Assertions.assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.priceCloses(ask("HAL")));
 
 		org.junit.jupiter.api.Assertions.assertEquals(com.wealth.common.generic.BaseError.INVALID_REQUEST, refused.getMessage());
 		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findDailyCloses(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void aUserWhoIsNotAnAdminCanChartAnyStockOnTheCommonList() {
+		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(historyRow("HAL", "NSE")));
+		when(dao.findHeldInstruments()).thenReturn(java.util.List.of(instrument("i-hal", "HAL", "NSE")));
+		when(dao.findDailyCloses("i-hal", "angel-one-eod")).thenReturn(java.util.List.of(close("2026-11-27", "4350.25")));
+
+		com.wealth.common.model.dto.invest.PriceChartDto result = service.priceCloses(ask("HAL"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(1, result.getCloses().size());
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryByUser(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 	}
 
 	@Test

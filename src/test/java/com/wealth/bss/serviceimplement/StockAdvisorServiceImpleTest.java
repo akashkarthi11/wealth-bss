@@ -69,6 +69,7 @@ class StockAdvisorServiceImpleTest {
 		service = new StockAdvisorServiceImple(context, advisor, connections, cipher, agent, holdBack, waits::add);
 		RequestHeaderUtil.setUserId(USER);
 		when(cipher.decrypt("enc")).thenReturn("agent-secret");
+		when(advisor.findHolder(anyString(), anyString())).thenReturn(USER);
 	}
 
 	@AfterEach
@@ -108,7 +109,7 @@ class StockAdvisorServiceImpleTest {
 
 	@Test
 	void theListShowsTheHeldStocksWithTheirNewestRunAndWhetherTheAgentIsOn() {
-		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", RUN, "completed", 9, "HOLD"), row("BEL", null, null, null, null)));
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", RUN, "completed", 9, "HOLD"), row("BEL", null, null, null, null)));
 
 		AdvisorListDto off = service.list();
 		assertFalse(off.isAgentReady());
@@ -127,8 +128,8 @@ class StockAdvisorServiceImpleTest {
 
 	@Test
 	void aRunNeedsAHeldSymbolAndAnAgentThatIsOn() {
-		assertEquals("Choose one of your held stocks.", service.run(request("HAL'; --", null)).getNote());
-		assertEquals("Choose one of your held stocks.", service.run(null).getNote());
+		assertEquals("Choose one of the listed stocks.", service.run(request("HAL'; --", null)).getNote());
+		assertEquals("Choose one of the listed stocks.", service.run(null).getNote());
 		assertTrue(service.run(request("HAL", null)).getNote().startsWith("The AI agent is not set up"));
 		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
 	}
@@ -140,7 +141,7 @@ class StockAdvisorServiceImpleTest {
 		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenThrow(new AgentFailure("UNAUTHORIZED", 0));
 		when(agent.run(anyString(), anyString(), anyString(), eq("ITC"))).thenThrow(new AgentFailure("UNREACHABLE", 0));
 
-		assertEquals("That stock is not an active holding of yours.", service.run(request("bel", null)).getNote());
+		assertEquals("Nobody holds that stock now.", service.run(request("bel", null)).getNote());
 		assertTrue(service.run(request("HAL", null)).getNote().contains("refused the key"));
 		assertTrue(service.run(request("ITC", null)).getNote().contains("could not be reached"));
 		assertTrue(queued.isEmpty());
@@ -150,7 +151,7 @@ class StockAdvisorServiceImpleTest {
 	void startingARunAsksTheAgentForTheUserAndTheStockAndAdvancesItInTheBackgroundUntilItEnds() {
 		agentOn();
 		when(agent.run("https://ai-agent.test", "agent-secret", USER, "HAL")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"created\":true,\"status\":\"queued\",\"nextStep\":0}"));
-		when(advisor.findRun(RUN, USER)).thenReturn(row("HAL", RUN, "queued", 0, null));
+		when(advisor.findRun(RUN)).thenReturn(row("HAL", RUN, "queued", 0, null));
 		when(agent.advance("https://ai-agent.test", "agent-secret", RUN)).thenReturn(json("{\"ok\":true,\"status\":\"running\",\"step\":0,\"nextStep\":1,\"retryAfterMs\":13000}"),
 				json("{\"ok\":true,\"status\":\"running\",\"waiting\":true,\"retryAfterMs\":4000}"), json("{\"ok\":true,\"status\":\"completed\",\"done\":true,\"decision\":\"HOLD\"}"));
 
@@ -217,7 +218,7 @@ class StockAdvisorServiceImpleTest {
 		agentOn();
 		WealthAdvisorStockEntity today = row("BEL", RUN, "completed", 9, "HOLD");
 		today.setRunAt(Timestamp.from(Instant.now()));
-		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", null, null, null, null), today, row("ITC", "33333333-3333-3333-3333-333333333333", "failed", 4, null), row("LT", null, null, null, null)));
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", null, null, null, null), today, row("ITC", "33333333-3333-3333-3333-333333333333", "failed", 4, null), row("LT", null, null, null, null)));
 		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenReturn(json("{\"ok\":true,\"runId\":\"44444444-4444-4444-4444-444444444444\",\"status\":\"running\"}"));
 		when(agent.run(anyString(), anyString(), anyString(), eq("ITC"))).thenReturn(json("{\"ok\":true,\"runId\":\"33333333-3333-3333-3333-333333333333\",\"status\":\"running\"}"));
 		when(agent.run(anyString(), anyString(), anyString(), eq("LT"))).thenThrow(new AgentFailure("NOT_HELD", 0));
@@ -240,8 +241,8 @@ class StockAdvisorServiceImpleTest {
 	@Test
 	void runAgainAfterAFinishedRunAsksTheAgentForANewRunAndAnyOtherStateForTheRunOfTheDay() {
 		agentOn();
-		when(advisor.findLatestRun(USER, "AWL")).thenReturn(row("AWL", RUN, "completed", 9, "DATA REQUIRED"));
-		when(advisor.findLatestRun(USER, "HAL")).thenReturn(row("HAL", RUN, "failed", 4, null));
+		when(advisor.findLatestRun("AWL")).thenReturn(row("AWL", RUN, "completed", 9, "DATA REQUIRED"));
+		when(advisor.findLatestRun("HAL")).thenReturn(row("HAL", RUN, "failed", 4, null));
 		when(agent.run(anyString(), anyString(), anyString(), eq("AWL"), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"queued\"}"));
 		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"running\"}"));
 
@@ -259,7 +260,7 @@ class StockAdvisorServiceImpleTest {
 		closedToday.setRunAt(Timestamp.from(Instant.now()));
 		WealthAdvisorStockEntity debatedToday = row("BEL", RUN, "completed", 9, "HOLD");
 		debatedToday.setRunAt(Timestamp.from(Instant.now()));
-		when(advisor.findStocks(USER)).thenReturn(List.of(closedToday, debatedToday));
+		when(advisor.findStocks()).thenReturn(List.of(closedToday, debatedToday));
 		when(agent.run(anyString(), anyString(), anyString(), eq("AWL"), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"completed\"}"));
 
 		service.runAll();
@@ -273,7 +274,7 @@ class StockAdvisorServiceImpleTest {
 
 	@Test
 	void runAllDoesNothingWithoutTheAgentAndIsForAnAdminOnly() {
-		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", null, null, null, null)));
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", null, null, null, null)));
 
 		assertFalse(service.runAll().isAgentReady());
 		assertTrue(queued.isEmpty());
@@ -284,7 +285,7 @@ class StockAdvisorServiceImpleTest {
 
 	@Test
 	void theDetailGivesTheRunWithItsMessagesAndTheReadableText() {
-		when(advisor.findRun(RUN, USER)).thenReturn(row("HAL", RUN, "completed", 9, "BUY"));
+		when(advisor.findRun(RUN)).thenReturn(row("HAL", RUN, "completed", 9, "BUY"));
 		WealthAdvisorMessageEntity json = new WealthAdvisorMessageEntity();
 		json.setSequenceNo(0);
 		json.setRoundNo(1);
@@ -314,7 +315,7 @@ class StockAdvisorServiceImpleTest {
 
 	@Test
 	void aRunThatIsNotTheUsersOrNotValidIsANoteAndNothingIsRead() {
-		when(advisor.findRun(RUN, USER)).thenReturn(null);
+		when(advisor.findRun(RUN)).thenReturn(null);
 
 		assertEquals("Choose a run.", service.detail(request(null, "nope")).getNote());
 		assertEquals("That run was not found.", service.detail(request(null, RUN)).getNote());
@@ -322,13 +323,69 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
-	void everyCallIsForAnAdminOnly() {
+	void startingARunIsForAnAdminOnlyButTheListAndTheDetailAreForEveryUser() {
 		doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", RUN, "completed", 9, "HOLD")));
+		when(advisor.findRun(RUN)).thenReturn(row("HAL", RUN, "completed", 9, "HOLD"));
 
-		assertThrows(KarthiException.class, () -> service.list());
 		assertThrows(KarthiException.class, () -> service.run(request("HAL", null)));
-		assertThrows(KarthiException.class, () -> service.detail(request(null, RUN)));
+		assertThrows(KarthiException.class, () -> service.runAll());
+		AdvisorListDto list = service.list();
+		assertFalse(list.isCanRun(), "a user who is not an admin may look but not run");
+		assertEquals(1, list.getStocks().size());
+		assertEquals("HOLD", service.detail(request(null, RUN)).getDecision());
 		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void anAdminSeesThatTheyMayRunFromTheList() {
+		when(advisor.findStocks()).thenReturn(List.of());
+
+		assertTrue(service.list().isCanRun());
+	}
+
+	@Test
+	void aRunByHandUsesAHolderOfTheStockNotTheCallerWhenTheCallerDoesNotHoldIt() {
+		agentOn();
+		String holder = "99999999-9999-9999-9999-999999999999";
+		when(advisor.findHolder("HAL", USER)).thenReturn(holder);
+		when(agent.run("https://ai-agent.test", "agent-secret", holder, "HAL")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"running\"}"));
+		when(advisor.findRun(RUN)).thenReturn(row("HAL", RUN, "running", 1, null));
+
+		AdvisorRunDto started = service.run(request("HAL", null));
+
+		assertEquals(RUN, started.getRunId());
+		verify(agent).run("https://ai-agent.test", "agent-secret", holder, "HAL");
+	}
+
+	@Test
+	void aStockNobodyHoldsIsRefusedWithANoteAndTheAgentIsNotAsked() {
+		agentOn();
+		when(advisor.findHolder("HAL", USER)).thenReturn(null);
+
+		assertEquals("Nobody holds that stock now.", service.run(request("HAL", null)).getNote());
+		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void theNewStocksAreRunOneAfterAnotherWithTheirHolderAndNothingRunsWithoutTheAgent() {
+		WealthAdvisorStockEntity hal = row("HAL", null, null, null, null);
+		hal.setUserId("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+		WealthAdvisorStockEntity bel = row("BEL", null, null, null, null);
+		bel.setUserId("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+		when(advisor.findNewStocks()).thenReturn(List.of(hal, bel));
+		assertEquals(2, service.newStockCount());
+		assertEquals(0, service.runNewStocks(), "the agent is not set up");
+		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
+
+		agentOn();
+		when(agent.run(anyString(), anyString(), anyString(), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"completed\"}"));
+
+		assertEquals(2, service.runNewStocks());
+
+		verify(agent).run("https://ai-agent.test", "agent-secret", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "HAL");
+		verify(agent).run("https://ai-agent.test", "agent-secret", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "BEL");
+		assertTrue(queued.isEmpty(), "the job runs them on its own thread, not the worker");
 	}
 
 	private static AdvisorRequestDto request(String symbol, String runId) {

@@ -31,6 +31,7 @@ import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
+import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -46,6 +47,7 @@ class StockEvidenceJobServiceImpleTest {
 	private IfWealthConnectionDao connections;
 	private IfBrokerSyncService broker;
 	private IfStockEvidenceService evidence;
+	private IfStockAdvisorService advisor;
 	private IfNexusCacheService nexusCache;
 	private IfApiUsageService usage;
 	private EvidenceJobSettings settings;
@@ -55,6 +57,7 @@ class StockEvidenceJobServiceImpleTest {
 		connections = mock(IfWealthConnectionDao.class);
 		broker = mock(IfBrokerSyncService.class);
 		evidence = mock(IfStockEvidenceService.class);
+		advisor = mock(IfStockAdvisorService.class);
 		nexusCache = mock(IfNexusCacheService.class);
 		usage = mock(IfApiUsageService.class);
 		settings = new EvidenceJobSettings();
@@ -104,7 +107,7 @@ class StockEvidenceJobServiceImpleTest {
 
 	private StockEvidenceJobServiceImple at(String isoIst, long pollMillis, long maxWaitMillis) {
 		Clock clock = Clock.fixed(ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new StockEvidenceJobServiceImple(connections, broker, evidence, nexusCache, usage, settings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
+		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, nexusCache, usage, settings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
 	}
 
 	@Test
@@ -208,5 +211,75 @@ class StockEvidenceJobServiceImpleTest {
 		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
 
 		assertEquals("The run stopped before it finished.", settings.lastNote());
+	}
+
+	@Test
+	void aNewStockGetsTheWholeChainAtOnceEvenOnAWeekendAndTheNoteSaysSo() {
+		when(advisor.newStockCount()).thenReturn(2);
+		when(advisor.runNewStocks()).thenReturn(2);
+
+		assertEquals(1, at("2026-12-05T11:00:00").runDue(KEY));
+
+		InOrder order = inOrder(broker, evidence, advisor);
+		order.verify(broker).priceHistoryStartAs(OWNER);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(advisor).runNewStocks();
+		verify(nexusCache).tryLock(eq("wealth:evidence-new-stocks"), eq(Duration.ofMinutes(30)));
+		assertEquals("New stocks. Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Stock Advisor runs: 2.", settings.lastNote());
+	}
+
+	@Test
+	void whenTheDailyRunHasAlreadyHappenedANewStockStillGetsItsOwnRun() {
+		when(advisor.newStockCount()).thenReturn(1);
+		StockEvidenceJobServiceImple service = at("2026-12-01T18:00:00");
+		assertEquals(1, service.runDue(KEY));
+		when(nexusCache.tryLock(eq("wealth:evidence-job:2026-12-01"), any(Duration.class))).thenReturn(false);
+
+		assertEquals(1, service.runDue(KEY));
+
+		verify(advisor).runNewStocks();
+	}
+
+	@Test
+	void withNoNewStockNothingExtraRunsAndNoLockIsTaken() {
+		when(advisor.newStockCount()).thenReturn(0);
+
+		assertEquals(0, at("2026-12-05T11:00:00").runDue(KEY));
+
+		verify(nexusCache, never()).tryLock(any(), any(Duration.class));
+		verify(advisor, never()).runNewStocks();
+	}
+
+	@Test
+	void aNewStockIsLeftAloneWhileTheJobIsSwitchedOff() {
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		when(advisor.newStockCount()).thenReturn(3);
+
+		assertEquals(0, at("2026-12-05T11:00:00").runDue(KEY));
+
+		verify(advisor, never()).runNewStocks();
+		verify(broker, never()).priceHistoryStartAs(any());
+	}
+
+	@Test
+	void theNewStockLockKeepsTheNextTicksFromStartingTheChainAgain() {
+		when(advisor.newStockCount()).thenReturn(1);
+		when(nexusCache.tryLock(eq("wealth:evidence-new-stocks"), any(Duration.class))).thenReturn(false);
+
+		assertEquals(0, at("2026-12-05T11:00:00").runDue(KEY));
+
+		verify(broker, never()).priceHistoryStartAs(any());
+		verify(advisor, never()).runNewStocks();
+	}
+
+	@Test
+	void withoutAnAngelOneOwnerTheNewStockChainStopsWithANoteAndNoAdvisorRun() {
+		when(advisor.newStockCount()).thenReturn(1);
+		when(connections.findAll()).thenReturn(List.of());
+
+		assertEquals(1, at("2026-12-05T11:00:00").runDue(KEY));
+
+		verify(advisor, never()).runNewStocks();
+		assertTrue(settings.lastNote().startsWith("Nothing ran for the new stocks: no admin owns the Angel One connection"), settings.lastNote());
 	}
 }

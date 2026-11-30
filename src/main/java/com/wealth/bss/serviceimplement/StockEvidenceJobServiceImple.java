@@ -23,6 +23,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
+import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceJobService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.generic.BaseError;
@@ -39,6 +40,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	private final IfWealthConnectionDao connectionDao;
 	private final IfBrokerSyncService broker;
 	private final IfStockEvidenceService evidence;
+	private final IfStockAdvisorService advisor;
 	private final IfNexusCacheService nexusCache;
 	private final IfApiUsageService usage;
 	private final EvidenceJobSettings settings;
@@ -49,9 +51,9 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	private final long maxWaitMillis;
 
 	@Autowired
-	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfNexusCacheService nexusCache, IfApiUsageService usage,
-			EvidenceJobSettings settings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(connectionDao, broker, evidence, nexusCache, usage, settings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
+			IfApiUsageService usage, EvidenceJobSettings settings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(connectionDao, broker, evidence, advisor, nexusCache, usage, settings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "stock-evidence-job");
 					thread.setDaemon(true);
@@ -59,11 +61,12 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				}), WealthServiceConstants.EVIDENCE_JOB_POLL_MILLIS, WealthServiceConstants.EVIDENCE_JOB_MAX_WAIT_MILLIS);
 	}
 
-	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfNexusCacheService nexusCache, IfApiUsageService usage,
-			EvidenceJobSettings settings, String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
+	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
+			IfApiUsageService usage, EvidenceJobSettings settings, String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
 		this.connectionDao = connectionDao;
 		this.broker = broker;
 		this.evidence = evidence;
+		this.advisor = advisor;
 		this.nexusCache = nexusCache;
 		this.usage = usage;
 		this.settings = settings;
@@ -81,17 +84,45 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
 		EvidenceJobSettings.Values now = settings.current();
+		if (!now.enabled()) {
+			return 0;
+		}
 		ZonedDateTime time = ZonedDateTime.now(clock);
 		boolean weekday = time.getDayOfWeek() != DayOfWeek.SATURDAY && time.getDayOfWeek() != DayOfWeek.SUNDAY;
-		if (!now.enabled() || !weekday || time.getHour() * 60 + time.getMinute() < now.minuteOfDay()) {
-			return 0;
-		}
+		boolean dailyDue = weekday && time.getHour() * 60 + time.getMinute() >= now.minuteOfDay();
 		// One run a day: the lock for today's date is taken once and kept for the day, so a restart or a second instance does not run it again.
-		if (!nexusCache.tryLock(WealthServiceConstants.EVIDENCE_JOB_LOCK_PREFIX + time.toLocalDate(), Duration.ofHours(WealthServiceConstants.EVIDENCE_JOB_LOCK_HOURS))) {
-			return 0;
+		if (dailyDue && nexusCache.tryLock(WealthServiceConstants.EVIDENCE_JOB_LOCK_PREFIX + time.toLocalDate(), Duration.ofHours(WealthServiceConstants.EVIDENCE_JOB_LOCK_HOURS))) {
+			worker.execute(this::runOnce);
+			return 1;
 		}
-		worker.execute(this::runOnce);
-		return 1;
+		// Whenever a stock that has no Stock Advisor run yet is held by anyone, it gets the whole chain at once, whatever the time of day.
+		if (advisor.newStockCount() > 0 && nexusCache.tryLock(WealthServiceConstants.EVIDENCE_NEW_STOCKS_LOCK, Duration.ofMinutes(WealthServiceConstants.EVIDENCE_NEW_STOCKS_LOCK_MINUTES))) {
+			worker.execute(this::runNewStocks);
+			return 1;
+		}
+		return 0;
+	}
+
+	// New stocks, on the job's own thread: the price history and the evidence (each fetches only what is not stored yet), then the Stock Advisor run of each new stock, which everyone then sees.
+	private void runNewStocks() {
+		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob.newStocks");
+		String note;
+		try {
+			String owner = angelOneOwner();
+			if (owner == null) {
+				note = "Nothing ran for the new stocks: no admin owns the Angel One connection (Connections > Common).";
+			} else {
+				String history = historyStep(owner);
+				String collected = collectStep(owner);
+				int debated = advisor.runNewStocks();
+				note = "New stocks. Price history: " + history + " Evidence: " + collected + " Stock Advisor runs: " + debated + ".";
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("The run for the new stocks stopped (" + e.getClass().getSimpleName() + ")");
+			note = "The run for the new stocks stopped before it finished.";
+		}
+		settings.finished(Instant.now(clock), note);
+		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.newStocks | " + note);
 	}
 
 	// The steps, in order, on the job's own thread. Each step is on its own: a price history that cannot start (no login) does not stop the evidence collection.

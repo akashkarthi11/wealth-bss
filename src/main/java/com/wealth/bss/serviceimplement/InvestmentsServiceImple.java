@@ -65,14 +65,14 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 	@Override
 	public PriceHistoryDto priceHistory() {
 		List<PriceHistoryRowDto> stocks = new ArrayList<>();
-		// The prices are common market data, so an admin sees every stock anyone holds; another user sees only the stocks they hold themselves (other users' holdings are not theirs to see).
+		// The prices are common market data: every user sees the same list, every stock anyone holds. "everyone" only says whether the caller is an admin, who may fetch or update the history.
 		boolean everyone = true;
 		try {
 			requestContextService.requireAdmin();
 		} catch (KarthiException e) {
 			everyone = false;
 		}
-		List<WealthPriceHistoryRowEntity> rows = visibleHistoryRows(everyone);
+		List<WealthPriceHistoryRowEntity> rows = historyRows();
 		for (WealthPriceHistoryRowEntity row : rows) {
 			PriceHistoryRowDto dto = new PriceHistoryRowDto();
 			dto.setSymbol(row.getSymbol());
@@ -93,12 +93,11 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		return result;
 	}
 
-	private List<WealthPriceHistoryRowEntity> visibleHistoryRows(boolean everyone) {
-		return everyone ? wealthInvestmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)
-				: wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+	private List<WealthPriceHistoryRowEntity> historyRows() {
+		return wealthInvestmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
 	}
 
-	// Only a stock the caller may see on the Price history list is drawn; any other symbol is refused the same way as a bad one.
+	// Any stock on the Price history list (every stock anyone holds) is drawn for any user; another symbol is refused the same way as a bad one.
 	@Override
 	public PriceChartDto priceCloses(PriceChartRequestDto request) {
 		String methodName = "priceCloses";
@@ -107,13 +106,7 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		if (symbol.isEmpty() || symbol.length() > WealthServiceConstants.PRICE_CHART_SYMBOL_MAX) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		boolean everyone = true;
-		try {
-			requestContextService.requireAdmin();
-		} catch (KarthiException e) {
-			everyone = false;
-		}
-		WealthPriceHistoryRowEntity row = visibleHistoryRows(everyone).stream().filter(item -> symbol.equalsIgnoreCase(item.getSymbol())).findFirst()
+		WealthPriceHistoryRowEntity row = historyRows().stream().filter(item -> symbol.equalsIgnoreCase(item.getSymbol())).findFirst()
 				.orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
 		WealthInstrumentEntity instrument = wealthInvestmentDao.findHeldInstruments().stream()
 				.filter(item -> symbol.equalsIgnoreCase(item.getSymbol()) && java.util.Objects.equals(row.getExchange(), item.getExchange())).findFirst()

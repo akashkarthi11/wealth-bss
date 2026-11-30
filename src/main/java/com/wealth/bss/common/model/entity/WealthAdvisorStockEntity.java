@@ -13,6 +13,8 @@ public class WealthAdvisorStockEntity extends GenericEntity {
 	private static final long serialVersionUID = 1L;
 
 	private String symbol;
+	// a holder of the stock, filled only by the query of the new stocks
+	private String userId;
 	private String company;
 	private String runId;
 	private String status;

@@ -74,6 +74,9 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_EVIDENCE_RUN_DUE = "/run-due";
 	public static final String EVIDENCE_JOB_LOCK_PREFIX = "wealth:evidence-job:";
 	public static final int EVIDENCE_JOB_LOCK_HOURS = 20;
+	// A stock someone just added gets its price history, evidence and Stock Advisor run at once; this lock keeps the next ticks from starting that chain again while it runs or has just failed.
+	public static final String EVIDENCE_NEW_STOCKS_LOCK = "wealth:evidence-new-stocks";
+	public static final int EVIDENCE_NEW_STOCKS_LOCK_MINUTES = 30;
 	public static final String USAGE_JOB_EVIDENCE = "stock-evidence";
 	// The default start time (IST) and the earliest and latest an admin may choose: after the market's final minutes, so a half-finished day is never stored.
 	public static final int EVIDENCE_JOB_DEFAULT_HOUR = 17;

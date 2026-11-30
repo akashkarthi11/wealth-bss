@@ -20,14 +20,14 @@ public class WealthAdvisorDaoImple extends WealthBaseDaoImple implements IfWealt
 	}
 
 	@Override
-	public List<WealthAdvisorStockEntity> findStocks(String userId) {
-		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_STOCKS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), userId, userId);
+	public List<WealthAdvisorStockEntity> findStocks() {
+		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_STOCKS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class));
 	}
 
 	@Override
-	public WealthAdvisorStockEntity findRun(String runId, String userId) {
+	public WealthAdvisorStockEntity findRun(String runId) {
 		try {
-			return jdbcTemplate.queryForObject(QueryConstants.FIND_ADVISOR_RUN, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), runId, userId);
+			return jdbcTemplate.queryForObject(QueryConstants.FIND_ADVISOR_RUN, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), runId);
 		} catch (EmptyResultDataAccessException e) {
 			return null;
 		}
@@ -39,11 +39,22 @@ public class WealthAdvisorDaoImple extends WealthBaseDaoImple implements IfWealt
 	}
 
 	@Override
-	public WealthAdvisorStockEntity findLatestRun(String userId, String symbol) {
+	public WealthAdvisorStockEntity findLatestRun(String symbol) {
 		try {
-			return jdbcTemplate.queryForObject(QueryConstants.FIND_ADVISOR_LATEST_RUN, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), userId, symbol);
+			return jdbcTemplate.queryForObject(QueryConstants.FIND_ADVISOR_LATEST_RUN, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), symbol);
 		} catch (EmptyResultDataAccessException e) {
 			return null;
 		}
+	}
+
+	@Override
+	public String findHolder(String symbol, String preferredUserId) {
+		List<String> holders = jdbcTemplate.queryForList(QueryConstants.FIND_ADVISOR_HOLDER, String.class, symbol, preferredUserId);
+		return holders.isEmpty() ? null : holders.get(0);
+	}
+
+	@Override
+	public List<WealthAdvisorStockEntity> findNewStocks() {
+		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_NEW_STOCKS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class));
 	}
 }

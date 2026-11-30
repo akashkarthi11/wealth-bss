@@ -37,6 +37,9 @@ public class WealthHoldingDetailEntity extends GenericEntity {
 	private BigDecimal investedValue;
 	private Timestamp holdingAsOf;
 	private String status;
+	// The newest finished Stock Advisor decision for the stock (BUY, HOLD, SELL or DATA REQUIRED) and when it ran; null when it was never run.
+	private String advisorDecision;
+	private Timestamp advisorAt;
 	private BigDecimal price;
 	private Timestamp priceAsOf;
 	private String priceSource;

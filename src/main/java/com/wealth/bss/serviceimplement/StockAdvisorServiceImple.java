@@ -27,6 +27,7 @@ import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
+import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorMessageDto;
@@ -79,27 +80,40 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		this.sleeper = sleeper;
 	}
 
+	// Every signed-in user sees the same list (the stocks anyone holds); only an admin may start a run by hand.
 	@Override
 	public AdvisorListDto list() {
-		requestContextService.requireAdmin();
-		String userId = RequestHeaderUtil.getUserId();
 		AdvisorListDto result = new AdvisorListDto();
 		result.setAgentReady(agentConnection().isPresent());
+		result.setCanRun(isAdmin());
 		List<AdvisorStockDto> stocks = new ArrayList<>();
-		for (WealthAdvisorStockEntity row : advisorDao.findStocks(userId)) {
+		for (WealthAdvisorStockEntity row : advisorDao.findStocks()) {
 			stocks.add(stock(row));
 		}
 		result.setStocks(stocks);
 		return result;
 	}
 
+	private boolean isAdmin() {
+		try {
+			requestContextService.requireAdmin();
+			return true;
+		} catch (KarthiException e) {
+			return false;
+		}
+	}
+
 	@Override
 	public AdvisorRunDto run(AdvisorRequestDto request) {
 		requestContextService.requireAdmin();
-		String userId = RequestHeaderUtil.getUserId();
+		String callerId = RequestHeaderUtil.getUserId();
 		String symbol = request == null || request.getSymbol() == null ? "" : request.getSymbol().trim().toUpperCase(Locale.ROOT);
 		if (!SYMBOL.matcher(symbol).matches()) {
-			return note(symbol, "Choose one of your held stocks.");
+			return note(symbol, "Choose one of the listed stocks.");
+		}
+		String userId = advisorDao.findHolder(symbol, callerId);
+		if (userId == null) {
+			return note(symbol, "Nobody holds that stock now.");
 		}
 		Optional<String[]> connection = agentConnection();
 		if (connection.isEmpty()) {
@@ -109,7 +123,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		String key = connection.get()[1];
 		JsonNode started;
 		try {
-			started = start(base, key, userId, symbol, advisorDao.findLatestRun(userId, symbol));
+			started = start(base, key, userId, symbol, advisorDao.findLatestRun(symbol));
 		} catch (AgentFailure failure) {
 			return note(symbol, refusal(failure));
 		}
@@ -120,7 +134,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		if (!TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
 			worker.execute(() -> drive(runId, base, key));
 		}
-		AdvisorRunDto dto = toRun(advisorDao.findRun(runId, userId), symbol);
+		AdvisorRunDto dto = toRun(advisorDao.findRun(runId), symbol);
 		dto.setRunning(driving.contains(runId));
 		return dto;
 	}
@@ -128,22 +142,45 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	@Override
 	public AdvisorListDto runAll() {
 		requestContextService.requireAdmin();
-		String userId = RequestHeaderUtil.getUserId();
+		String callerId = RequestHeaderUtil.getUserId();
 		Optional<String[]> connection = agentConnection();
 		if (connection.isPresent()) {
 			String base = connection.get()[0];
 			String key = connection.get()[1];
-			for (WealthAdvisorStockEntity row : advisorDao.findStocks(userId)) {
+			for (WealthAdvisorStockEntity row : advisorDao.findStocks()) {
 				boolean going = row.getRunId() != null && driving.contains(row.getRunId());
 				// A debate that finished today is left alone; a DATA REQUIRED result is looked at again, because the evidence may be complete now.
 				boolean debatedToday = "completed".equals(row.getStatus()) && row.getRunAt() != null && sameDay(row.getRunAt()) && !"DATA REQUIRED".equals(row.getDecision());
-				if (!going && !debatedToday && waiting.add(row.getSymbol())) {
-					String symbol = row.getSymbol();
-					worker.execute(() -> runQueued(userId, symbol, base, key, row));
+				String symbol = row.getSymbol();
+				String holder = going || debatedToday ? null : advisorDao.findHolder(symbol, callerId);
+				if (holder != null && waiting.add(symbol)) {
+					worker.execute(() -> runQueued(holder, symbol, base, key, row));
 				}
 			}
 		}
 		return list();
+	}
+
+	@Override
+	public int newStockCount() {
+		return advisorDao.findNewStocks().size();
+	}
+
+	// The job's own call (no signed-in user): a run for each stock someone holds that has none yet, one after another on the calling thread, each with one of its holders. Nothing runs when the agent is not set up.
+	@Override
+	public int runNewStocks() {
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return 0;
+		}
+		int started = 0;
+		for (WealthAdvisorStockEntity row : advisorDao.findNewStocks()) {
+			if (row.getUserId() != null && waiting.add(row.getSymbol())) {
+				started++;
+				runQueued(row.getUserId(), row.getSymbol(), connection.get()[0], connection.get()[1], null);
+			}
+		}
+		return started;
 	}
 
 	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.
@@ -176,12 +213,11 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 
 	@Override
 	public AdvisorRunDto detail(AdvisorRequestDto request) {
-		requestContextService.requireAdmin();
 		String runId = request == null || request.getRunId() == null ? "" : request.getRunId().trim();
 		if (!UUID.matcher(runId).matches()) {
 			return note("", "Choose a run.");
 		}
-		WealthAdvisorStockEntity row = advisorDao.findRun(runId, RequestHeaderUtil.getUserId());
+		WealthAdvisorStockEntity row = advisorDao.findRun(runId);
 		if (row == null) {
 			return note("", "That run was not found.");
 		}
@@ -244,7 +280,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 
 	private static String refusal(AgentFailure failure) {
 		return switch (failure.getCode()) {
-		case "NOT_HELD" -> "That stock is not an active holding of yours.";
+		case "NOT_HELD" -> "Nobody holds that stock now.";
 		case "UNAUTHORIZED" -> "The AI agent refused the key. Check the ai-agent key in Connections.";
 		case "UNREACHABLE" -> "The AI agent could not be reached. Try again in a minute.";
 		case "BAD_REQUEST" -> "The request was not valid.";
