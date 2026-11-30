@@ -428,6 +428,16 @@ public final class WealthServiceConstants {
 	public static final long BROKER_HISTORY_PAUSE_MILLIS = 1_000L;
 	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 3_000L, 6_000L, 12_000L, 20_000L };
 	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
+	// Stock evidence: NSE-filed financial statements stored in wealth_stock_advisor_research_sources, shared by every run.
+	public static final String EVIDENCE_BASE = "/wealth-service/api/v1/advisor/evidence";
+	public static final String EVIDENCE_COLLECT = "/collect";
+	public static final String EVIDENCE_STATUS = "/status";
+	public static final String EVIDENCE_LIST = "/list";
+	public static final long EVIDENCE_PAUSE_MILLIS = 500L;
+	public static final int EVIDENCE_MAX_STOCKS = 100;
+	public static final String SOURCE_TYPE_STATEMENT = "financial_statement";
+	public static final String SOURCE_PUBLISHER_NSE = "NSE";
+	public static final String SOURCE_VERIFIED = "verified";
 	public static final int MARKET_CLOSE_STAMP_MINUTE = 30;
 	public static final int MARKET_FINAL_HOUR = 15;
 	public static final int MARKET_FINAL_MINUTE = 45;
