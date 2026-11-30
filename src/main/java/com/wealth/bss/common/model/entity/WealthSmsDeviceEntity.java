@@ -20,6 +20,12 @@ public class WealthSmsDeviceEntity extends GenericEntity {
 	private Timestamp lastSeenAt;
 	private int lastRead;
 	private int lastSaved;
+	private String appVersion;
+	private String autoSending;
+	private Integer syncMinutes;
+	private String lastSmsSeen;
+	private String lastCatchUp;
+	private Timestamp statusAt;
 
 	@Override
 	public String tableName() {
@@ -29,5 +35,53 @@ public class WealthSmsDeviceEntity extends GenericEntity {
 	@Override
 	public String primaryKey() {
 		return "id";
+	}
+
+	public String getAppVersion() {
+		return appVersion;
+	}
+
+	public void setAppVersion(String appVersion) {
+		this.appVersion = appVersion;
+	}
+
+	public String getAutoSending() {
+		return autoSending;
+	}
+
+	public void setAutoSending(String autoSending) {
+		this.autoSending = autoSending;
+	}
+
+	public Integer getSyncMinutes() {
+		return syncMinutes;
+	}
+
+	public void setSyncMinutes(Integer syncMinutes) {
+		this.syncMinutes = syncMinutes;
+	}
+
+	public String getLastSmsSeen() {
+		return lastSmsSeen;
+	}
+
+	public void setLastSmsSeen(String lastSmsSeen) {
+		this.lastSmsSeen = lastSmsSeen;
+	}
+
+	public String getLastCatchUp() {
+		return lastCatchUp;
+	}
+
+	public void setLastCatchUp(String lastCatchUp) {
+		this.lastCatchUp = lastCatchUp;
+	}
+
+	public Timestamp getStatusAt() {
+		return statusAt;
+	}
+
+	public void setStatusAt(Timestamp statusAt) {
+		this.statusAt = statusAt;
 	}
 }

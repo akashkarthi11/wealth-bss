@@ -38,6 +38,7 @@ import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.sms.SmsDeviceCreateRequestDto;
 import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsMessageDto;
+import com.wealth.common.model.dto.sms.SmsPhoneStatusDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
@@ -118,6 +119,7 @@ public class SmsServiceImple implements IfSmsService {
 			dto.setLastSeenAt(row.getLastSeenAt() == null ? null : row.getLastSeenAt().toInstant().toString());
 			dto.setLastRead(row.getLastRead());
 			dto.setLastSaved(row.getLastSaved());
+			dto.setStatus(statusOf(row));
 			return dto;
 		}).toList();
 	}
@@ -138,6 +140,7 @@ public class SmsServiceImple implements IfSmsService {
 		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
 		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
 		List<SmsMessageDto> messages = request.getMessages();
+		report(device, request.getStatus());
 		if (messages == null || messages.isEmpty() || messages.size() > WealthServiceConstants.SMS_PUSH_MAX) {
 			throw new KarthiException(BaseError.SMS_PUSH_INVALID);
 		}
@@ -174,6 +177,7 @@ public class SmsServiceImple implements IfSmsService {
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
 		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
+		report(device, request.getStatus());
 		List<SmsBankDto> banks = banksOf(device.getUserId(), ownerBanks(device.getUserId()));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | banks=" + banks.size());
 		return banks;
@@ -185,6 +189,7 @@ public class SmsServiceImple implements IfSmsService {
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
 		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
+		report(device, request.getStatus());
 		String asked = request.getBank() == null ? "" : request.getBank().trim();
 		String bank = ownerBanks(device.getUserId()).stream().filter(name -> name.equalsIgnoreCase(asked)).findFirst().orElse(null);
 		if (bank == null) {
@@ -311,6 +316,41 @@ public class SmsServiceImple implements IfSmsService {
 			out.add(dto);
 		}
 		return out;
+	}
+
+	// Keeps what the phone said about itself, trimmed to the column sizes; a call without a status changes nothing.
+	private void report(WealthSmsDeviceEntity device, SmsPhoneStatusDto status) {
+		if (status == null) {
+			return;
+		}
+		String auto = status.getAutoSending() == null ? null : status.getAutoSending().trim().toLowerCase(Locale.ROOT);
+		if (auto != null && !auto.equals("on") && !auto.equals("limited") && !auto.equals("off")) {
+			auto = null;
+		}
+		Integer minutes = status.getSyncMinutes() == null || status.getSyncMinutes() < 0 || status.getSyncMinutes() > 1440 ? null : status.getSyncMinutes();
+		deviceDao.report(device.getId(), cut(status.getAppVersion(), 20), auto, minutes, cut(status.getLastSeen(), 160), cut(status.getLastSync(), 160));
+	}
+
+	private static String cut(String value, int max) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		String text = value.trim();
+		return text.length() > max ? text.substring(0, max) : text;
+	}
+
+	private static SmsPhoneStatusDto statusOf(WealthSmsDeviceEntity row) {
+		if (row.getStatusAt() == null) {
+			return null;
+		}
+		SmsPhoneStatusDto status = new SmsPhoneStatusDto();
+		status.setAppVersion(row.getAppVersion());
+		status.setAutoSending(row.getAutoSending());
+		status.setSyncMinutes(row.getSyncMinutes());
+		status.setLastSeen(row.getLastSmsSeen());
+		status.setLastSync(row.getLastCatchUp());
+		status.setReportedAt(row.getStatusAt().toInstant().toString());
+		return status;
 	}
 
 	private static String senderOf(String raw) {

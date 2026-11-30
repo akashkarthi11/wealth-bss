@@ -23,4 +23,7 @@ public interface IfWealthSmsDeviceDao {
 
 	// Notes that the phone just sent messages: when, how many were read and how many became transactions.
 	void touch(String id, int read, int saved);
+
+	// Keeps what the phone app reported about itself (version, automatic sending state, interval, last SMS seen, last catch-up).
+	void report(String id, String appVersion, String autoSending, Integer syncMinutes, String lastSmsSeen, String lastCatchUp);
 }

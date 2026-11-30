@@ -63,4 +63,13 @@ public class WealthSmsDeviceDaoImple extends WealthBaseDaoImple implements IfWea
 		setActor(actor);
 		jdbcTemplate.update(QueryConstants.TOUCH_SMS_DEVICE, read, saved, id);
 	}
+
+	@Override
+	@Transactional
+	public void report(String id, String appVersion, String autoSending, Integer syncMinutes, String lastSmsSeen, String lastCatchUp) {
+		WealthSmsDeviceEntity actor = new WealthSmsDeviceEntity();
+		actor.setActor(WealthServiceConstants.ACTOR_SMS_DEVICE);
+		setActor(actor);
+		jdbcTemplate.update(QueryConstants.REPORT_SMS_DEVICE, appVersion, autoSending, syncMinutes, lastSmsSeen, lastCatchUp, id);
+	}
 }
