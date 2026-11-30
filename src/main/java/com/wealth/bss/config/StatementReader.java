@@ -259,7 +259,9 @@ public final class StatementReader {
 				continue;
 			}
 			boolean isDebit = !SLICE_CREDIT_SECTIONS.contains(section);
-			rows.add(new Line(day, null, amountLine.group(1).trim(), amount.setScale(2, RoundingMode.HALF_UP), isDebit, false, section.equals("Bank transfers") ? "transfer" : null));
+			String name = amountLine.group(1).trim();
+			boolean repayment = section.equals("Refunds & repayments") && name.startsWith("Repayment");
+			rows.add(new Line(day, null, name, amount.setScale(2, RoundingMode.HALF_UP), isDebit, false, section.equals("Bank transfers") || repayment ? "transfer" : null));
 			if (isDebit) {
 				debit = debit.add(amount);
 			} else {

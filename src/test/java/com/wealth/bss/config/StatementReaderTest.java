@@ -260,7 +260,7 @@ public class StatementReaderTest {
 		org.junit.jupiter.api.Assertions.assertEquals("transfer", transfer.kind());
 		org.junit.jupiter.api.Assertions.assertTrue(transfer.debit(), "money out of the card");
 		org.junit.jupiter.api.Assertions.assertNull(rows.stream().filter(r -> r.description().equals("Zepto")).findFirst().orElseThrow().kind());
-		org.junit.jupiter.api.Assertions.assertNull(rows.stream().filter(r -> r.description().equals("Repayment")).findFirst().orElseThrow().kind());
+		org.junit.jupiter.api.Assertions.assertEquals("transfer", rows.stream().filter(r -> r.description().equals("Repayment")).findFirst().orElseThrow().kind(), "a card repayment is money moved from the holder's bank account");
 	}
 
 	@Test
