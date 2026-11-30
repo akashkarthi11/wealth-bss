@@ -147,6 +147,12 @@ public class GmailServiceController implements IfGmailServiceContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<GmailStatementResultDto, Void>> statementAi(StatementDownloadRequestDto request) throws KarthiException {
+		LOGGER.info("Entering statementAi");
+		return responseTemplate.apires(gmailService.statementAi(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<StatementFileDto, Void>> statementDownload(StatementDownloadRequestDto request) throws KarthiException {
 		LOGGER.info("Entering statementDownload");
 		return responseTemplate.apires(gmailService.statementDownload(request), BaseError.Success);

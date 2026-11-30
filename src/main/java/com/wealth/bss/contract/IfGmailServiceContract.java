@@ -78,6 +78,9 @@ public interface IfGmailServiceContract {
 	@PostMapping(WealthServiceConstants.GMAIL_STATEMENT_UPLOAD)
 	ResponseEntity<ApiResponse<GmailStatementResultDto, Void>> statementUpload(@RequestBody StatementUploadRequestDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.GMAIL_STATEMENT_AI)
+	ResponseEntity<ApiResponse<GmailStatementResultDto, Void>> statementAi(@RequestBody StatementDownloadRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.GMAIL_STATEMENT_DOWNLOAD)
 	ResponseEntity<ApiResponse<StatementFileDto, Void>> statementDownload(@RequestBody StatementDownloadRequestDto request) throws KarthiException;
 

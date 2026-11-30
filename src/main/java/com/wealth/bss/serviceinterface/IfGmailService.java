@@ -90,6 +90,11 @@ public interface IfGmailService {
 	// (an uploaded file is not kept); GMAIL_FETCH_FAILED when Gmail no longer has the mail or the file.
 	StatementFileDto statementDownload(StatementDownloadRequestDto request);
 
+	// The "AI read" button of a statement that opened but gave no transaction rows (typically one read before the AI reader existed): the PDF is fetched from Gmail again, opened with the saved passwords, and
+	// its text goes to the AI (the ai-agent, else Gemini) like in the automatic read; the rows found wait for the user's Accept and the figures are filled when the fixed reader found none.
+	// GMAIL_REQUEST_INVALID when the statement is not the user's, was uploaded, is locked or already has rows.
+	GmailStatementResultDto statementAi(StatementDownloadRequestDto request);
+
 	// The transaction rows kept with one of the user's opened statements, in the order they were read, for the screen to list. Empty when the statement has no rows. GMAIL_REQUEST_INVALID when the statement is not the user's or did not open.
 	java.util.List<com.wealth.common.model.dto.admin.StatementRowDto> statementRows(StatementDownloadRequestDto request);
 

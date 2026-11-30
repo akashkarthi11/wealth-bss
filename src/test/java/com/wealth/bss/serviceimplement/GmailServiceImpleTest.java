@@ -1382,6 +1382,75 @@ class GmailServiceImpleTest {
 		assertEquals("m1", saved.getAllValues().get(1).getMailRef());
 	}
 
+	private com.wealth.bss.common.model.entity.WealthStatementFigureEntity openedWithNoRows(String id, String lines) {
+		com.wealth.bss.common.model.entity.WealthStatementFigureEntity row = new com.wealth.bss.common.model.entity.WealthStatementFigureEntity();
+		row.setId(id);
+		row.setMailRef("m1");
+		row.setSource("slice_statement");
+		row.setFileName("slice_statement.pdf");
+		row.setOrigin("gmail");
+		row.setStatus("opened");
+		row.setFigures("{}");
+		row.setLines(lines);
+		return row;
+	}
+
+	@Test
+	void theAiReadButtonReadsAnOldStatementThatHadNoRowsThroughTheAiAgentAndKeepsTheRowsWaiting() throws java.io.IOException {
+		connected();
+		GmailStatementSettingsRequestDto saved = passwords("ABCDE1234F", "01011990");
+		saved.setName4("KART");
+		service.statementSave(saved);
+		String id = "33333333-3333-3333-3333-333333333333";
+		when(statements.find("user-1", id)).thenReturn(openedWithNoRows(id, "[]"));
+		byte[] pdf = com.wealth.bss.config.StatementReaderTest.pdf(java.util.List.of("KARTHIKEYAN slice card", "Card 5280123412341234", "Google 149 19 Sep 26 UPI"), "01011990");
+		when(client.pdfAttachments(API, "fresh-access", "m1")).thenReturn(java.util.List.of(new GmailClient.Attachment("slice_statement.pdf", "att-slice-0000001")));
+		when(client.attachment(API, "fresh-access", "m1", "att-slice-0000001")).thenReturn(pdf);
+		when(main.findAll()).thenAnswer(i -> java.util.List.of(mainRow, agentRow(true, "agent-secret")));
+		java.util.concurrent.atomic.AtomicReference<String> sent = new java.util.concurrent.atomic.AtomicReference<>();
+		when(aiAgent.extractStatement(anyString(), anyString(), anyString())).thenAnswer(call -> {
+			sent.set(call.getArgument(2));
+			String answer = "{\"figures\":{\"Total Amount Due\":\"₹4,323.00\"},\"rows\":[{\"day\":\"2026-09-19\",\"description\":\"Google\",\"amount\":149,\"direction\":\"debit\"}]}";
+			return new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"ok\":true,\"answer\":" + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(answer) + "}");
+		});
+		com.wealth.common.model.dto.admin.StatementDownloadRequestDto request = new com.wealth.common.model.dto.admin.StatementDownloadRequestDto();
+		request.setId(id);
+
+		var result = service.statementAi(request);
+
+		assertEquals(1, result.getAiStatements());
+		assertEquals(1, result.getRows());
+		assertFalse(sent.get().contains("KARTHIKEYAN") || sent.get().contains("5280123412341234"), "personal details are hidden before sending");
+		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthStatementFigureEntity> kept = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthStatementFigureEntity.class);
+		verify(statements).upsert(kept.capture());
+		assertTrue(kept.getValue().getLines().contains("Google") && kept.getValue().getLines().contains("\"sure\":false"));
+		assertTrue(kept.getValue().getFigures().contains("Total Amount Due"));
+		assertEquals("opened", kept.getValue().getStatus());
+		verify(transactions, never()).insert(any());
+	}
+
+	@Test
+	void theAiReadIsRefusedForAStatementThatIsNotTheUsersLockedUploadedOrAlreadyHasRows() {
+		connected();
+		String id = "44444444-4444-4444-4444-444444444444";
+		com.wealth.common.model.dto.admin.StatementDownloadRequestDto request = new com.wealth.common.model.dto.admin.StatementDownloadRequestDto();
+		request.setId(id);
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(request)), "not the user's");
+		var row = openedWithNoRows(id, "[]");
+		when(statements.find("user-1", id)).thenReturn(row);
+		row.setLines("[{\"day\":\"2026-09-19\"}]");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(request)), "it already has rows");
+		row.setLines("[]");
+		row.setStatus("locked");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(request)), "locked: use its password first");
+		row.setStatus("opened");
+		row.setOrigin("upload");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(request)), "an uploaded file is not kept");
+		request.setId("not-an-id");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(request)));
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAi(null)));
+	}
+
 	@Test
 	void aRetryIsRefusedForAStatementThatIsNotTheUsersNotLockedOrUploaded() {
 		connected();

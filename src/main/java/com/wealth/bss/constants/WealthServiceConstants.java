@@ -378,6 +378,7 @@ public final class WealthServiceConstants {
 	public static final String GMAIL_STATEMENT_UPLOAD = "/statement-upload";
 	public static final String GMAIL_STATEMENT_RETRY = "/statement-retry";
 	public static final String GMAIL_STATEMENT_DOWNLOAD = "/statement-download";
+	public static final String GMAIL_STATEMENT_AI = "/statement-ai";
 	public static final String GMAIL_STATEMENT_ROWS = "/statement-rows";
 	public static final String BROKER_BASE = "/wealth-service/api/v1/broker";
 	public static final String BROKER_STATUS = "/status";

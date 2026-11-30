@@ -684,6 +684,54 @@ public class GmailServiceImple implements IfGmailService {
 	}
 
 	@Override
+	public GmailStatementResultDto statementAi(StatementDownloadRequestDto request) {
+		String methodName = "statementAi";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String userId = currentUser();
+		if (request == null || blank(request.getId()) || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		WealthStatementFigureEntity statement = statementDao.find(userId, request.getId());
+		if (statement == null || !WealthServiceConstants.STATEMENT_OPENED.equals(statement.getStatus()) || !WealthServiceConstants.STATEMENT_ORIGIN_GMAIL.equals(statement.getOrigin())
+				|| blank(statement.getFileName()) || blank(statement.getMailRef()) || !noRows(statement.getLines())) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
+		if (row == null) {
+			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
+		}
+		App app = requireApp();
+		Map<String, String> values = unpack(row.getCredentialEnc());
+		Mailbox box = mailboxOf(userId, statement.getMailRef());
+		if (box == null) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		String mailId = rawId(statement.getMailRef());
+		GmailStatementResultDto result = new GmailStatementResultDto();
+		result.setRead(1);
+		List<String> figures = new ArrayList<>();
+		try {
+			String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+			for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, mailId)) {
+				if (pdf.name().equals(statement.getFileName())) {
+					openStatement(userId, statement.getMailRef(), pdf.name(), WealthServiceConstants.STATEMENT_ORIGIN_GMAIL, client.attachment(app.baseUrl(), access, mailId, pdf.id()),
+							passwordsFor(values), result, figures, new AiBudget(values.get(KEY_NAME)), stamp(pdf));
+				}
+			}
+		} catch (IllegalStateException e) {
+			LOGGER.warn("Gmail statement AI read failed: " + e.getMessage());
+			throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
+		}
+		result.setFigures(figures);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + result.getRows() + " ai=" + result.getAiStatements());
+		return result;
+	}
+
+	private static boolean noRows(String lines) {
+		return lines == null || lines.replaceAll("\\s", "").isEmpty() || "[]".equals(lines.replaceAll("\\s", ""));
+	}
+
+	@Override
 	public StatementFileDto statementDownload(StatementDownloadRequestDto request) {
 		String methodName = "statementDownload";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
