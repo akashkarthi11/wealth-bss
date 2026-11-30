@@ -56,6 +56,7 @@ class GmailServiceImpleTest {
 	private SettingsCipher cipher;
 	private GmailClient client;
 	private com.wealth.bss.config.GeminiClient gemini;
+	private com.wealth.bss.config.AiAgentClient aiAgent;
 	private WealthConnectionEntity mainRow;
 	private WealthCommonConnectionEntity commonRow;
 	private final java.util.Map<String, WealthUserConnectionEntity> rows = new java.util.HashMap<>();
@@ -73,6 +74,7 @@ class GmailServiceImpleTest {
 		cipher = new SettingsCipher(KEY);
 		client = mock(GmailClient.class);
 		gemini = mock(com.wealth.bss.config.GeminiClient.class);
+		aiAgent = mock(com.wealth.bss.config.AiAgentClient.class);
 		mainRow = new WealthConnectionEntity();
 		mainRow.setProvider("gmail");
 		mainRow.setBaseUrl(API);
@@ -168,7 +170,7 @@ class GmailServiceImpleTest {
 		workflow = mock(com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao.class);
 		statements = mock(com.wealth.bss.common.model.dao.IfWealthStatementFigureDao.class);
 		service = new GmailServiceImple(context, main, common, users, transactions, nexus, cipher, client,
-				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), nexus), statements, gemini, jobs);
+				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), nexus), statements, gemini, aiAgent, jobs);
 	}
 
 	private com.wealth.bss.config.GmailJobSettings jobs = new com.wealth.bss.config.GmailJobSettings();
@@ -1479,6 +1481,72 @@ class GmailServiceImpleTest {
 		assertTrue(kept.getValue().getLines().contains("\"sure\":false"), "AI rows are marked not sure, so accepting sends them to the review");
 		assertTrue(kept.getValue().getLines().contains("Refund") && !kept.getValue().getLines().contains("Bad"));
 		verify(transactions, never()).insert(any());
+	}
+
+	private com.wealth.bss.common.model.entity.WealthConnectionEntity agentRow(boolean enabled, String key) {
+		com.wealth.bss.common.model.entity.WealthConnectionEntity row = new com.wealth.bss.common.model.entity.WealthConnectionEntity();
+		row.setProvider("ai-agent");
+		row.setBaseUrl("https://ai-agent.example");
+		row.setEnabled(enabled);
+		row.setCredentialEnc(key == null ? null : cipher.encrypt(key));
+		return row;
+	}
+
+	@Test
+	void theAiAgentReadsAStatementWithNoKnownLayoutInsteadOfGeminiAndItsRowsAndFiguresAreCheckedAndKept() throws java.io.IOException {
+		connected();
+		GmailStatementSettingsRequestDto saved = passwords("ABCDE1234F", "01011990");
+		saved.setName4("KART");
+		service.statementSave(saved);
+		byte[] pdf = com.wealth.bss.config.StatementReaderTest.pdf(java.util.List.of("KARTHIKEYAN Savings account", "Account 5280123412341234 PAN ABCDE1234F", "Google 149 19 Sep 26 UPI"), "01011990");
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(java.util.List.of("m1"));
+		when(client.pdfAttachments(API, "fresh-access", "m1")).thenReturn(java.util.List.of(new GmailClient.Attachment("acct.pdf", "att-acct-00000001")));
+		when(client.attachment(API, "fresh-access", "m1", "att-acct-00000001")).thenReturn(pdf);
+		when(main.findAll()).thenAnswer(i -> java.util.List.of(mainRow, agentRow(true, "agent-secret"), geminiRow(true, "gemini-key")));
+		java.util.concurrent.atomic.AtomicReference<String> sent = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<String> key = new java.util.concurrent.atomic.AtomicReference<>();
+		when(aiAgent.extractStatement(anyString(), anyString(), anyString())).thenAnswer(call -> {
+			key.set(call.getArgument(1));
+			sent.set(call.getArgument(2));
+			String answer = "{\"figures\":{\"Closing Balance\":\"1,234.50 Cr\",\"Credit Limit\":\"not a number\",\"Invented Label\":\"₹9.00\"},"
+					+ "\"rows\":[{\"day\":\"2026-09-19\",\"description\":\"Google\",\"amount\":149,\"direction\":\"debit\"},{\"day\":\"not-a-date\",\"description\":\"Bad\",\"amount\":5,\"direction\":\"debit\"}]}";
+			return new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"ok\":true,\"answer\":" + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(answer) + "}");
+		});
+
+		var result = service.statements();
+
+		assertEquals(1, result.getAiStatements());
+		assertEquals(1, result.getRows(), "the row with a bad date is dropped");
+		assertEquals("agent-secret", key.get(), "the agent key is used");
+		verify(gemini, never()).generateJson(anyString(), anyString(), anyString(), anyString());
+		assertFalse(sent.get().contains("KARTHIKEYAN") || sent.get().contains("5280123412341234") || sent.get().contains("ABCDE1234F"), "name, account number and PAN are not sent");
+		assertTrue(sent.get().contains("Google 149"), "the statement itself is sent");
+		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthStatementFigureEntity> kept = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthStatementFigureEntity.class);
+		verify(statements).upsert(kept.capture());
+		assertTrue(kept.getValue().getLines().contains("Google") && kept.getValue().getLines().contains("\"sure\":false"));
+		assertTrue(kept.getValue().getFigures().contains("Closing Balance") && kept.getValue().getFigures().contains("₹1,234.50 Cr"), kept.getValue().getFigures());
+		assertFalse(kept.getValue().getFigures().contains("Credit Limit") || kept.getValue().getFigures().contains("Invented"), "only a known label with a rupee amount is kept");
+	}
+
+	@Test
+	void whenTheAiAgentIsOffOrHasNoKeyGeminiIsUsedAndAFailedAgentCallLeavesNoRows() throws java.io.IOException {
+		connected();
+		service.statementSave(passwords("ABCDE1234F", "01011990"));
+		byte[] pdf = com.wealth.bss.config.StatementReaderTest.pdf(java.util.List.of("Closing Balance Rs. 10.00 Cr"), "01011990");
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(java.util.List.of("m1"));
+		when(client.pdfAttachments(API, "fresh-access", "m1")).thenReturn(java.util.List.of(new GmailClient.Attachment("card.pdf", "att-card-0000001")));
+		when(client.attachment(API, "fresh-access", "m1", "att-card-0000001")).thenReturn(pdf);
+		when(gemini.generateJson(anyString(), anyString(), anyString(), anyString())).thenReturn("{\"rows\":[{\"day\":\"2026-09-19\",\"description\":\"Google\",\"amount\":149,\"direction\":\"debit\"}]}");
+
+		when(main.findAll()).thenAnswer(i -> java.util.List.of(mainRow, agentRow(false, "k"), geminiRow(true, "g")));
+		assertEquals(1, service.statements().getRows(), "agent switched off: Gemini reads it");
+		verify(aiAgent, never()).extractStatement(anyString(), anyString(), anyString());
+
+		when(main.findAll()).thenAnswer(i -> java.util.List.of(mainRow, agentRow(true, "k")));
+		when(aiAgent.extractStatement(anyString(), anyString(), anyString())).thenThrow(new com.wealth.bss.config.AiAgentClient.AgentFailure("AI_DEFERRED", 13000, "queued"));
+		var failed = service.statements();
+		assertEquals(0, failed.getRows());
+		assertEquals(1, failed.getOpened(), "the statement still opens; only its rows are missing");
 	}
 
 	@Test

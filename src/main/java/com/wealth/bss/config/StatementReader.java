@@ -80,6 +80,7 @@ public final class StatementReader {
 	private static final Pattern AI_PAN = Pattern.compile("\\b[A-Z]{5}[0-9]{4}[A-Z]\\b");
 	private static final Pattern AI_EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
 	private static final Pattern AI_LONG_DIGITS = Pattern.compile("(?<![\\d.,])\\d{9,}(?![\\d]|[.,]\\d)");
+	private static final Pattern AI_FIGURE = Pattern.compile("^(?:Rs\\.?|INR|₹)?\\s*([\\d,]+\\.\\d{2})(?:\\s*(Cr|Dr))?$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern AI_ISO_DAY = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
 
 	// The statement text made safer to send out: the customer's name (words that start with the saved first letters), PAN, e-mail addresses and long numbers (card, account, phone) are replaced.
@@ -135,6 +136,31 @@ public final class StatementReader {
 			rows.add(new Line(day, null, description.length() > descriptionMax ? description.substring(0, descriptionMax) : description, amount, "debit".equals(direction), false));
 		}
 		return rows;
+	}
+
+	// The headline figures of the model's answer, only the labels this reader knows and only a value that is a rupee amount with two decimals (and Cr or Dr), written the way the fixed reader writes it.
+	public static Map<String, String> aiFigures(String json) {
+		Map<String, String> figures = new LinkedHashMap<>();
+		if (json == null || json.isBlank()) {
+			return figures;
+		}
+		JsonNode root;
+		try {
+			root = AI_MAPPER.readTree(json.trim().replaceFirst("^```(?:json)?\\s*", "").replaceFirst("\\s*```$", ""));
+		} catch (IOException e) {
+			return figures;
+		}
+		JsonNode list = root == null ? null : root.path("figures");
+		if (list == null || !list.isObject()) {
+			return figures;
+		}
+		for (String label : LABELS) {
+			Matcher match = AI_FIGURE.matcher(list.path(label).asText("").trim());
+			if (match.matches()) {
+				figures.put(label, "₹" + match.group(1) + (match.group(2) == null ? "" : " " + match.group(2).substring(0, 1).toUpperCase(Locale.ROOT) + match.group(2).substring(1).toLowerCase(Locale.ROOT)));
+			}
+		}
+		return figures;
 	}
 
 	private static BigDecimal aiAmount(JsonNode node) {

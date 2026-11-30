@@ -31,6 +31,7 @@ import com.wealth.common.model.dto.transaction.BankImportResultDto;
 import com.wealth.common.model.dto.transaction.BankLineDto;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.config.BankAlertParser;
+import com.wealth.bss.config.AiAgentClient;
 import com.wealth.bss.config.GeminiClient;
 import com.wealth.bss.config.GmailClient;
 import com.wealth.bss.config.GmailJobSettings;
@@ -124,14 +125,16 @@ public class GmailServiceImple implements IfGmailService {
 	private final IfBankImportService importService;
 	private final IfWealthStatementFigureDao statementDao;
 	private final GeminiClient gemini;
+	private final AiAgentClient agent;
 	private final GmailJobSettings jobs;
 
 	public GmailServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthCommonConnectionDao commonDao,
 			IfWealthUserConnectionDao userDao, IfWealthTransactionDao transactionDao, IfNexusReadService nexusReadService, SettingsCipher cipher, GmailClient client, IfBankImportService importService,
-			IfWealthStatementFigureDao statementDao, GeminiClient gemini, GmailJobSettings jobs) {
+			IfWealthStatementFigureDao statementDao, GeminiClient gemini, AiAgentClient agent, GmailJobSettings jobs) {
 		this.jobs = jobs;
 		this.statementDao = statementDao;
 		this.gemini = gemini;
+		this.agent = agent;
 		this.importService = importService;
 		this.requestContextService = requestContextService;
 		this.connectionDao = connectionDao;
@@ -497,30 +500,42 @@ public class GmailServiceImple implements IfGmailService {
 		}
 	}
 
-	// A statement with no row the fixed readers know goes to the AI provider (Gemini, when it is switched on in Connections with a key), with personal details hidden first.
-	// The rows come back checked and marked not sure, and wait for the user's Accept like any other. Never fails the read: no provider, no key, too long, a failed call or an answer with no valid row means no rows.
-	private List<StatementReader.Line> aiRows(String text, AiBudget ai, GmailStatementResultDto result) {
+	// What the AI read of one statement: the transaction rows and the headline figures (each already checked).
+	private record AiReading(List<StatementReader.Line> rows, Map<String, String> figures) {
+	}
+
+	// A statement with no row the fixed readers know goes to the AI, with personal details hidden first: the AI agent on Vercel (Connections, provider ai-agent) when it is on, else Gemini when it is
+	// on with a key. The rows come back checked and marked not sure, and wait for the user's Accept like any other. Never fails the read: no provider, no key, too long, a failed call or an answer
+	// with no valid row means no rows.
+	private AiReading aiRead(String text, AiBudget ai, GmailStatementResultDto result) {
+		AiReading none = new AiReading(new ArrayList<>(), new LinkedHashMap<>());
 		if (ai == null || ai.left <= 0 || text.length() > WealthServiceConstants.AI_TEXT_MAX) {
-			return new ArrayList<>();
+			return none;
 		}
-		WealthConnectionEntity provider = connectionDao.findAll().stream().filter(row -> WealthServiceConstants.GEMINI_PROVIDER.equals(row.getProvider()) && row.isEnabled() && !blank(row.getCredentialEnc())
-				&& !blank(row.getBaseUrl())).findFirst().orElse(null);
-		if (provider == null) {
-			return new ArrayList<>();
+		WealthConnectionEntity agentRow = readyProvider(WealthServiceConstants.AI_AGENT_PROVIDER);
+		WealthConnectionEntity geminiRow = agentRow == null ? readyProvider(WealthServiceConstants.GEMINI_PROVIDER) : null;
+		if (agentRow == null && geminiRow == null) {
+			return none;
 		}
 		ai.left--;
 		try {
-			String key = cipher.decrypt(provider.getCredentialEnc());
-			String answer = gemini.generateJson(provider.getBaseUrl(), key, WealthServiceConstants.GEMINI_MODEL, StatementReader.aiPrompt(StatementReader.redact(text, ai.namePrefix)));
+			String safe = StatementReader.redact(text, ai.namePrefix);
+			String answer = agentRow != null ? agent.extractStatement(agentRow.getBaseUrl(), cipher.decrypt(agentRow.getCredentialEnc()), safe).path("answer").asText("")
+					: gemini.generateJson(geminiRow.getBaseUrl(), cipher.decrypt(geminiRow.getCredentialEnc()), WealthServiceConstants.GEMINI_MODEL, StatementReader.aiPrompt(safe));
 			List<StatementReader.Line> rows = StatementReader.aiLines(answer, WealthServiceConstants.AI_ROWS_MAX, WealthServiceConstants.STATEMENT_DESCRIPTION_MAX_LENGTH);
 			if (!rows.isEmpty()) {
 				result.setAiStatements(result.getAiStatements() + 1);
 			}
-			return rows;
+			return new AiReading(rows, StatementReader.aiFigures(answer));
 		} catch (RuntimeException e) {
 			LOGGER.warn("The AI reading of a statement failed (" + e.getClass().getSimpleName() + ")");
-			return new ArrayList<>();
+			return none;
 		}
+	}
+
+	// A provider row that is on, has a key and has an address; null when there is none.
+	private WealthConnectionEntity readyProvider(String provider) {
+		return connectionDao.findAll().stream().filter(row -> provider.equals(row.getProvider()) && row.isEnabled() && !blank(row.getCredentialEnc()) && !blank(row.getBaseUrl())).findFirst().orElse(null);
 	}
 
 	// The date Gmail gave the mail (its internal date), the file date shown on screen; null when Gmail gave none or the file was uploaded.
@@ -544,10 +559,16 @@ public class GmailServiceImple implements IfGmailService {
 			figures.add(name + ": " + figure);
 		}
 		List<StatementReader.Line> rows = StatementReader.lines(text);
+		Map<String, String> figureValues = StatementReader.figureMap(text);
 		if (rows.isEmpty()) {
-			rows = aiRows(text, ai, result);
+			AiReading read = aiRead(text, ai, result);
+			rows = read.rows();
+			if (figureValues.isEmpty() && !read.figures().isEmpty()) {
+				figureValues = read.figures();
+				read.figures().forEach((label, value) -> figures.add(name + ": " + label + " " + value));
+			}
 		}
-		saveFigures(userId, mailId, name, origin, WealthServiceConstants.STATEMENT_OPENED, fileName, StatementReader.figureMap(text), rowsJson(rows), receivedAt);
+		saveFigures(userId, mailId, name, origin, WealthServiceConstants.STATEMENT_OPENED, fileName, figureValues, rowsJson(rows), receivedAt);
 		result.setRows(result.getRows() + rows.size());
 		return true;
 	}

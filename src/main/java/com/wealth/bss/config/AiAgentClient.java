@@ -119,6 +119,14 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "advance", STEP_SECONDS);
 	}
 
+	// The statement text (personal details already hidden) in; the model's JSON answer as text under "answer" out: the transactions and the headline figures. The caller checks every row and figure.
+	public JsonNode extractStatement(String baseUrl, String secret, String text) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "extract_statement");
+		body.put("text", text);
+		return call(baseUrl, secret, body, "extract_statement", STEP_SECONDS);
+	}
+
 	// One step on the agent's own made-up company: proves the whole path to the model without any stored evidence.
 	public JsonNode selftest(String baseUrl, String secret, int step) {
 		ObjectNode body = mapper.createObjectNode();

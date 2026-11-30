@@ -173,4 +173,25 @@ public class StatementReaderTest {
 		assertTrue(StatementReader.figures(null).isEmpty());
 		assertNotNull(StatementReader.figures(""));
 	}
+
+
+	@Test
+	void theAiFiguresKeepOnlyKnownLabelsWithARupeeAmountWrittenLikeTheFixedReader() {
+		String answer = "{\"figures\":{\"Closing Balance\":\"Rs. 40,000.00 cr\",\"Total Amount Due\":\"₹1,234.50\",\"Credit Limit\":\"lots\",\"Invented\":\"₹1.00\",\"Opening Balance\":\"12.5\"},\"rows\":[]}";
+
+		java.util.Map<String, String> figures = StatementReader.aiFigures(answer);
+
+		org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("Closing Balance", "Total Amount Due"), new java.util.ArrayList<>(figures.keySet()));
+		org.junit.jupiter.api.Assertions.assertEquals("₹40,000.00 Cr", figures.get("Closing Balance"));
+		org.junit.jupiter.api.Assertions.assertEquals("₹1,234.50", figures.get("Total Amount Due"));
+	}
+
+	@Test
+	void theAiFiguresOfAFencedAnswerWorkAndAnythingElseGivesNone() {
+		org.junit.jupiter.api.Assertions.assertEquals("₹10.00 Cr", StatementReader.aiFigures("```json\n{\"figures\":{\"Closing Balance\":\"₹10.00 Cr\"}}\n```").get("Closing Balance"));
+		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures(null).isEmpty());
+		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures("not json").isEmpty());
+		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures("{\"rows\":[]}").isEmpty());
+		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures("{\"figures\":[1,2]}").isEmpty());
+	}
 }

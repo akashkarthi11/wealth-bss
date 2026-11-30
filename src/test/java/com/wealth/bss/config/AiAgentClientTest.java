@@ -132,4 +132,19 @@ class AiAgentClientTest {
 
 		assertEquals("UNREACHABLE", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
 	}
+
+
+	@Test
+	void aStatementTextIsSentForExtractionAndTheJsonAnswerTextComesBack() throws Exception {
+		answer = "{\"ok\":true,\"answer\":\"{\\\"rows\\\":[]}\",\"model\":\"nvidia/x\"}";
+
+		JsonNode result = client.extractStatement(base, "agent-secret", "Statement text 19 Sep 26 Google 149.00");
+
+		assertEquals("{\"rows\":[]}", result.path("answer").asText());
+		JsonNode body = new ObjectMapper().readTree(sent.get());
+		assertEquals("extract_statement", body.path("action").asText());
+		assertEquals("Statement text 19 Sep 26 Google 149.00", body.path("text").asText());
+		assertEquals("Bearer agent-secret", auth.get());
+		verify(usage).recordExternal(eq("ai-agent"), eq("extract_statement"), eq(true), anyLong());
+	}
 }
