@@ -58,7 +58,7 @@ class GmailServiceImpleTest {
 	private com.wealth.bss.config.GeminiClient gemini;
 	private WealthConnectionEntity mainRow;
 	private WealthCommonConnectionEntity commonRow;
-	private WealthUserConnectionEntity userRow;
+	private final java.util.Map<String, WealthUserConnectionEntity> rows = new java.util.HashMap<>();
 	private IfWealthTransactionDao transactions;
 	private com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao workflow;
 	private IfNexusReadService nexus;
@@ -84,7 +84,7 @@ class GmailServiceImpleTest {
 			return saved;
 		});
 		commonRow = null;
-		userRow = null;
+		rows.clear();
 		IfWealthCommonConnectionDao common = new IfWealthCommonConnectionDao() {
 			public WealthCommonConnectionEntity find(String provider) {
 				return commonRow;
@@ -102,35 +102,40 @@ class GmailServiceImpleTest {
 			}
 		};
 		IfWealthUserConnectionDao users = new IfWealthUserConnectionDao() {
+			// One row per provider (the first mailbox is "gmail-user", the others "gmail-user-2" to "gmail-user-5").
 			public WealthUserConnectionEntity find(String userId, String provider) {
-				return userRow != null && userRow.getUserId().equals(userId) ? userRow : null;
+				WealthUserConnectionEntity row = rows.get(provider);
+				return row != null && row.getUserId().equals(userId) ? row : null;
 			}
 
 			public java.util.List<WealthUserConnectionEntity> findByProvider(String provider) {
-				return userRow == null ? java.util.List.of() : java.util.List.of(userRow);
+				WealthUserConnectionEntity row = rows.get(provider);
+				return row == null || !row.isEnabled() ? java.util.List.of() : java.util.List.of(row);
 			}
 
 			public WealthUserConnectionEntity upsert(WealthUserConnectionEntity entity) {
 				entity.setLastStatus(null);
-				userRow = entity;
+				rows.put(entity.getProvider(), entity);
 				return entity;
 			}
 
 			public WealthUserConnectionEntity saveCredential(String userId, String provider, String credentialEnc) {
-				if (userRow == null) {
+				WealthUserConnectionEntity row = rows.get(provider);
+				if (row == null) {
 					return null;
 				}
-				userRow.setCredentialEnc(credentialEnc);
-				return userRow;
+				row.setCredentialEnc(credentialEnc);
+				return row;
 			}
 
 			public WealthUserConnectionEntity saveCheck(String userId, String provider, String status) {
-				if (userRow == null) {
+				WealthUserConnectionEntity row = rows.get(provider);
+				if (row == null) {
 					return null;
 				}
-				userRow.setLastStatus(status);
-				userRow.setLastCheckedAt(new java.sql.Timestamp(System.currentTimeMillis()));
-				return userRow;
+				row.setLastStatus(status);
+				row.setLastCheckedAt(new java.sql.Timestamp(System.currentTimeMillis()));
+				return row;
 			}
 
 			public boolean claimSync(String userId, String provider, String kind, int staleSeconds) {
@@ -155,9 +160,7 @@ class GmailServiceImpleTest {
 			}
 
 			public boolean delete(String userId, String provider) {
-				boolean had = userRow != null;
-				userRow = null;
-				return had;
+				return rows.remove(provider) != null;
 			}
 		};
 		transactions = mock(IfWealthTransactionDao.class);
@@ -169,6 +172,11 @@ class GmailServiceImpleTest {
 	}
 
 	private com.wealth.bss.config.GmailJobSettings jobs = new com.wealth.bss.config.GmailJobSettings();
+
+	// The user's first mailbox row, the one that holds the statement passwords and the timed read switch.
+	private WealthUserConnectionEntity primary() {
+		return rows.get("gmail-user");
+	}
 
 	private void setUpApp() {
 		GmailAppSaveRequestDto app = new GmailAppSaveRequestDto();
@@ -336,10 +344,10 @@ class GmailServiceImpleTest {
 		assertEquals("k***@gmail.com", status.getEmail());
 		assertEquals("ok", status.getStatus());
 		assertNotNull(status.getCheckedAt());
-		assertEquals("gmail-user", userRow.getProvider());
-		assertEquals("user-1", userRow.getUserId());
-		assertFalse(userRow.getCredentialEnc().contains("the-refresh-token"));
-		assertTrue(cipher.decrypt(userRow.getCredentialEnc()).contains("the-refresh-token"));
+		assertEquals("gmail-user", primary().getProvider());
+		assertEquals("user-1", primary().getUserId());
+		assertFalse(primary().getCredentialEnc().contains("the-refresh-token"));
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("the-refresh-token"));
 	}
 
 	@Test
@@ -354,7 +362,7 @@ class GmailServiceImpleTest {
 		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.connectFinish(finish("the-code", expired, REDIRECT))));
 		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.connectFinish(finish("", state, REDIRECT))));
 		verify(client, never()).exchange(anyString(), anyString(), anyString(), anyString());
-		assertNull(userRow);
+		assertNull(primary());
 	}
 
 	@Test
@@ -363,7 +371,7 @@ class GmailServiceImpleTest {
 		String state = issuedState();
 		when(client.exchange(anyString(), anyString(), anyString(), anyString())).thenThrow(new IllegalStateException("Google refused the request (invalid_grant)"));
 		assertEquals(BaseError.GMAIL_CONNECT_FAILED, codeOf(() -> service.connectFinish(finish("the-code", state, REDIRECT))));
-		assertNull(userRow);
+		assertNull(primary());
 	}
 
 	@Test
@@ -396,7 +404,7 @@ class GmailServiceImpleTest {
 
 		assertTrue(service.disconnect());
 		verify(client).revoke("the-refresh-token");
-		assertNull(userRow);
+		assertNull(primary());
 		assertFalse(service.status().isConnected());
 		assertTrue(service.disconnect());
 		verify(client, org.mockito.Mockito.times(1)).revoke(anyString());
@@ -411,11 +419,11 @@ class GmailServiceImpleTest {
 
 		assertTrue(service.disconnect());
 		verify(client).revoke("the-refresh-token");
-		assertNotNull(userRow, "the row stays for the passwords");
-		assertFalse(userRow.isEnabled());
+		assertNotNull(primary(), "the row stays for the passwords");
+		assertFalse(primary().isEnabled());
 		GmailStatusDto status = service.status();
 		assertFalse(status.isConnected(), "Gmail itself is disconnected");
-		String kept = cipher.decrypt(userRow.getCredentialEnc());
+		String kept = cipher.decrypt(primary().getCredentialEnc());
 		assertFalse(kept.contains("the-refresh-token"), "the token is gone");
 		assertTrue(kept.contains("ABCDE1234F") && kept.contains("01011990") && kept.contains("TEST"), "the passwords are kept");
 		var shown = service.statementReveal();
@@ -445,6 +453,205 @@ class GmailServiceImpleTest {
 		assertFalse(service.status().isConnected());
 		assertNull(service.status().getEmail());
 		assertEquals(BaseError.GMAIL_NOT_CONNECTED, codeOf(service::test));
+	}
+
+	// ---- several mailboxes: a user can connect up to five ----
+
+	private com.wealth.common.model.dto.admin.GmailMailboxRequestDto box(Integer slot) {
+		com.wealth.common.model.dto.admin.GmailMailboxRequestDto r = new com.wealth.common.model.dto.admin.GmailMailboxRequestDto();
+		r.setSlot(slot);
+		return r;
+	}
+
+	private String issuedStateFor(int slot) {
+		when(client.consentUrl(anyString(), anyString(), anyString())).thenReturn("https://accounts.example/consent");
+		GmailConnectRequestDto request = connect(REDIRECT);
+		request.setSlot(slot);
+		service.connectUrl(request);
+		ArgumentCaptor<String> state = ArgumentCaptor.forClass(String.class);
+		verify(client, org.mockito.Mockito.atLeastOnce()).consentUrl(eq("client-id-1234"), eq(REDIRECT), state.capture());
+		return state.getValue();
+	}
+
+	// Connects another mailbox: Google answers with its own tokens and address.
+	private GmailStatusDto connectMailbox(int slot, String address) {
+		String state = issuedStateFor(slot);
+		String refresh = "refresh-" + slot;
+		String access = "access-" + slot;
+		when(client.exchange(anyString(), anyString(), anyString(), anyString())).thenReturn(new GmailClient.Tokens(refresh, access));
+		when(client.mailboxAddress(anyString(), eq(access))).thenReturn(address);
+		when(client.accessToken("client-id-1234", "client-secret-xyz", refresh)).thenReturn("fresh-" + slot);
+		return service.connectFinish(finish("the-code", state, REDIRECT));
+	}
+
+	@Test
+	void aSecondMailboxJoinsTheFirstWithItsOwnTokenAndTheFirstKeepsItsPasswords() {
+		connected();
+		GmailStatementSettingsRequestDto passwords = new GmailStatementSettingsRequestDto();
+		passwords.setPan("ABCDE1234F");
+		service.statementSave(passwords);
+
+		GmailStatusDto status = connectMailbox(2, "second@gmail.com");
+
+		assertTrue(status.isConnected());
+		assertEquals(2, status.getMailboxes().size());
+		assertEquals(List.of(1, 2), status.getMailboxes().stream().map(com.wealth.common.model.dto.admin.GmailMailboxDto::getSlot).toList());
+		assertEquals("s***@gmail.com", status.getMailboxes().get(1).getEmail());
+		assertEquals("k***@gmail.com", status.getMailboxes().get(0).getEmail());
+		assertEquals(5, status.getMaxMailboxes());
+		assertEquals("gmail-user-2", rows.get("gmail-user-2").getProvider());
+		assertTrue(cipher.decrypt(rows.get("gmail-user-2").getCredentialEnc()).contains("refresh-2"));
+		assertFalse(cipher.decrypt(rows.get("gmail-user-2").getCredentialEnc()).contains("ABCDE1234F"), "the statement passwords stay on the first mailbox only");
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("ABCDE1234F"));
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("the-refresh-token"));
+	}
+
+	@Test
+	void anotherMailboxNeedsTheFirstOneAndASlotFromOneToFive() {
+		setUpApp();
+		com.wealth.common.model.dto.admin.GmailConnectRequestDto request = connect(REDIRECT);
+		request.setSlot(2);
+		assertEquals(BaseError.GMAIL_NOT_CONNECTED, codeOf(() -> service.connectUrl(request)), "the first mailbox comes first");
+		for (int bad : new int[] { 0, 6, -1, 100 }) {
+			request.setSlot(bad);
+			assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.connectUrl(request)), "slot " + bad);
+			assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.testMailbox(box(bad))), "slot " + bad);
+			assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.disconnectMailbox(box(bad))), "slot " + bad);
+		}
+		assertEquals(BaseError.GMAIL_NOT_CONNECTED, codeOf(() -> service.testMailbox(box(2))));
+		assertTrue(rows.isEmpty());
+	}
+
+	@Test
+	void theSameMailboxIsNeverConnectedTwiceAndAStateKeepsItsSlot() {
+		connected();
+		String second = issuedStateFor(2);
+		when(client.exchange(anyString(), anyString(), anyString(), anyString())).thenReturn(new GmailClient.Tokens("refresh-2", "access-2"));
+		when(client.mailboxAddress(anyString(), eq("access-2"))).thenReturn("KARTHI@gmail.com");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.connectFinish(finish("the-code", second, REDIRECT))), "the same address as mailbox 1");
+		assertNull(rows.get("gmail-user-2"));
+
+		when(client.mailboxAddress(anyString(), eq("access-2"))).thenReturn("second@gmail.com");
+		service.connectFinish(finish("the-code", second, REDIRECT));
+		assertNotNull(rows.get("gmail-user-2"), "the state made for slot 2 writes slot 2 and never the first");
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("the-refresh-token"));
+	}
+
+	@Test
+	void aMailboxIsTestedAndDisconnectedOnItsOwn() {
+		connected();
+		connectMailbox(2, "second@gmail.com");
+		when(client.mailboxAddress(anyString(), eq("fresh-2"))).thenReturn("second@gmail.com");
+
+		GmailStatusDto tested = service.testMailbox(box(2));
+		assertEquals("ok", tested.getMailboxes().get(1).getStatus());
+		assertEquals("ok", rows.get("gmail-user-2").getLastStatus());
+
+		when(client.mailboxAddress(anyString(), eq("fresh-2"))).thenThrow(new IllegalStateException("revoked"));
+		GmailStatusDto failed = service.testMailbox(box(2));
+		assertEquals("failed", failed.getMailboxes().get(1).getStatus());
+		assertEquals("ok", failed.getMailboxes().get(0).getStatus(), "the first mailbox is not touched");
+
+		GmailStatusDto after = service.disconnectMailbox(box(2));
+		verify(client).revoke("refresh-2");
+		verify(client, never()).revoke("the-refresh-token");
+		assertEquals(1, after.getMailboxes().size());
+		assertNull(rows.get("gmail-user-2"));
+		assertTrue(after.isConnected());
+	}
+
+	@Test
+	void disconnectingTheFirstMailboxKeepsTheOthersAndTheSettingsRowTheyNeed() {
+		connected();
+		connectMailbox(2, "second@gmail.com");
+		GmailStatementSettingsRequestDto passwords = new GmailStatementSettingsRequestDto();
+		passwords.setPan("ABCDE1234F");
+		service.statementSave(passwords);
+		service.autoSave(auto(true, 30));
+
+		GmailStatusDto after = service.disconnectMailbox(box(1));
+
+		verify(client).revoke("the-refresh-token");
+		assertEquals(List.of(2), after.getMailboxes().stream().map(com.wealth.common.model.dto.admin.GmailMailboxDto::getSlot).toList());
+		assertTrue(after.isConnected(), "the second mailbox is still connected");
+		assertTrue(primary().isEnabled(), "the first row stays on for the user's settings");
+		String kept = cipher.decrypt(primary().getCredentialEnc());
+		assertFalse(kept.contains("the-refresh-token"));
+		assertTrue(kept.contains("ABCDE1234F") && kept.contains("autoFetch"));
+		assertEquals(List.of(new com.wealth.bss.serviceinterface.IfGmailService.AutoFetch("user-1", 30)), service.autoFetchUsers(), "the timed read goes on through the remaining mailbox");
+
+		service.disconnectMailbox(box(2));
+		assertTrue(service.autoFetchUsers().isEmpty());
+		assertFalse(service.status().isConnected());
+	}
+
+	@Test
+	void theAlertReadGoesThroughEveryMailboxAndKeepsAMailFromAnotherMailboxApart() {
+		connected();
+		connectMailbox(2, "second@gmail.com");
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1"));
+		when(client.messageIds(eq(API), eq("fresh-2"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m9"));
+		when(client.message(API, "fresh-access", "m1")).thenReturn(new GmailClient.Message("alerts@hdfcbank.bank.in", "Your OTP is 123456 for a transaction"));
+		when(client.message(API, "fresh-2", "m1")).thenReturn(new GmailClient.Message("noreply@slice.bank.in", SLICE_CREDIT));
+		when(client.message(API, "fresh-2", "m9")).thenReturn(new GmailClient.Message("alerts@hdfcbank.bank.in", "Your OTP is 654321 for a transaction"));
+		when(transactions.findAccountIdsByLastDigits("user-1", "3333", "slice")).thenReturn(List.of("account-slice"));
+		when(transactions.insert(any())).thenAnswer(i -> i.getArgument(0));
+
+		GmailFetchResultDto result = service.fetch();
+
+		assertEquals(3, result.getRead());
+		assertEquals(2, result.getSkipped());
+		assertEquals(1, result.getAdded());
+		ArgumentCaptor<WealthTransactionEntity> saved = ArgumentCaptor.forClass(WealthTransactionEntity.class);
+		verify(transactions).insert(saved.capture());
+		assertEquals("gmail:2:m1", saved.getValue().getExternalRef(), "a mail of another mailbox is told apart from the same id in the first");
+		assertEquals("ok", rows.get("gmail-user").getLastStatus());
+		assertEquals("ok", rows.get("gmail-user-2").getLastStatus());
+	}
+
+	@Test
+	void aMailboxThatCannotBeReadIsMarkedFailedAndTheOthersGoOnUnlessAllFail() {
+		connected();
+		connectMailbox(2, "second@gmail.com");
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+		when(client.accessToken("client-id-1234", "client-secret-xyz", "refresh-2")).thenThrow(new IllegalStateException("token revoked"));
+
+		GmailFetchResultDto result = service.fetch();
+
+		assertEquals(0, result.getRead());
+		assertEquals("ok", rows.get("gmail-user").getLastStatus());
+		assertEquals("failed", rows.get("gmail-user-2").getLastStatus());
+
+		when(client.accessToken("client-id-1234", "client-secret-xyz", "the-refresh-token")).thenThrow(new IllegalStateException("token revoked"));
+		assertEquals(BaseError.GMAIL_FETCH_FAILED, codeOf(service::fetch), "every mailbox failed");
+		assertEquals("failed", rows.get("gmail-user").getLastStatus());
+	}
+
+	@Test
+	void aStatementOfAnotherMailboxIsFetchedAgainWithThatMailboxsToken() throws java.io.IOException {
+		connected();
+		connectMailbox(2, "second@gmail.com");
+		String id = "44444444-4444-4444-4444-444444444444";
+		com.wealth.bss.common.model.entity.WealthStatementFigureEntity row = new com.wealth.bss.common.model.entity.WealthStatementFigureEntity();
+		row.setId(id);
+		row.setMailRef("2:m9");
+		row.setFileName("bank_statement.pdf");
+		row.setOrigin("gmail");
+		row.setStatus("locked");
+		when(statements.find("user-1", id)).thenReturn(row);
+		byte[] pdf = com.wealth.bss.config.StatementReaderTest.pdf(java.util.List.of("Closing Balance Rs. 9.00 Cr"), "secret");
+		when(client.pdfAttachments(API, "fresh-2", "m9")).thenReturn(java.util.List.of(new GmailClient.Attachment("bank_statement.pdf", "att-one-0000001")));
+		when(client.attachment(API, "fresh-2", "m9", "att-one-0000001")).thenReturn(pdf);
+		com.wealth.common.model.dto.admin.StatementDownloadRequestDto request = new com.wealth.common.model.dto.admin.StatementDownloadRequestDto();
+		request.setId(id);
+
+		var file = service.statementDownload(request);
+
+		assertEquals("bank_statement.pdf", file.getFileName());
+		verify(client, never()).pdfAttachments(eq(API), eq("fresh-access"), anyString());
+
+		service.disconnectMailbox(box(2));
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementDownload(request)), "that mailbox is no longer connected");
 	}
 
 	// ---- the timed read: the user's own switch and interval ----
@@ -568,7 +775,7 @@ class GmailServiceImpleTest {
 		WealthTransactionEntity slice = saved.getAllValues().get(1);
 		assertEquals("income", slice.getKind());
 		assertEquals("account-slice", slice.getAccountId());
-		assertEquals("ok", userRow.getLastStatus());
+		assertEquals("ok", primary().getLastStatus());
 		verify(nexus).evict("transactions", "user-1");
 	}
 
@@ -592,17 +799,17 @@ class GmailServiceImpleTest {
 		assertTrue(saved.isPanSaved() && saved.isDobSaved());
 		assertTrue(saved.isStatementPasswordsSet());
 		assertEquals("ok", saved.getStatus(), "saving passwords does not reset the last check");
-		String plain = cipher.decrypt(userRow.getCredentialEnc());
+		String plain = cipher.decrypt(primary().getCredentialEnc());
 		assertTrue(plain.contains("ABCDE1234F") && plain.contains("01011990") && plain.contains("the-refresh-token"));
-		assertFalse(userRow.getCredentialEnc().contains("ABCDE1234F"));
+		assertFalse(primary().getCredentialEnc().contains("ABCDE1234F"));
 
 		service.statementSave(passwords("", "02021991"));
-		String again = cipher.decrypt(userRow.getCredentialEnc());
+		String again = cipher.decrypt(primary().getCredentialEnc());
 		assertTrue(again.contains("ABCDE1234F") && again.contains("02021991") && !again.contains("01011990"), "a blank value keeps the saved one");
 
 		GmailStatusDto clearedStatus = service.statementClear();
 		assertFalse(clearedStatus.isStatementPasswordsSet() || clearedStatus.isPanSaved() || clearedStatus.isDobSaved());
-		String cleared = cipher.decrypt(userRow.getCredentialEnc());
+		String cleared = cipher.decrypt(primary().getCredentialEnc());
 		assertFalse(cleared.contains("ABCDE1234F") || cleared.contains("02021991"));
 		assertTrue(cleared.contains("the-refresh-token"), "the Gmail token stays");
 	}
@@ -622,7 +829,7 @@ class GmailServiceImpleTest {
 		when(client.mailboxAddress(anyString(), anyString())).thenReturn("karthi@gmail.com");
 		GmailStatusDto status = service.connectFinish(finish("the-code", state, REDIRECT));
 		assertTrue(status.isStatementPasswordsSet());
-		String plain = cipher.decrypt(userRow.getCredentialEnc());
+		String plain = cipher.decrypt(primary().getCredentialEnc());
 		assertTrue(plain.contains("a-new-refresh-token") && plain.contains("ABCDE1234F") && plain.contains("01011990"));
 	}
 
@@ -742,9 +949,9 @@ class GmailServiceImpleTest {
 		assertEquals(1, next.getLastStatementsOpened());
 		assertEquals(1, next.getLastStatementsLocked());
 		assertTrue(next.getLastFiguresAt() != null);
-		String plain = cipher.decrypt(userRow.getCredentialEnc());
+		String plain = cipher.decrypt(primary().getCredentialEnc());
 		assertTrue(plain.contains("ABCDE1234F") && plain.contains("the-refresh-token"), "the token and the passwords are kept with it");
-		assertFalse(userRow.getCredentialEnc().contains("Closing Balance"), "the saved block is encrypted");
+		assertFalse(primary().getCredentialEnc().contains("Closing Balance"), "the saved block is encrypted");
 	}
 
 	@Test
@@ -942,7 +1149,7 @@ class GmailServiceImpleTest {
 		connected();
 		when(client.messageIds(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenThrow(new IllegalStateException("Google refused the request (invalid_grant)"));
 		assertEquals(BaseError.GMAIL_FETCH_FAILED, codeOf(service::fetch));
-		assertEquals("failed", userRow.getLastStatus());
+		assertEquals("failed", primary().getLastStatus());
 		verify(transactions, never()).insert(any());
 	}
 
@@ -1021,7 +1228,7 @@ class GmailServiceImpleTest {
 		service.statementSave(passwords("ABCDE1234F", "15071998"));
 		GmailStatusDto status = service.statementSave(extra("Slice savings", "s3cret-Pass"));
 		assertEquals(List.of("Slice savings"), status.getExtraLabels(), "only the label is shown");
-		assertFalse(userRow.getCredentialEnc().contains("s3cret"), "kept encrypted");
+		assertFalse(primary().getCredentialEnc().contains("s3cret"), "kept encrypted");
 		assertEquals("s3cret-Pass", service.statementReveal().getExtras().get("Slice savings"));
 		assertFalse(status.toString().contains("s3cret-Pass"));
 
@@ -1031,7 +1238,7 @@ class GmailServiceImpleTest {
 		assertEquals(1, service.statements().getOpened(), "the extra password opens a statement the three others do not");
 
 		service.disconnect();
-		assertTrue(cipher.decrypt(userRow.getCredentialEnc()).contains("cred:Slice savings"), "disconnecting keeps the extra password");
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("cred:Slice savings"), "disconnecting keeps the extra password");
 
 		connected();
 		assertEquals(List.of("Slice savings"), service.status().getExtraLabels(), "a new connection keeps it");
@@ -1100,15 +1307,15 @@ class GmailServiceImpleTest {
 
 		var locked = service.statementUpload(upload("locked.pdf", pdf, "wrong-one", true));
 		assertEquals(1, locked.getLocked());
-		assertFalse(cipher.decrypt(userRow.getCredentialEnc()).contains("wrong-one"), "a password that did not open the file is never kept");
+		assertFalse(cipher.decrypt(primary().getCredentialEnc()).contains("wrong-one"), "a password that did not open the file is never kept");
 
 		var once = service.statementUpload(upload("locked.pdf", pdf, "secret99", false));
 		assertEquals(1, once.getOpened());
-		assertFalse(cipher.decrypt(userRow.getCredentialEnc()).contains("secret99"), "used once, not kept");
+		assertFalse(cipher.decrypt(primary().getCredentialEnc()).contains("secret99"), "used once, not kept");
 
 		var kept = service.statementUpload(upload("locked.pdf", pdf, "secret99", true));
 		assertEquals(1, kept.getOpened());
-		assertTrue(cipher.decrypt(userRow.getCredentialEnc()).contains("secret99"));
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("secret99"));
 
 		var later = service.statementUpload(upload("locked.pdf", pdf, null, false));
 		assertEquals(1, later.getOpened(), "the kept password opens it next time");
@@ -1165,7 +1372,7 @@ class GmailServiceImpleTest {
 		var result = service.statementRetry(request);
 
 		assertEquals(1, result.getOpened());
-		assertTrue(cipher.decrypt(userRow.getCredentialEnc()).contains("typed-pass"));
+		assertTrue(cipher.decrypt(primary().getCredentialEnc()).contains("typed-pass"));
 		verify(client, never()).attachment(API, "fresh-access", "m1", "att-two-0000002");
 		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthStatementFigureEntity> saved = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthStatementFigureEntity.class);
 		verify(statements, org.mockito.Mockito.times(2)).upsert(saved.capture());

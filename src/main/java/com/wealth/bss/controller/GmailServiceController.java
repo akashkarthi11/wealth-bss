@@ -20,6 +20,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.GmailAppSaveRequestDto;
 import com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto;
+import com.wealth.common.model.dto.admin.GmailMailboxRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectUrlDto;
 import com.wealth.common.model.dto.admin.GmailFetchResultDto;
@@ -89,6 +90,18 @@ public class GmailServiceController implements IfGmailServiceContract {
 	public ResponseEntity<ApiResponse<Boolean, Void>> disconnect() throws KarthiException {
 		LOGGER.info("Entering disconnect");
 		return responseTemplate.apires(gmailService.disconnect(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<GmailStatusDto, Void>> testMailbox(GmailMailboxRequestDto request) throws KarthiException {
+		LOGGER.info("Entering testMailbox");
+		return responseTemplate.apires(gmailService.testMailbox(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<GmailStatusDto, Void>> disconnectMailbox(GmailMailboxRequestDto request) throws KarthiException {
+		LOGGER.info("Entering disconnectMailbox");
+		return responseTemplate.apires(gmailService.disconnectMailbox(request), BaseError.Success);
 	}
 
 	@Override

@@ -382,6 +382,19 @@ class StockEvidenceServiceImpleTest {
 	}
 
 	@Test
+	void theDailyJobStartsACollectionAsAGivenUserWithoutTheCallerCheckAndReadsItsProgress() {
+		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		when(investments.findHeldInstruments()).thenReturn(List.of());
+
+		var run = service.collectAs(USER);
+
+		assertFalse(run.isRunning());
+		assertEquals(0, service.progress().getStocks());
+		assertEquals(com.wealth.common.generic.BaseError.ADMIN_ONLY_ACTION, assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.collect()).getMessage());
+		assertEquals(com.wealth.common.generic.BaseError.ADMIN_ONLY_ACTION, assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.status()).getMessage());
+	}
+
+	@Test
 	void collectingAndReadingAreForAnAdminOnly() {
 		doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
 

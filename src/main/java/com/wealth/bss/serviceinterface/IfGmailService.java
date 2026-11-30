@@ -10,6 +10,7 @@ import com.wealth.common.model.dto.admin.StatementUploadRequestDto;
 
 import com.wealth.common.model.dto.admin.GmailAppSaveRequestDto;
 import com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto;
+import com.wealth.common.model.dto.admin.GmailMailboxRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectUrlDto;
 import com.wealth.common.model.dto.admin.GmailFetchResultDto;
@@ -42,6 +43,13 @@ public interface IfGmailService {
 
 	// Saves the PAN and date of birth that statement PDFs are locked with, encrypted with the Gmail token. A blank value keeps the saved one.
 	GmailStatusDto statementSave(GmailStatementSettingsRequestDto request);
+
+	// A user can connect up to five Gmail mailboxes (connectUrl and connectFinish carry the slot; the first is the one that holds the statement passwords and the timed read switch). The reads
+	// (alerts and statements) go through every connected mailbox. These two act on one mailbox: a Test saves its own result, and Disconnect takes only that mailbox away (the first one's saved
+	// statement passwords stay, as for disconnect()). The slot left out is the first. GMAIL_NOT_CONNECTED for a mailbox that is not connected, GMAIL_REQUEST_INVALID for a slot outside 1 to 5.
+	GmailStatusDto testMailbox(GmailMailboxRequestDto request);
+
+	GmailStatusDto disconnectMailbox(GmailMailboxRequestDto request);
 
 	// The user's own switch for the timed read (alerts and statements) and its interval; a value left out keeps the saved one. GMAIL_NOT_CONNECTED, GMAIL_REQUEST_INVALID for nothing sent
 	// or an interval an admin does not allow (Settings > Environment > Jobs).

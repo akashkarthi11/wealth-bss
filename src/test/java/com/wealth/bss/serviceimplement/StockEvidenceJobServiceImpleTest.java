@@ -1,0 +1,212 @@
+package com.wealth.bss.serviceimplement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.config.EvidenceJobSettings;
+import com.wealth.bss.nexus.service.IfApiUsageService;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.serviceinterface.IfBrokerSyncService;
+import com.wealth.bss.serviceinterface.IfStockEvidenceService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.admin.BrokerHistoryResultDto;
+import com.wealth.common.model.dto.advisor.EvidenceRunDto;
+
+class StockEvidenceJobServiceImpleTest {
+
+	private static final String KEY = "the-service-key";
+	private static final String OWNER = "11111111-1111-1111-1111-111111111111";
+	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
+	private IfWealthConnectionDao connections;
+	private IfBrokerSyncService broker;
+	private IfStockEvidenceService evidence;
+	private IfNexusCacheService nexusCache;
+	private IfApiUsageService usage;
+	private EvidenceJobSettings settings;
+
+	@BeforeEach
+	void setUp() {
+		connections = mock(IfWealthConnectionDao.class);
+		broker = mock(IfBrokerSyncService.class);
+		evidence = mock(IfStockEvidenceService.class);
+		nexusCache = mock(IfNexusCacheService.class);
+		usage = mock(IfApiUsageService.class);
+		settings = new EvidenceJobSettings();
+		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(true);
+		org.mockito.Mockito.doAnswer(i -> {
+			((BooleanSupplier) i.getArgument(1)).getAsBoolean();
+			return null;
+		}).when(usage).runJob(any(), any());
+		WealthConnectionEntity angel = new WealthConnectionEntity();
+		angel.setProvider("angel-one");
+		angel.setOwnerUserId(OWNER);
+		WealthConnectionEntity other = new WealthConnectionEntity();
+		other.setProvider("gemini");
+		other.setOwnerUserId("22222222-2222-2222-2222-222222222222");
+		when(connections.findAll()).thenReturn(List.of(other, angel));
+		when(broker.priceHistoryStartAs(OWNER)).thenReturn(done("2 stocks: 40 daily closes stored"));
+		when(evidence.collectAs(OWNER)).thenReturn(finished("2 stocks: 1 statements stored"));
+	}
+
+	private static BrokerHistoryResultDto done(String note) {
+		BrokerHistoryResultDto dto = new BrokerHistoryResultDto();
+		dto.setNote(note);
+		return dto;
+	}
+
+	private static BrokerHistoryResultDto running() {
+		BrokerHistoryResultDto dto = new BrokerHistoryResultDto();
+		dto.setRunning(true);
+		return dto;
+	}
+
+	private static EvidenceRunDto finished(String note) {
+		EvidenceRunDto dto = new EvidenceRunDto();
+		dto.setNote(note);
+		return dto;
+	}
+
+	private static EvidenceRunDto runningEvidence() {
+		EvidenceRunDto dto = new EvidenceRunDto();
+		dto.setRunning(true);
+		return dto;
+	}
+
+	private StockEvidenceJobServiceImple at(String isoIst) {
+		return at(isoIst, 0L, 1000L);
+	}
+
+	private StockEvidenceJobServiceImple at(String isoIst, long pollMillis, long maxWaitMillis) {
+		Clock clock = Clock.fixed(ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant(), IST);
+		return new StockEvidenceJobServiceImple(connections, broker, evidence, nexusCache, usage, settings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
+	}
+
+	@Test
+	void theTickIsRefusedWithoutTheServiceKeyAndDoesNothing() {
+		StockEvidenceJobServiceImple service = at("2026-12-01T17:30:00");
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.runDue(null)).getMessage());
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.runDue("another-key")).getMessage());
+		verify(nexusCache, never()).tryLock(any(), any(Duration.class));
+		verify(broker, never()).priceHistoryStartAs(any());
+	}
+
+	@Test
+	void nothingRunsWhenTheJobIsOffOnAWeekendOrBeforeTheStartTimeAndTheLockIsNotTaken() {
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		assertEquals(0, at("2026-12-01T17:30:00").runDue(KEY), "switched off");
+		settings.reset();
+		assertEquals(0, at("2026-12-05T18:00:00").runDue(KEY), "Saturday");
+		assertEquals(0, at("2026-12-06T18:00:00").runDue(KEY), "Sunday");
+		assertEquals(0, at("2026-12-01T16:59:00").runDue(KEY), "before 17:00");
+		verify(nexusCache, never()).tryLock(any(), any(Duration.class));
+		verify(broker, never()).priceHistoryStartAs(any());
+		verify(evidence, never()).collectAs(any());
+	}
+
+	@Test
+	void atTheStartTimeTheStepsRunInOrderAsTheAngelOneOwnerAndTheNoteIsKept() {
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		InOrder order = inOrder(broker, evidence);
+		order.verify(broker).priceHistoryStartAs(OWNER);
+		order.verify(evidence).collectAs(OWNER);
+		verify(usage).runJob(eq("stock-evidence"), any());
+		verify(nexusCache).tryLock(eq("wealth:evidence-job:2026-12-01"), eq(Duration.ofHours(20)));
+		assertNotNull(settings.lastRunAt());
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored.", settings.lastNote());
+	}
+
+	@Test
+	void aSecondTickTheSameDayFindsTodaysLockTakenAndRunsNothing() {
+		StockEvidenceJobServiceImple service = at("2026-12-01T18:00:00");
+		assertEquals(1, service.runDue(KEY));
+		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(false);
+		assertEquals(0, service.runDue(KEY));
+		verify(evidence, times(1)).collectAs(OWNER);
+	}
+
+	@Test
+	void eachStepWaitsForItsBackgroundWorkBeforeTheNextOneStarts() {
+		when(broker.priceHistoryStartAs(OWNER)).thenReturn(running());
+		when(broker.priceHistoryProgress()).thenReturn(running(), running(), done("1 stock: 5 daily closes stored"));
+		when(evidence.collectAs(OWNER)).thenReturn(runningEvidence());
+		when(evidence.progress()).thenReturn(runningEvidence(), finished("1 stock: 1 statements stored"));
+
+		at("2026-12-01T17:00:00").runDue(KEY);
+
+		verify(broker, times(3)).priceHistoryProgress();
+		verify(evidence, times(2)).progress();
+		InOrder order = inOrder(broker, evidence);
+		order.verify(broker, times(3)).priceHistoryProgress();
+		order.verify(evidence).collectAs(OWNER);
+		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored.", settings.lastNote());
+	}
+
+	@Test
+	void aStepThatRunsPastTheWaitLimitIsReportedAndTheNextStepStillRuns() {
+		when(broker.priceHistoryStartAs(OWNER)).thenReturn(running());
+		when(broker.priceHistoryProgress()).thenReturn(running());
+
+		at("2026-12-01T17:00:00", 1L, 3L).runDue(KEY);
+
+		verify(evidence).collectAs(OWNER);
+		assertTrue(settings.lastNote().startsWith("Price history: still running after the wait."), settings.lastNote());
+	}
+
+	@Test
+	void aPriceHistoryThatCannotStartDoesNotStopTheEvidenceCollection() {
+		when(broker.priceHistoryStartAs(OWNER)).thenThrow(new KarthiException(BaseError.CREDENTIALS_INCOMPLETE));
+
+		at("2026-12-01T17:00:00").runDue(KEY);
+
+		verify(evidence).collectAs(OWNER);
+		assertTrue(settings.lastNote().startsWith("Price history: Not started (" + BaseError.CREDENTIALS_INCOMPLETE + ")."), settings.lastNote());
+		assertTrue(settings.lastNote().endsWith("Evidence: 2 stocks: 1 statements stored."), settings.lastNote());
+	}
+
+	@Test
+	void withoutAnAdminWhoOwnsAngelOneNothingRunsAndTheNoteSaysWhy() {
+		when(connections.findAll()).thenReturn(List.of());
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		verify(broker, never()).priceHistoryStartAs(any());
+		verify(evidence, never()).collectAs(any());
+		assertTrue(settings.lastNote().startsWith("Nothing ran: no admin owns the Angel One connection"));
+	}
+
+	@Test
+	void aFailureInsideTheRunIsNotedAndNeverThrown() {
+		doThrow(new IllegalStateException("db down")).when(connections).findAll();
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		assertEquals("The run stopped before it finished.", settings.lastNote());
+	}
+}

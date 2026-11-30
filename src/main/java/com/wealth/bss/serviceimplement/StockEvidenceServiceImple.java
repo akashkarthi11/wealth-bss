@@ -94,7 +94,21 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	@Override
 	public EvidenceRunDto collect() {
 		requestContextService.requireAdmin();
-		String userId = RequestHeaderUtil.getUserId();
+		return begin(RequestHeaderUtil.getUserId());
+	}
+
+	@Override
+	public EvidenceRunDto collectAs(String userId) {
+		return begin(userId);
+	}
+
+	@Override
+	public EvidenceRunDto progress() {
+		EvidenceRunDto known = progress.get();
+		return known != null ? known : new EvidenceRunDto();
+	}
+
+	private EvidenceRunDto begin(String userId) {
 		EvidenceRunDto starting = new EvidenceRunDto();
 		starting.setRunning(true);
 		boolean[] begun = { false };

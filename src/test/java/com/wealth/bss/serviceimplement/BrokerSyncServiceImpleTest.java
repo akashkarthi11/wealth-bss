@@ -880,6 +880,22 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
+	void theDailyEvidenceJobStartsThePriceHistoryAsTheOwnerWithoutTheAdminCheckAndReadsItsProgress() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		BrokerSyncServiceImple history = historyService("2026-11-30T16:00:00");
+		history.userSave(login("k", "A1", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid totp")).when(angel).login(any(), any());
+		org.mockito.Mockito.doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+
+		assertEquals("Failed: Invalid totp", history.priceHistoryStartAs(OWNER).getNote(), "the job needs no signed-in admin; it signs in with the owner's saved login");
+		assertEquals("Failed: Invalid totp", history.priceHistoryProgress().getNote());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(history::priceHistoryStart), "the button still needs an admin");
+
+		when(connections.findAll()).thenReturn(List.of());
+		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(() -> history.priceHistoryStartAs(OWNER)));
+	}
+
+	@Test
 	void aSecondPressWhileTheFirstIsRunningOnlyShowsItsProgressAndALaterPressStartsAgain() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-bel", "BEL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1")));

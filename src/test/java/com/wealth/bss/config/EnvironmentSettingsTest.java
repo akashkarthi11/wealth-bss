@@ -30,6 +30,7 @@ class EnvironmentSettingsTest {
 	private EnvironmentSettings settings;
 	private JobSettings jobs;
 	private GmailJobSettings gmailJobs;
+	private EvidenceJobSettings evidenceJob;
 
 	@BeforeEach
 	void setUp() {
@@ -39,7 +40,8 @@ class EnvironmentSettingsTest {
 		kafka = mock(KafkaEndpoint.class);
 		jobs = new JobSettings();
 		gmailJobs = new GmailJobSettings();
-		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs);
+		evidenceJob = new EvidenceJobSettings();
+		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs, evidenceJob);
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(kafka.defaultServers()).thenReturn("");
@@ -93,7 +95,7 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
 
 		JobSettings fresh = new JobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings(), new EvidenceJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(JobSettings.defaults(), fresh.current());
@@ -131,14 +133,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey())));
 
 		GmailJobSettings fresh = new GmailJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh);
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh, new EvidenceJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"minutes\":[5,15,30,60]") && "cron".equals(e.getActor())));
 
 		GmailJobSettings bad = new GmailJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad);
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad, new EvidenceJobSettings());
 		when(dao.findAll()).thenReturn(List.of(row("job_gmail_fetch", "{\"enabled\":true,\"defaultMinutes\":10,\"minutes\":[10],\"customised\":false}", null, null)));
 		third.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), bad.current());
@@ -160,6 +162,47 @@ class EnvironmentSettingsTest {
 				&& e.getUsername() == null && e.getPasswordEnc() == null));
 		settings.resetGmailJobs();
 		verify(dao).upsert(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"defaultMinutes\":15")));
+	}
+
+	private static final String SAVED_EVIDENCE = "{\"enabled\":false,\"runHour\":18,\"runMinute\":30,\"customised\":true,\"lastRunAt\":null,\"lastNote\":null}";
+
+	@Test
+	void atBootTheSavedEvidenceJobSettingsAreUsedAnAbsentRowIsCreatedAndABadOneKeepsTheDefaults() {
+		when(dao.findAll()).thenReturn(List.of(row("job_evidence", SAVED_EVIDENCE, null, null)));
+		settings.pickAtBoot();
+		assertEquals(new EvidenceJobSettings.Values(false, 18, 30), evidenceJob.current());
+		verify(dao, never()).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey())));
+
+		EvidenceJobSettings fresh = new EvidenceJobSettings();
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), fresh);
+		when(dao.findAll()).thenReturn(List.of());
+		second.pickAtBoot();
+		assertEquals(EvidenceJobSettings.defaults(), fresh.current());
+		verify(dao).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"runHour\":17") && "cron".equals(e.getActor())));
+
+		EvidenceJobSettings bad = new EvidenceJobSettings();
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), bad);
+		when(dao.findAll()).thenReturn(List.of(row("job_evidence", "{\"enabled\":true,\"runHour\":9,\"runMinute\":0}", null, null)));
+		third.pickAtBoot();
+		assertEquals(EvidenceJobSettings.defaults(), bad.current(), "9:00 is before the market closes");
+	}
+
+	@Test
+	void beforeTheEvidenceMigrationTheRowCannotBeCreatedAndTheOtherJobSettingsStillLoad() {
+		when(dao.findAll()).thenReturn(List.of(row("job_broker_fetch", SAVED_JOBS, null, null)));
+		doThrow(new IllegalStateException("violates check constraint")).when(dao).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey())));
+		settings.pickAtBoot();
+		assertEquals(new JobSettings.Values(false, 5, List.of(5, 15), 4, 45), jobs.current());
+		assertEquals(EvidenceJobSettings.defaults(), evidenceJob.current());
+	}
+
+	@Test
+	void savingAndResettingTheEvidenceJobSettingsWritesTheRowAsJson() {
+		settings.saveEvidenceJob(new EvidenceJobSettings.Values(false, 19, 5));
+		verify(dao).upsert(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":false") && e.getSettingValue().contains("\"runHour\":19")
+				&& e.getUsername() == null && e.getPasswordEnc() == null));
+		settings.resetEvidenceJob();
+		verify(dao).upsert(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"runHour\":17")));
 	}
 
 	@Test

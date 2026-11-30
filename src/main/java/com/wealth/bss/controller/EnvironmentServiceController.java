@@ -12,6 +12,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -26,6 +27,24 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public EnvironmentServiceController(IfEnvironmentService environmentService, ApiResponseTemplate responseTemplate) {
 		this.environmentService = environmentService;
 		this.responseTemplate = responseTemplate;
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<EvidenceJobSettingsDto, Void>> evidenceJobGet() throws KarthiException {
+		LOGGER.info("Entering evidenceJobGet");
+		return responseTemplate.apires(environmentService.evidenceJobGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<EvidenceJobSettingsDto, Void>> evidenceJobUpdate(EvidenceJobSettingsDto request) throws KarthiException {
+		LOGGER.info("Entering evidenceJobUpdate");
+		return responseTemplate.apires(environmentService.evidenceJobUpdate(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<EvidenceJobSettingsDto, Void>> evidenceJobReset() throws KarthiException {
+		LOGGER.info("Entering evidenceJobReset");
+		return responseTemplate.apires(environmentService.evidenceJobReset(), BaseError.Success);
 	}
 
 	@Override

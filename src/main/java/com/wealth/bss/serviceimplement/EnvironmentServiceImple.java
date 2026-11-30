@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.config.EnvironmentSettings;
+import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
@@ -24,6 +25,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -43,11 +45,13 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final EnvironmentSettings settings;
 	private final JobSettings jobs;
 	private final GmailJobSettings gmailJobs;
+	private final EvidenceJobSettings evidenceJob;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			JobSettings jobs, GmailJobSettings gmailJobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+		this.evidenceJob = evidenceJob;
 		this.jobs = jobs;
 		this.gmailJobs = gmailJobs;
 		this.requestContextService = requestContextService;
@@ -223,6 +227,47 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		settings.resetJobs();
 		jobs.reset();
 		return jobsInfo();
+	}
+
+	@Override
+	public EvidenceJobSettingsDto evidenceJobGet() {
+		requestContextService.requireAdmin();
+		return evidenceJobInfo();
+	}
+
+	@Override
+	public EvidenceJobSettingsDto evidenceJobUpdate(EvidenceJobSettingsDto request) {
+		String methodName = "evidenceJobUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		EvidenceJobSettings.Values values = request == null ? null : new EvidenceJobSettings.Values(request.isEnabled(), request.getRunHour(), request.getRunMinute());
+		if (!EvidenceJobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveEvidenceJob(values);
+		evidenceJob.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return evidenceJobInfo();
+	}
+
+	@Override
+	public EvidenceJobSettingsDto evidenceJobReset() {
+		requestContextService.requireAdmin();
+		settings.resetEvidenceJob();
+		evidenceJob.reset();
+		return evidenceJobInfo();
+	}
+
+	private EvidenceJobSettingsDto evidenceJobInfo() {
+		EvidenceJobSettings.Values now = evidenceJob.current();
+		EvidenceJobSettingsDto dto = new EvidenceJobSettingsDto();
+		dto.setEnabled(now.enabled());
+		dto.setRunHour(now.runHour());
+		dto.setRunMinute(now.runMinute());
+		dto.setCustomised(evidenceJob.isCustomised());
+		dto.setLastRunAt(evidenceJob.lastRunAt() == null ? null : evidenceJob.lastRunAt().toString());
+		dto.setLastNote(evidenceJob.lastNote());
+		return dto;
 	}
 
 	@Override

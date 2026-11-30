@@ -554,7 +554,26 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	@Override
 	public BrokerHistoryResultDto priceHistoryStart() {
 		requestContextService.requireAdmin();
-		String userId = currentUser();
+		return startHistory(currentUser());
+	}
+
+	@Override
+	public BrokerHistoryResultDto priceHistoryStartAs(String userId) {
+		return startHistory(userId);
+	}
+
+	@Override
+	public BrokerHistoryResultDto priceHistoryProgress() {
+		BrokerHistoryResultDto known = historyProgress.get(HISTORY_KEY);
+		if (known != null) {
+			return known;
+		}
+		BrokerHistoryResultDto idle = new BrokerHistoryResultDto();
+		fillSummary(idle);
+		return idle;
+	}
+
+	private BrokerHistoryResultDto startHistory(String userId) {
 		Map<String, String> values = userValues(userId);
 		WealthConnectionEntity provider = providerRow();
 		if (provider == null || !provider.isEnabled() || !filled(provider.getBaseUrl())) {

@@ -2,6 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -55,6 +56,14 @@ public interface IfEnvironmentService {
 	GmailJobSettingsDto gmailJobsUpdate(GmailJobSettingsDto request);
 
 	GmailJobSettingsDto gmailJobsReset();
+
+	// The daily stock evidence job settings (admin only): on or off and the start time, IST, between 16:00 and 23:59. Saved to wealth_settings first, then used at once. The answer also carries
+	// how the last run ended (read only). INVALID_REQUEST for a time outside those hours.
+	EvidenceJobSettingsDto evidenceJobGet();
+
+	EvidenceJobSettingsDto evidenceJobUpdate(EvidenceJobSettingsDto request);
+
+	EvidenceJobSettingsDto evidenceJobReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);

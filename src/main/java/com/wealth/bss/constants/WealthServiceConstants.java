@@ -65,6 +65,23 @@ public final class WealthServiceConstants {
 	public static final String SETTING_JOB_BROKER = "job_broker_fetch";
 	// The Gmail timed read: its settings row, the admin routes, the user's auto-save route, the internal tick and its lock.
 	public static final String SETTING_JOB_GMAIL = "job_gmail_fetch";
+	// The daily stock evidence job: its settings row, the admin routes, the internal tick, the once-a-day lock and the waiting between the steps.
+	public static final String SETTING_JOB_EVIDENCE = "job_evidence";
+	public static final String ENV_EVIDENCE_JOBS_GET = "/jobs/evidence/get";
+	public static final String ENV_EVIDENCE_JOBS_UPDATE = "/jobs/evidence/update";
+	public static final String ENV_EVIDENCE_JOBS_RESET = "/jobs/evidence/reset";
+	public static final String INTERNAL_EVIDENCE_BASE = "/wealth-service/api/v1/internal/evidence";
+	public static final String INTERNAL_EVIDENCE_RUN_DUE = "/run-due";
+	public static final String EVIDENCE_JOB_LOCK_PREFIX = "wealth:evidence-job:";
+	public static final int EVIDENCE_JOB_LOCK_HOURS = 20;
+	public static final String USAGE_JOB_EVIDENCE = "stock-evidence";
+	// The default start time (IST) and the earliest and latest an admin may choose: after the market's final minutes, so a half-finished day is never stored.
+	public static final int EVIDENCE_JOB_DEFAULT_HOUR = 17;
+	public static final int EVIDENCE_JOB_DEFAULT_MINUTE = 0;
+	public static final int EVIDENCE_JOB_EARLIEST_MINUTE_OF_DAY = 16 * 60;
+	public static final int EVIDENCE_JOB_LATEST_MINUTE_OF_DAY = 23 * 60 + 59;
+	public static final long EVIDENCE_JOB_POLL_MILLIS = 15_000L;
+	public static final long EVIDENCE_JOB_MAX_WAIT_MILLIS = 40L * 60_000L;
 	public static final String ENV_GMAIL_JOBS_GET = "/jobs/gmail/get";
 	public static final String ENV_GMAIL_JOBS_UPDATE = "/jobs/gmail/update";
 	public static final String ENV_GMAIL_JOBS_RESET = "/jobs/gmail/reset";
@@ -434,6 +451,11 @@ public final class WealthServiceConstants {
 	// gmail: the Google client in the main and common tables. gmail-user: each user's mailbox token in the user table.
 	public static final String GMAIL_APP = "gmail";
 	public static final String GMAIL_USER = "gmail-user";
+	// A user may connect up to this many Gmail mailboxes. The first is GMAIL_USER, the others GMAIL_USER-2 to GMAIL_USER-5 (one provider row each, migration 0086). The user-level data
+	// (statement passwords, the timed read switch, what the last read found, where a read is) stays on the first.
+	public static final int GMAIL_MAILBOX_MAX = 5;
+	public static final String GMAIL_TEST_MAILBOX = "/test-mailbox";
+	public static final String GMAIL_DISCONNECT_MAILBOX = "/disconnect-mailbox";
 	public static final String GMAIL_CALLBACK_PATH = "/my-connections/gmail/callback";
 	public static final int GMAIL_VALUE_MAX_LENGTH = 200;
 	public static final int GMAIL_REDIRECT_MAX_LENGTH = 300;

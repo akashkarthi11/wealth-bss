@@ -35,6 +35,7 @@ class EnvironmentServiceImpleTest {
 	private EnvironmentSettings settings;
 	private JobSettings jobs;
 	private com.wealth.bss.config.GmailJobSettings gmailJobs;
+	private com.wealth.bss.config.EvidenceJobSettings evidenceJob;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -46,7 +47,8 @@ class EnvironmentServiceImpleTest {
 		settings = mock(EnvironmentSettings.class);
 		jobs = new JobSettings();
 		gmailJobs = new com.wealth.bss.config.GmailJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, "the-service-key", "deployed-code");
+		evidenceJob = new com.wealth.bss.config.EvidenceJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -172,6 +174,62 @@ class EnvironmentServiceImpleTest {
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.gmailJobsUpdate(gmailRequest(true, 15, java.util.List.of(5, 15, 30, 60)))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::gmailJobsReset));
 		verify(settings, never()).resetGmailJobs();
+	}
+
+	private com.wealth.common.model.dto.admin.EvidenceJobSettingsDto evidenceRequest(boolean enabled, int hour, int minute) {
+		com.wealth.common.model.dto.admin.EvidenceJobSettingsDto r = new com.wealth.common.model.dto.admin.EvidenceJobSettingsDto();
+		r.setEnabled(enabled);
+		r.setRunHour(hour);
+		r.setRunMinute(minute);
+		return r;
+	}
+
+	@Test
+	void theEvidenceJobStartsAtTheDefaultsAnUpdateIsSavedBeforeItIsUsedAndTheLastRunIsShown() {
+		var now = service.evidenceJobGet();
+		assertTrue(now.isEnabled() && !now.isCustomised());
+		assertEquals(17, now.getRunHour());
+		assertEquals(0, now.getRunMinute());
+		assertEquals(null, now.getLastRunAt());
+
+		var changed = service.evidenceJobUpdate(evidenceRequest(false, 18, 45));
+		verify(settings).saveEvidenceJob(new com.wealth.bss.config.EvidenceJobSettings.Values(false, 18, 45));
+		assertTrue(!changed.isEnabled() && changed.isCustomised());
+		assertEquals(new com.wealth.bss.config.EvidenceJobSettings.Values(false, 18, 45), evidenceJob.current());
+
+		evidenceJob.finished(java.time.Instant.parse("2026-12-01T11:40:00Z"), "Price history: done. Evidence: 3 stocks.");
+		var shown = service.evidenceJobGet();
+		assertEquals("2026-12-01T11:40:00Z", shown.getLastRunAt());
+		assertEquals("Price history: done. Evidence: 3 stocks.", shown.getLastNote());
+
+		var back = service.evidenceJobReset();
+		verify(settings).resetEvidenceJob();
+		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	@Test
+	void anEvidenceJobTimeOutsideTheHoursAfterTheCloseIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.evidenceJobUpdate(null)));
+		for (int[] bad : new int[][] { { 15, 59 }, { 9, 0 }, { 0, 0 }, { 24, 0 }, { 17, 60 }, { 17, -1 }, { -1, 30 } }) {
+			assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.evidenceJobUpdate(evidenceRequest(true, bad[0], bad[1]))), bad[0] + ":" + bad[1]);
+		}
+		verify(settings, never()).saveEvidenceJob(any());
+		assertEquals(com.wealth.bss.config.EvidenceJobSettings.defaults(), evidenceJob.current());
+		service.evidenceJobUpdate(evidenceRequest(true, 16, 0));
+		service.evidenceJobUpdate(evidenceRequest(true, 23, 59));
+	}
+
+	@Test
+	void theEvidenceJobSettingsAreForAnAdminOnlyAndAFailedSaveChangesNothing() {
+		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveEvidenceJob(any());
+		assertThrows(IllegalStateException.class, () -> service.evidenceJobUpdate(evidenceRequest(false, 17, 0)));
+		assertTrue(evidenceJob.current().enabled(), "not saved, so not used");
+
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::evidenceJobGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.evidenceJobUpdate(evidenceRequest(true, 17, 0))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::evidenceJobReset));
+		verify(settings, never()).resetEvidenceJob();
 	}
 
 	@Test
@@ -424,7 +482,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

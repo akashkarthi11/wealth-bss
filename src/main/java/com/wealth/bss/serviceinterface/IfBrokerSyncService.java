@@ -32,6 +32,13 @@ public interface IfBrokerSyncService {
 	// the others go on. When a fetch is already running nothing new starts and its progress is returned. PROVIDER_NOT_FOUND, CREDENTIALS_INCOMPLETE; a sign-in failure shows in the note of the end result.
 	BrokerHistoryResultDto priceHistoryStart();
 
+	// The same start, for the daily stock evidence job: it signs in with this user's own saved login (the admin who owns the Angel One connection) and has no caller check, because the job
+	// is started only from the BSS's own service-key route. PROVIDER_NOT_FOUND, CREDENTIALS_INCOMPLETE as for the button.
+	BrokerHistoryResultDto priceHistoryStartAs(String userId);
+
+	// Where the price history fetch is, with no caller check (for the daily job that waits for it).
+	BrokerHistoryResultDto priceHistoryProgress();
+
 	// Admin only. Where the price history fetch is: running with its progress, how the last one ended, or idle (with the days already stored).
 	BrokerHistoryResultDto priceHistoryStatus();
 

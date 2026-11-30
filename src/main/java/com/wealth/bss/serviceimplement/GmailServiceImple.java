@@ -49,6 +49,8 @@ import com.wealth.common.model.dto.admin.GmailConnectRequestDto;
 import com.wealth.common.model.dto.admin.GmailConnectUrlDto;
 import com.wealth.common.model.dto.admin.GmailFetchResultDto;
 import com.wealth.common.model.dto.admin.GmailFinishRequestDto;
+import com.wealth.common.model.dto.admin.GmailMailboxDto;
+import com.wealth.common.model.dto.admin.GmailMailboxRequestDto;
 import com.wealth.common.model.dto.admin.GmailPendingItemDto;
 import com.wealth.common.model.dto.admin.GmailReviewRequestDto;
 import com.wealth.common.model.dto.admin.GmailStatementResultDto;
@@ -223,7 +225,7 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.GMAIL_USER)) {
 			Map<String, String> values = unpack(row.getCredentialEnc());
-			if ("true".equals(values.get(KEY_AUTO)) && !blank(values.get("refreshToken"))) {
+			if ("true".equals(values.get(KEY_AUTO)) && !mailboxes(row.getUserId()).isEmpty()) {
 				users.add(new AutoFetch(row.getUserId(), intervalOf(values)));
 			}
 		}
@@ -284,28 +286,36 @@ public class GmailServiceImple implements IfGmailService {
 		App app = requireApp();
 		Map<String, String> values = unpack(row.getCredentialEnc());
 		List<String> passwords = passwordsFor(values);
-		if (passwords.isEmpty() || blank(values.get("refreshToken"))) {
+		List<Mailbox> boxes = mailboxes(userId);
+		if (passwords.isEmpty() || boxes.isEmpty()) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
 		GmailStatementResultDto result = new GmailStatementResultDto();
 		List<String> figures = new ArrayList<>();
 		AiBudget ai = new AiBudget(values.get(KEY_NAME));
-		try {
-			String access = client.accessToken(app.clientId(), app.clientSecret(), values.get("refreshToken"));
-			for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_STATEMENT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.statementDays())), app.statementMax())) {
-				result.setRead(result.getRead() + 1);
-				// One mail Gmail will not give is skipped and counted; it does not stop the others.
-				try {
-					for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, id)) {
-						openStatement(userId, id, pdf.name(), WealthServiceConstants.STATEMENT_ORIGIN_GMAIL, client.attachment(app.baseUrl(), access, id, pdf.id()), passwords, result, figures, ai, stamp(pdf));
+		int failedBoxes = 0;
+		// Every connected mailbox is read in turn; one that cannot be read is counted and the others go on. The same password list opens the statements of all of them.
+		for (Mailbox box : boxes) {
+			try {
+				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_STATEMENT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.statementDays())), app.statementMax())) {
+					result.setRead(result.getRead() + 1);
+					// One mail Gmail will not give is skipped and counted; it does not stop the others.
+					try {
+						for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, id)) {
+							openStatement(userId, refOf(box.slot(), id), pdf.name(), WealthServiceConstants.STATEMENT_ORIGIN_GMAIL, client.attachment(app.baseUrl(), access, id, pdf.id()), passwords, result, figures, ai, stamp(pdf));
+						}
+					} catch (IllegalStateException e) {
+						result.setFailed(result.getFailed() + 1);
+						LOGGER.warn("A statement mail could not be read: " + e.getMessage());
 					}
-				} catch (IllegalStateException e) {
-					result.setFailed(result.getFailed() + 1);
-					LOGGER.warn("A statement mail could not be read: " + e.getMessage());
 				}
+			} catch (IllegalStateException e) {
+				LOGGER.warn("Gmail statement read failed: " + e.getMessage());
+				failedBoxes++;
 			}
-		} catch (IllegalStateException e) {
-			LOGGER.warn("Gmail statement read failed: " + e.getMessage());
+		}
+		if (failedBoxes == boxes.size()) {
 			throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
 		}
 		if (result.getFailed() > 0 && result.getOpened() + result.getLocked() == 0) {
@@ -621,19 +631,22 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		App app = requireApp();
 		Map<String, String> values = unpack(row.getCredentialEnc());
-		if (blank(values.get("refreshToken"))) {
+		// The mail is fetched with the token of the mailbox it came from (the reference says which).
+		Mailbox box = mailboxOf(userId, statement.getMailRef());
+		if (box == null) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
+		String mailId = rawId(statement.getMailRef());
 		List<String> passwords = passwordsFor(values);
 		passwords.add(0, typed);
 		GmailStatementResultDto result = new GmailStatementResultDto();
 		result.setRead(1);
 		List<String> figures = new ArrayList<>();
 		try {
-			String access = client.accessToken(app.clientId(), app.clientSecret(), values.get("refreshToken"));
-			for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, statement.getMailRef())) {
+			String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+			for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, mailId)) {
 				if (pdf.name().equals(statement.getFileName())) {
-					boolean opened = openStatement(userId, statement.getMailRef(), pdf.name(), WealthServiceConstants.STATEMENT_ORIGIN_GMAIL, client.attachment(app.baseUrl(), access, statement.getMailRef(), pdf.id()),
+					boolean opened = openStatement(userId, statement.getMailRef(), pdf.name(), WealthServiceConstants.STATEMENT_ORIGIN_GMAIL, client.attachment(app.baseUrl(), access, mailId, pdf.id()),
 							passwords, result, figures, new AiBudget(values.get(KEY_NAME)), stamp(pdf));
 					if (opened && request.isKeep()) {
 						keepPassword(userId, typed);
@@ -666,15 +679,16 @@ public class GmailServiceImple implements IfGmailService {
 			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
 		App app = requireApp();
-		Map<String, String> values = unpack(row.getCredentialEnc());
-		if (blank(values.get("refreshToken"))) {
+		Mailbox box = mailboxOf(userId, statement.getMailRef());
+		if (box == null) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
+		String mailId = rawId(statement.getMailRef());
 		try {
-			String access = client.accessToken(app.clientId(), app.clientSecret(), values.get("refreshToken"));
-			for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, statement.getMailRef())) {
+			String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+			for (GmailClient.Attachment pdf : client.pdfAttachments(app.baseUrl(), access, mailId)) {
 				if (pdf.name().equals(statement.getFileName())) {
-					byte[] bytes = client.attachment(app.baseUrl(), access, statement.getMailRef(), pdf.id());
+					byte[] bytes = client.attachment(app.baseUrl(), access, mailId, pdf.id());
 					if (bytes == null || bytes.length == 0 || bytes.length > StatementReader.MAX_BYTES) {
 						throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
 					}
@@ -785,34 +799,43 @@ public class GmailServiceImple implements IfGmailService {
 			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
 		App app = requireApp();
-		String refresh = unpack(row.getCredentialEnc()).get("refreshToken");
 		GmailFetchResultDto result = new GmailFetchResultDto();
 		Map<String, String> balances = new LinkedHashMap<>();
 		List<BankLineDto> lines = new ArrayList<>();
-		try {
-			if (blank(refresh)) {
-				throw new IllegalStateException("No saved Gmail token");
-			}
-			String access = client.accessToken(app.clientId(), app.clientSecret(), refresh);
-			for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
-				GmailClient.Message mail = client.message(app.baseUrl(), access, id);
-				result.setRead(result.getRead() + 1);
-				BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text());
-				if (alert == null) {
-					result.setSkipped(result.getSkipped() + 1);
-					continue;
-				}
-				lines.add(lineOf(id, alert));
-				if (alert.balance() != null && !balances.containsKey(alert.bank() + alert.lastDigits())) {
-					balances.put(alert.bank() + alert.lastDigits(), alert.bank() + " ••" + alert.lastDigits() + ": ₹" + alert.balance().toPlainString() + " on " + alert.date());
-				}
-			}
-		} catch (IllegalStateException e) {
-			LOGGER.warn("Gmail read failed: " + e.getMessage());
+		List<Mailbox> boxes = mailboxes(userId);
+		if (boxes.isEmpty()) {
+			LOGGER.warn("Gmail read failed: No saved Gmail token");
 			userDao.saveCheck(userId, WealthServiceConstants.GMAIL_USER, FAILED);
 			throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
 		}
-		userDao.saveCheck(userId, WealthServiceConstants.GMAIL_USER, OK);
+		int failedBoxes = 0;
+		// Every connected mailbox is read in turn; the result of each is kept on its own connection, and one that cannot be read does not stop the others.
+		for (Mailbox box : boxes) {
+			try {
+				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
+					GmailClient.Message mail = client.message(app.baseUrl(), access, id);
+					result.setRead(result.getRead() + 1);
+					BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text());
+					if (alert == null) {
+						result.setSkipped(result.getSkipped() + 1);
+						continue;
+					}
+					lines.add(lineOf(refOf(box.slot(), id), alert));
+					if (alert.balance() != null && !balances.containsKey(alert.bank() + alert.lastDigits())) {
+						balances.put(alert.bank() + alert.lastDigits(), alert.bank() + " ••" + alert.lastDigits() + ": ₹" + alert.balance().toPlainString() + " on " + alert.date());
+					}
+				}
+				userDao.saveCheck(userId, box.provider(), OK);
+			} catch (IllegalStateException e) {
+				LOGGER.warn("Gmail read failed: " + e.getMessage());
+				userDao.saveCheck(userId, box.provider(), FAILED);
+				failedBoxes++;
+			}
+		}
+		if (failedBoxes == boxes.size()) {
+			throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
+		}
 		// No doubt = stored at once; a repeat = skipped; a duplicate-looking or fake-looking alert = the Data quality screen.
 		BankImportResultDto imported = importService.importLines(WealthServiceConstants.WORKFLOW_SOURCE_ALERT, lines);
 		result.setAdded(imported.getStored());
@@ -888,9 +911,14 @@ public class GmailServiceImple implements IfGmailService {
 		String userId = currentUser();
 		App app = requireApp();
 		String redirect = redirect(request == null ? null : request.getRedirectUri());
+		int slot = slotOf(request == null ? null : request.getSlot());
+		// The other mailboxes join the first one, which holds the statement passwords and the timed read switch.
+		if (slot > 1 && userDao.find(userId, WealthServiceConstants.GMAIL_USER) == null) {
+			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
+		}
 		long expires = System.currentTimeMillis() + Duration.ofMinutes(WealthServiceConstants.GMAIL_STATE_MINUTES).toMillis();
 		GmailConnectUrlDto dto = new GmailConnectUrlDto();
-		dto.setUrl(client.consentUrl(app.clientId(), redirect, cipher.encrypt(userId + STATE_SEPARATOR + expires)));
+		dto.setUrl(client.consentUrl(app.clientId(), redirect, cipher.encrypt(userId + STATE_SEPARATOR + expires + (slot == 1 ? "" : STATE_SEPARATOR + slot))));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return dto;
 	}
@@ -906,8 +934,12 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		String redirect = redirect(request.getRedirectUri());
 		App app = requireApp();
-		if (!stateIsFor(userId, request.getState())) {
+		int slot = stateSlot(userId, request.getState());
+		if (slot == 0) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		if (slot > 1 && userDao.find(userId, WealthServiceConstants.GMAIL_USER) == null) {
+			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
 		GmailClient.Tokens tokens;
 		String address;
@@ -917,6 +949,26 @@ public class GmailServiceImple implements IfGmailService {
 		} catch (IllegalStateException e) {
 			LOGGER.warn("Gmail connect failed: " + e.getMessage());
 			throw new KarthiException(BaseError.GMAIL_CONNECT_FAILED);
+		}
+		// The same mailbox is never connected twice (its mail would be read twice).
+		for (Mailbox other : mailboxes(userId)) {
+			if (other.slot() != slot && address != null && address.equalsIgnoreCase(other.values().get("email"))) {
+				throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+			}
+		}
+		if (slot > 1) {
+			Map<String, String> own = new LinkedHashMap<>();
+			own.put("refreshToken", tokens.refreshToken());
+			own.put("email", address);
+			WealthUserConnectionEntity extra = new WealthUserConnectionEntity();
+			extra.setUserId(userId);
+			extra.setProvider(providerOf(slot));
+			extra.setCredentialEnc(cipher.encrypt(pack(own)));
+			extra.setEnabled(true);
+			userDao.upsert(extra);
+			userDao.saveCheck(userId, providerOf(slot), OK);
+			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | mailbox " + slot);
+			return statusOf(userId);
 		}
 		// Reconnecting keeps the saved statement passwords.
 		WealthUserConnectionEntity before = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
@@ -942,10 +994,20 @@ public class GmailServiceImple implements IfGmailService {
 
 	@Override
 	public GmailStatusDto test() {
+		return testSlot(1);
+	}
+
+	@Override
+	public GmailStatusDto testMailbox(GmailMailboxRequestDto request) {
+		return testSlot(slotOf(request == null ? null : request.getSlot()));
+	}
+
+	private GmailStatusDto testSlot(int slot) {
 		String methodName = "test";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = currentUser();
-		WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
+		String provider = providerOf(slot);
+		WealthUserConnectionEntity row = userDao.find(userId, provider);
 		if (row == null) {
 			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
@@ -960,17 +1022,28 @@ public class GmailServiceImple implements IfGmailService {
 				LOGGER.warn("Gmail test failed: " + e.getMessage());
 			}
 		}
-		userDao.saveCheck(userId, WealthServiceConstants.GMAIL_USER, worked ? OK : FAILED);
+		userDao.saveCheck(userId, provider, worked ? OK : FAILED);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | " + (worked ? OK : FAILED));
 		return statusOf(userId);
 	}
 
 	@Override
 	public boolean disconnect() {
+		return disconnectSlot(1);
+	}
+
+	@Override
+	public GmailStatusDto disconnectMailbox(GmailMailboxRequestDto request) {
+		disconnectSlot(slotOf(request == null ? null : request.getSlot()));
+		return statusOf(currentUser());
+	}
+
+	private boolean disconnectSlot(int slot) {
 		String methodName = "disconnect";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = currentUser();
-		WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
+		String provider = providerOf(slot);
+		WealthUserConnectionEntity row = userDao.find(userId, provider);
 		if (row == null) {
 			return true;
 		}
@@ -979,25 +1052,103 @@ public class GmailServiceImple implements IfGmailService {
 		if (refresh != null && !refresh.isEmpty()) {
 			client.revoke(refresh);
 		}
-		// Disconnecting takes Gmail away, not the saved statement passwords: they stay (encrypted) for the next connection. With none saved the row is removed as before.
+		if (slot > 1) {
+			userDao.delete(userId, provider);
+			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | mailbox " + slot);
+			return true;
+		}
+		// Disconnecting takes Gmail away, not the saved statement passwords: they stay (encrypted) for the next connection. With none saved, and no other mailbox connected, the row is removed as before.
 		Map<String, String> passwords = new LinkedHashMap<>();
 		for (String key : credentialKeys(values)) {
 			if (!blank(values.get(key))) {
 				passwords.put(key, values.get(key));
 			}
 		}
-		if (passwords.isEmpty()) {
-			userDao.delete(userId, WealthServiceConstants.GMAIL_USER);
+		boolean others = mailboxes(userId).stream().anyMatch(box -> box.slot() != 1);
+		if (passwords.isEmpty() && !others) {
+			userDao.delete(userId, provider);
 		} else {
-			WealthUserConnectionEntity kept = new WealthUserConnectionEntity();
-			kept.setUserId(userId);
-			kept.setProvider(WealthServiceConstants.GMAIL_USER);
-			kept.setCredentialEnc(cipher.encrypt(pack(passwords)));
-			kept.setEnabled(false);
-			userDao.upsert(kept);
+			// The first row also carries the user's own settings for the other mailboxes, so with others connected it stays on (without its token).
+			Map<String, String> kept = new LinkedHashMap<>(passwords);
+			if (others) {
+				for (String key : List.of(KEY_AUTO, KEY_INTERVAL)) {
+					if (!blank(values.get(key))) {
+						kept.put(key, values.get(key));
+					}
+				}
+			}
+			WealthUserConnectionEntity entity = new WealthUserConnectionEntity();
+			entity.setUserId(userId);
+			entity.setProvider(provider);
+			entity.setCredentialEnc(cipher.encrypt(pack(kept)));
+			entity.setEnabled(others);
+			userDao.upsert(entity);
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return true;
+	}
+
+	// ---- the user's mailboxes: the first is GMAIL_USER, the others GMAIL_USER-2 to GMAIL_USER-5 (one row each, with its own token and address) ----
+
+	private record Mailbox(int slot, String provider, WealthUserConnectionEntity row, Map<String, String> values) {
+	}
+
+	private static String providerOf(int slot) {
+		return slot == 1 ? WealthServiceConstants.GMAIL_USER : WealthServiceConstants.GMAIL_USER + "-" + slot;
+	}
+
+	// The slot asked for (1 to the limit); left out means the first.
+	private static int slotOf(Integer asked) {
+		int slot = asked == null ? 1 : asked;
+		if (slot < 1 || slot > WealthServiceConstants.GMAIL_MAILBOX_MAX) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
+		return slot;
+	}
+
+	// The mailboxes that are connected: an enabled row with a saved token, first to last.
+	private List<Mailbox> mailboxes(String userId) {
+		List<Mailbox> boxes = new ArrayList<>();
+		for (int slot = 1; slot <= WealthServiceConstants.GMAIL_MAILBOX_MAX; slot++) {
+			WealthUserConnectionEntity row = userDao.find(userId, providerOf(slot));
+			if (row == null || !row.isEnabled()) {
+				continue;
+			}
+			Map<String, String> values = unpack(row.getCredentialEnc());
+			if (!blank(values.get("refreshToken"))) {
+				boxes.add(new Mailbox(slot, providerOf(slot), row, values));
+			}
+		}
+		return boxes;
+	}
+
+	// A mail kept with a statement is "id" for the first mailbox and "slot:id" for the others, so it can be fetched again with the right token.
+	private static String refOf(int slot, String id) {
+		return slot == 1 ? id : slot + ":" + id;
+	}
+
+	private static int refSlot(String ref) {
+		int colon = ref == null ? -1 : ref.indexOf(':');
+		if (colon <= 0) {
+			return 1;
+		}
+		try {
+			int slot = Integer.parseInt(ref.substring(0, colon));
+			return slot >= 1 && slot <= WealthServiceConstants.GMAIL_MAILBOX_MAX ? slot : 1;
+		} catch (NumberFormatException e) {
+			return 1;
+		}
+	}
+
+	private static String rawId(String ref) {
+		int colon = ref == null ? -1 : ref.indexOf(':');
+		return colon <= 0 ? ref : ref.substring(colon + 1);
+	}
+
+	// The connected mailbox a kept mail reference belongs to; null when that mailbox is no longer connected.
+	private Mailbox mailboxOf(String userId, String mailRef) {
+		int slot = refSlot(mailRef);
+		return mailboxes(userId).stream().filter(box -> box.slot() == slot).findFirst().orElse(null);
 	}
 
 	@Override
@@ -1146,10 +1297,20 @@ public class GmailServiceImple implements IfGmailService {
 			}
 		}
 		WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
+		List<Mailbox> boxes = mailboxes(userId);
+		dto.setMaxMailboxes(WealthServiceConstants.GMAIL_MAILBOX_MAX);
+		for (Mailbox box : boxes) {
+			GmailMailboxDto one = new GmailMailboxDto();
+			one.setSlot(box.slot());
+			one.setEmail(mask(box.values().get("email")));
+			one.setStatus(box.row().getLastStatus());
+			one.setCheckedAt(box.row().getLastCheckedAt());
+			dto.getMailboxes().add(one);
+		}
 		if (row != null && row.isEnabled()) {
-			dto.setConnected(true);
+			dto.setConnected(!boxes.isEmpty());
 			Map<String, String> values = unpack(row.getCredentialEnc());
-			dto.setEmail(mask(values.get("email")));
+			dto.setEmail(boxes.isEmpty() ? "" : mask(boxes.get(0).values().get("email")));
 			dto.setStatementPasswordsSet(!blank(values.get(KEY_PAN)) || !blank(values.get(KEY_DOB)) || values.keySet().stream().anyMatch(k -> k.startsWith(KEY_CRED)));
 			values.keySet().stream().filter(k -> k.startsWith(KEY_CRED)).forEach(k -> dto.getExtraLabels().add(k.substring(KEY_CRED.length())));
 			dto.setPanSaved(!blank(values.get(KEY_PAN)));
@@ -1161,8 +1322,8 @@ public class GmailServiceImple implements IfGmailService {
 			dto.setLastFiguresAt(at(values.get(KEY_FIGURES_AT)));
 			dto.setLastStatementsOpened(count(values.get(KEY_OPENED)));
 			dto.setLastStatementsLocked(count(values.get(KEY_LOCKED)));
-			dto.setStatus(row.getLastStatus());
-			dto.setCheckedAt(row.getLastCheckedAt());
+			dto.setStatus(boxes.isEmpty() ? row.getLastStatus() : boxes.get(0).row().getLastStatus());
+			dto.setCheckedAt(boxes.isEmpty() ? row.getLastCheckedAt() : boxes.get(0).row().getLastCheckedAt());
 			dto.setAutoFetch("true".equals(values.get(KEY_AUTO)));
 			dto.setIntervalMinutes(intervalOf(values));
 		}
@@ -1172,19 +1333,24 @@ public class GmailServiceImple implements IfGmailService {
 	}
 
 	// The state carries the user and an expiry, encrypted, so it cannot be made or changed outside the server. It is only valid for the user it was made for.
-	private boolean stateIsFor(String userId, String state) {
+	// Returns the mailbox slot the state was made for (1 when it names none), or 0 when it is not this user's, has expired or cannot be read.
+	private int stateSlot(String userId, String state) {
 		String plain = cipher.decrypt(state);
 		if (plain == null) {
-			return false;
+			return 0;
 		}
-		int at = plain.lastIndexOf(STATE_SEPARATOR);
-		if (at < 1 || !plain.substring(0, at).equals(userId)) {
-			return false;
+		String[] parts = plain.split(Pattern.quote(STATE_SEPARATOR));
+		if (parts.length < 2 || parts.length > 3 || !parts[0].equals(userId)) {
+			return 0;
 		}
 		try {
-			return System.currentTimeMillis() <= Long.parseLong(plain.substring(at + 1));
+			if (System.currentTimeMillis() > Long.parseLong(parts[1])) {
+				return 0;
+			}
+			int slot = parts.length == 3 ? Integer.parseInt(parts[2]) : 1;
+			return slot >= 1 && slot <= WealthServiceConstants.GMAIL_MAILBOX_MAX ? slot : 0;
 		} catch (NumberFormatException e) {
-			return false;
+			return 0;
 		}
 	}
 

@@ -11,6 +11,12 @@ public interface IfStockEvidenceService {
 	// downloaded only when that statement is not stored yet. When a collection is already running nothing new starts and its progress is returned.
 	EvidenceRunDto collect();
 
+	// The same start, for the daily job: it runs as this user (the admin who owns the Angel One connection) with no caller check, because the job is started only from the BSS's own service-key route.
+	EvidenceRunDto collectAs(String userId);
+
+	// Where the collection is, with no caller check (for the daily job that waits for it): running, how the last one ended, or idle.
+	EvidenceRunDto progress();
+
 	// Where the collection is: running with its progress, how the last one ended, or idle.
 	EvidenceRunDto status();
 

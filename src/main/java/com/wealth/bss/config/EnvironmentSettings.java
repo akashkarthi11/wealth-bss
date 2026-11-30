@@ -17,6 +17,7 @@ import com.wealth.bss.common.model.dao.IfWealthSettingDao;
 import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -36,8 +37,11 @@ public class EnvironmentSettings {
 	private final KafkaEndpoint kafka;
 	private final JobSettings jobs;
 	private final GmailJobSettings gmailJobs;
+	private final EvidenceJobSettings evidenceJob;
 
-	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs) {
+	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
+			EvidenceJobSettings evidenceJob) {
+		this.evidenceJob = evidenceJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
@@ -56,6 +60,7 @@ public class EnvironmentSettings {
 			LOGGER.info("Environment settings picked from wealth_settings");
 			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
 			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
+			pickEvidenceJob(find(rows, WealthServiceConstants.SETTING_JOB_EVIDENCE));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -96,6 +101,45 @@ public class EnvironmentSettings {
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The Gmail job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// Same again for the evidence job: on its own, so a missing migration or a row that is not valid leaves the deployed defaults in use.
+	private void pickEvidenceJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_EVIDENCE, evidenceJson(EvidenceJobSettings.defaults()), null, null)));
+				return;
+			}
+			EvidenceJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), EvidenceJobSettingsDto.class);
+			EvidenceJobSettings.Values values = new EvidenceJobSettings.Values(saved.isEnabled(), saved.getRunHour(), saved.getRunMinute());
+			if (EvidenceJobSettings.valid(values)) {
+				evidenceJob.set(values);
+			} else {
+				LOGGER.warn("The saved evidence job settings are not valid; the deployed ones are used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The evidence job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveEvidenceJob(EvidenceJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_EVIDENCE, evidenceJson(values), null, null));
+	}
+
+	public void resetEvidenceJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_EVIDENCE, evidenceJson(EvidenceJobSettings.defaults()), null, null));
+	}
+
+	private static String evidenceJson(EvidenceJobSettings.Values values) {
+		EvidenceJobSettingsDto dto = new EvidenceJobSettingsDto();
+		dto.setEnabled(values.enabled());
+		dto.setRunHour(values.runHour());
+		dto.setRunMinute(values.runMinute());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The evidence job settings could not be written", e);
 		}
 	}
 
