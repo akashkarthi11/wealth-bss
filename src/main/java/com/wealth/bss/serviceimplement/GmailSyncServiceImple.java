@@ -62,16 +62,25 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 	private final GmailJobSettings jobs;
 	private final Clock clock;
 	private final String serviceKey;
+	private final String role;
+	private final java.util.Set<String> inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	@Autowired
 	public GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, IfNexusCacheService nexusCache, IfApiUsageService usage, GmailJobSettings jobs,
-			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${WEALTH_SYNC_ROLE:all}") String role) {
 		this(userDao, gmail, events, Executors.newFixedThreadPool(WealthServiceConstants.SYNC_WORKERS, daemon("gmail-sync")), Executors.newSingleThreadScheduledExecutor(daemon("gmail-sync-beat")), java.util.Arrays.stream(WealthServiceConstants.SYNC_RETRY_PAUSE_SECONDS).mapToLong(seconds -> seconds * 1000L).toArray(),
-				nexusCache, usage, jobs, Clock.systemUTC(), serviceKey);
+				nexusCache, usage, jobs, Clock.systemUTC(), serviceKey, role);
 	}
 
 	GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, Executor workers, ScheduledExecutorService beat, long[] retryPausesMillis,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, GmailJobSettings jobs, Clock clock, String serviceKey) {
+		this(userDao, gmail, events, workers, beat, retryPausesMillis, nexusCache, usage, jobs, clock, serviceKey, WealthServiceConstants.SYNC_ROLE_ALL);
+	}
+
+	GmailSyncServiceImple(IfWealthUserConnectionDao userDao, IfGmailService gmail, IfNexusEventService events, Executor workers, ScheduledExecutorService beat, long[] retryPausesMillis,
+			IfNexusCacheService nexusCache, IfApiUsageService usage, GmailJobSettings jobs, Clock clock, String serviceKey, String role) {
+		this.role = WealthServiceConstants.SYNC_ROLE_API.equalsIgnoreCase(role) ? WealthServiceConstants.SYNC_ROLE_API
+				: WealthServiceConstants.SYNC_ROLE_WORKER.equalsIgnoreCase(role) ? WealthServiceConstants.SYNC_ROLE_WORKER : WealthServiceConstants.SYNC_ROLE_ALL;
 		this.nexusCache = nexusCache;
 		this.usage = usage;
 		this.jobs = jobs;
@@ -83,7 +92,33 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 		this.workers = workers;
 		this.beat = beat;
 		this.retryPausesMillis = retryPausesMillis;
-		events.onGmailSync(this::onRequest);
+		if (WealthServiceConstants.SYNC_ROLE_ALL.equals(this.role)) {
+			events.onGmailSync(this::onRequest);
+		}
+		if (WealthServiceConstants.SYNC_ROLE_WORKER.equals(this.role)) {
+			beat.scheduleWithFixedDelay(this::pickUpQueued, WealthServiceConstants.SYNC_POLL_SECONDS, WealthServiceConstants.SYNC_POLL_SECONDS, TimeUnit.SECONDS);
+		}
+	}
+
+	// Worker only: runs the reads the API BSS queued in the database; a user already running here is skipped until it ends.
+	void pickUpQueued() {
+		try {
+			for (WealthUserSyncEntity row : userDao.findQueuedSyncs(WealthServiceConstants.GMAIL_USER)) {
+				String userId = row.getUserId();
+				String kind = row.getSyncKind();
+				if (userId != null && kind != null && inFlight.add(userId)) {
+					workers.execute(() -> {
+						try {
+							run(userId, kind);
+						} finally {
+							inFlight.remove(userId);
+						}
+					});
+				}
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("The queued Gmail reads could not be checked (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	private static ThreadFactory daemon(String name) {
@@ -115,6 +150,9 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 	private boolean begin(String userId, String kind) {
 		if (!userDao.claimSync(userId, WealthServiceConstants.GMAIL_USER, kind, WealthServiceConstants.SYNC_STALE_SECONDS)) {
 			return false;
+		}
+		if (!WealthServiceConstants.SYNC_ROLE_ALL.equals(role)) {
+			return true;
 		}
 		ObjectNode payload = MAPPER.createObjectNode().put(KEY_USER, userId).put(KEY_KIND, kind);
 		if (!events.publishGmailSync(userId, payload.toString())) {

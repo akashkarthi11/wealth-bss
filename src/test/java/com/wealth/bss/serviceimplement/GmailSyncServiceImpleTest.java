@@ -401,4 +401,64 @@ class GmailSyncServiceImpleTest {
 		assertEquals(5, finished.getAlerts().getRead());
 		assertEquals(1, finished.getStatements().getOpened());
 	}
+
+	private GmailSyncServiceImple roleService(String role, ScheduledExecutorService beat, java.util.List<Runnable> ran) {
+		IfNexusEventService roleEvents = mock(IfNexusEventService.class);
+		events = roleEvents;
+		doReturn(heartbeat).when(beat).scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), any(TimeUnit.class));
+		when(gmail.fetch()).thenReturn(new GmailFetchResultDto());
+		when(gmail.statements()).thenReturn(new GmailStatementResultDto());
+		return new GmailSyncServiceImple(dao, gmail, roleEvents, ran::add, beat, new long[] { 0, 0 }, nexusCache, usage, jobs, moving, SERVICE_KEY, role);
+	}
+
+	@Test
+	void theApiRoleOnlyQueuesTheReadAndNeitherKafkaNorAWorkerRunsIt() {
+		ScheduledExecutorService beat = mock(ScheduledExecutorService.class);
+		java.util.List<Runnable> ran = new java.util.ArrayList<>();
+		GmailSyncServiceImple api = roleService("api", beat, ran);
+		when(dao.claimSync(USER, GMAIL, "all", STALE)).thenReturn(true);
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(row("queued", false));
+
+		GmailSyncStatusDto status = api.start(ask("all"));
+
+		assertEquals("queued", status.getStage());
+		assertTrue(ran.isEmpty(), "the API copy never runs a read");
+		verify(events, never()).onGmailSync(any());
+		verify(events, never()).publishGmailSync(anyString(), anyString());
+		verify(beat, never()).scheduleWithFixedDelay(any(Runnable.class), anyLong(), anyLong(), any(TimeUnit.class));
+	}
+
+	@Test
+	void theWorkerRoleRunsEachQueuedReadOnceAndSkipsOnesStillRunning() {
+		ScheduledExecutorService beat = mock(ScheduledExecutorService.class);
+		java.util.List<Runnable> ran = new java.util.ArrayList<>();
+		GmailSyncServiceImple worker = roleService("worker", beat, ran);
+		verify(beat).scheduleWithFixedDelay(any(Runnable.class), eq((long) WealthServiceConstants.SYNC_POLL_SECONDS), eq((long) WealthServiceConstants.SYNC_POLL_SECONDS), eq(TimeUnit.SECONDS));
+		verify(events, never()).onGmailSync(any());
+		WealthUserSyncEntity queued = new WealthUserSyncEntity();
+		queued.setUserId(USER);
+		queued.setSyncKind("all");
+		when(dao.findQueuedSyncs(GMAIL)).thenReturn(java.util.List.of(queued));
+
+		worker.pickUpQueued();
+		worker.pickUpQueued();
+
+		assertEquals(1, ran.size(), "the second check finds the same user still running and skips it");
+		ran.get(0).run();
+		verify(dao).setSyncStage(USER, GMAIL, "reading_alerts");
+		worker.pickUpQueued();
+		assertEquals(2, ran.size(), "once the read ended the user may be picked up again");
+	}
+
+	@Test
+	void theWorkerSurvivesAFailedQueueCheck() {
+		ScheduledExecutorService beat = mock(ScheduledExecutorService.class);
+		java.util.List<Runnable> ran = new java.util.ArrayList<>();
+		GmailSyncServiceImple worker = roleService("worker", beat, ran);
+		when(dao.findQueuedSyncs(GMAIL)).thenThrow(new IllegalStateException("db down"));
+
+		worker.pickUpQueued();
+
+		assertTrue(ran.isEmpty());
+	}
 }

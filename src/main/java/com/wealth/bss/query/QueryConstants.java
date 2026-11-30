@@ -221,6 +221,8 @@ public final class QueryConstants {
 	public static final String FIND_GMAIL_SYNC = "SELECT SYNC_KIND, SYNC_STAGE, SYNC_NOTE, SYNC_RESULT, SYNC_STARTED_AT, SYNC_UPDATED_AT, "
 			+ "(SYNC_UPDATED_AT IS NOT NULL AND SYNC_UPDATED_AT < NOW() - (? * INTERVAL '1 second')) AS STALE FROM WEALTH_USER_CONNECTIONS WHERE USER_ID = CAST(? AS UUID) AND PROVIDER = ?";
 
+	public static final String FIND_QUEUED_GMAIL_SYNCS = "SELECT CAST(USER_ID AS TEXT) AS USER_ID, SYNC_KIND FROM WEALTH_USER_CONNECTIONS WHERE PROVIDER = ? AND SYNC_STAGE = 'queued'";
+
 	public static final String DELETE_USER_CONNECTION = "DELETE FROM WEALTH_USER_CONNECTIONS WHERE USER_ID = CAST(? AS UUID) AND PROVIDER = ?";
 
 	// changes only the encrypted value (the statement passwords); the last check result stays

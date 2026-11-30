@@ -52,9 +52,13 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	private boolean complained;
 	private int failures;
 
+	// The sync worker copy never joins the Kafka group, so cache refreshes meant for the API copy are not taken by it.
+	private boolean listens = true;
+
 	@Autowired
-	public NexusEventServiceImple(KafkaEndpoint kafka) {
+	public NexusEventServiceImple(KafkaEndpoint kafka, @org.springframework.beans.factory.annotation.Value("${WEALTH_SYNC_ROLE:all}") String syncRole) {
 		this(kafka, System::currentTimeMillis, NexusEventServiceImple::newProducer, NexusEventServiceImple::newConsumer);
+		this.listens = !WealthServiceConstants.SYNC_ROLE_WORKER.equalsIgnoreCase(syncRole);
 	}
 
 	NexusEventServiceImple(KafkaEndpoint kafka, LongSupplier clock, Function<Map<String, Object>, Producer<String, String>> producerFactory,
@@ -115,7 +119,7 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	// Starts the consumer thread once the application is up; nothing connects while Kafka is Inactive or not configured.
 	@EventListener(ApplicationReadyEvent.class)
 	public void start() {
-		if (running) {
+		if (running || !listens) {
 			return;
 		}
 		running = true;

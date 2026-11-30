@@ -46,7 +46,7 @@ public class ConnectionTester {
 		return worked;
 	}
 
-	// apiKey may be null. Gemini, Anthropic and Yahoo are called on a cheap authenticated (or public) path and must answer 2xx. Any other provider,
+	// apiKey may be null. Gemini, Anthropic and Yahoo are called on a cheap authenticated (or public) path and must answer 2xx. The AI agent (ai-agent) is asked for its health with its secret and must answer 2xx. Any other provider,
 	// and Angel One (its sign-in needs more than a key), only has to answer, with its key as a bearer token when one is set.
 	private boolean probe(String provider, String baseUrl, String apiKey) {
 		String base = baseUrl.replaceAll("/+$", "");
@@ -54,7 +54,15 @@ public class ConnectionTester {
 		try {
 			HttpRequest.Builder request;
 			boolean mustBeOk = true;
+			boolean post = false;
 			switch (provider) {
+			case "ai-agent":
+				if (!hasKey) {
+					return false;
+				}
+				request = HttpRequest.newBuilder(URI.create(base + "/api/agent")).header("Authorization", "Bearer " + apiKey).header("Content-Type", "application/json");
+				post = true;
+				break;
 			case "gemini":
 				if (!hasKey) {
 					return false;
@@ -78,7 +86,8 @@ public class ConnectionTester {
 				mustBeOk = false;
 				break;
 			}
-			HttpResponse<Void> response = http.send(request.timeout(Duration.ofSeconds(SECONDS)).GET().build(), HttpResponse.BodyHandlers.discarding());
+			request.timeout(Duration.ofSeconds(SECONDS));
+			HttpResponse<Void> response = http.send(post ? request.POST(HttpRequest.BodyPublishers.ofString("{\"action\":\"health\"}")).build() : request.GET().build(), HttpResponse.BodyHandlers.discarding());
 			int status = response.statusCode();
 			return mustBeOk ? status >= 200 && status < 300 : status < SERVER_ERROR;
 		} catch (Exception e) {

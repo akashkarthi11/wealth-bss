@@ -150,6 +150,10 @@ class GmailServiceImpleTest {
 				return null;
 			}
 
+			public java.util.List<com.wealth.bss.common.model.entity.WealthUserSyncEntity> findQueuedSyncs(String provider) {
+				return java.util.List.of();
+			}
+
 			public boolean delete(String userId, String provider) {
 				boolean had = userRow != null;
 				userRow = null;

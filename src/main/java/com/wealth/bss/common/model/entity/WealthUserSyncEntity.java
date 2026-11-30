@@ -12,6 +12,7 @@ public class WealthUserSyncEntity extends GenericEntity {
 
 	private static final long serialVersionUID = 1L;
 
+	private String userId;
 	private String syncKind;
 	private String syncStage;
 	private String syncNote;

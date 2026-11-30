@@ -37,6 +37,9 @@ public interface IfWealthUserConnectionDao {
 	// Where the read is; null when the user has no such connection.
 	WealthUserSyncEntity findSync(String userId, String provider, int staleSeconds);
 
+	// Reads waiting for a worker (stage queued), with the user and kind; used by the sync worker only.
+	List<WealthUserSyncEntity> findQueuedSyncs(String provider);
+
 	// Removes the user's key; false when there was none.
 	boolean delete(String userId, String provider);
 }

@@ -1,0 +1,135 @@
+package com.wealth.bss.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import com.wealth.bss.config.AiAgentClient.AgentFailure;
+import com.wealth.bss.nexus.service.IfApiUsageService;
+
+// The client against a local server that answers like the agent.
+class AiAgentClientTest {
+
+	private HttpServer server;
+	private String base;
+	private final AtomicReference<String> path = new AtomicReference<>();
+	private final AtomicReference<String> auth = new AtomicReference<>();
+	private final AtomicReference<String> sent = new AtomicReference<>();
+	private volatile int code = 200;
+	private volatile String answer = "{\"ok\":true,\"speaker\":\"Bull\",\"message\":\"m\",\"summary\":\"s\",\"model\":\"nvidia/x\"}";
+	private IfApiUsageService usage;
+	private AiAgentClient client;
+
+	@BeforeEach
+	void start() throws IOException {
+		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/", exchange -> {
+			path.set(exchange.getRequestURI().toString());
+			auth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+			sent.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			byte[] bytes = answer.getBytes(StandardCharsets.UTF_8);
+			exchange.sendResponseHeaders(code, bytes.length);
+			exchange.getResponseBody().write(bytes);
+			exchange.close();
+		});
+		server.start();
+		base = "http://127.0.0.1:" + server.getAddress().getPort();
+		usage = mock(IfApiUsageService.class);
+		client = new AiAgentClient(usage);
+	}
+
+	@AfterEach
+	void stop() {
+		server.stop(0);
+	}
+
+	@Test
+	void aStepSendsThePackInsideTheRequestWithTheSecretAsABearerTokenAndReturnsTheCheckedAnswer() throws Exception {
+		Map<String, Object> pack = new LinkedHashMap<>();
+		pack.put("asset_type", "indian_equity");
+		pack.put("action_gate", "EVIDENCE_READY");
+
+		JsonNode result = client.step(base + "/", "agent-secret", pack, 3);
+
+		assertEquals("Bull", result.path("speaker").asText());
+		assertEquals("/api/agent", path.get());
+		assertEquals("Bearer agent-secret", auth.get());
+		JsonNode body = new ObjectMapper().readTree(sent.get());
+		assertEquals("step", body.path("action").asText());
+		assertEquals(3, body.path("step").asInt());
+		assertEquals("EVIDENCE_READY", body.path("pack").path("action_gate").asText());
+		verify(usage).recordExternal(eq("ai-agent"), eq("step"), eq(true), anyLong());
+	}
+
+	@Test
+	void healthAndSelftestAskForTheirOwnActions() throws Exception {
+		client.health(base, "k", true);
+		JsonNode health = new ObjectMapper().readTree(sent.get());
+		assertEquals("health", health.path("action").asText());
+		assertTrue(health.path("model").asBoolean());
+
+		client.selftest(base, "k", 8);
+		JsonNode selftest = new ObjectMapper().readTree(sent.get());
+		assertEquals("selftest", selftest.path("action").asText());
+		assertEquals(8, selftest.path("step").asInt());
+
+		client.health(base, "k", false);
+		assertTrue(new ObjectMapper().readTree(sent.get()).path("model").isMissingNode());
+	}
+
+	@Test
+	void aRefusalKeepsTheAgentsCodeAndHowLongToWait() {
+		code = 429;
+		answer = "{\"ok\":false,\"code\":\"AI_DEFERRED\",\"retryAfterMs\":20000}";
+
+		AgentFailure failure = assertThrows(AgentFailure.class, () -> client.step(base, "k", Map.of(), 0));
+
+		assertEquals("AI_DEFERRED", failure.getCode());
+		assertEquals(20000L, failure.getRetryAfterMillis());
+		verify(usage).recordExternal(eq("ai-agent"), eq("step"), eq(false), anyLong());
+	}
+
+	@Test
+	void anAnswerThatIsNotTheAgentsFormatIsAFailureWithoutTheText() {
+		code = 502;
+		answer = "<html>Bad gateway</html>";
+		assertEquals("BAD_RESPONSE", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
+
+		code = 200;
+		answer = "[1,2]";
+		assertEquals("BAD_RESPONSE", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
+
+		code = 500;
+		answer = "{\"nothing\":1}";
+		assertEquals("HTTP_500", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
+
+		code = 200;
+		answer = "{\"ok\":false,\"code\":\"UNAUTHORIZED\"}";
+		assertEquals("UNAUTHORIZED", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
+	}
+
+	@Test
+	void anAddressNobodyAnswersIsUnreachableNotAnError() {
+		server.stop(0);
+
+		assertEquals("UNREACHABLE", assertThrows(AgentFailure.class, () -> client.health(base, "k", false)).getCode());
+	}
+}

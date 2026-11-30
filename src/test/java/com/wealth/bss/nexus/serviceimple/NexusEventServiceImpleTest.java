@@ -144,4 +144,13 @@ class NexusEventServiceImpleTest {
 		events.handle(refresh);
 		assertEquals("payload", got.get(), "the next request is still handled");
 	}
+
+	@Test
+	void theSyncWorkerCopyNeverJoinsTheKafkaGroup() throws Exception {
+		NexusEventServiceImple worker = new NexusEventServiceImple(kafka, "worker");
+		worker.start();
+		Thread.sleep(300);
+		org.mockito.Mockito.verify(kafka, org.mockito.Mockito.never()).isEnabled();
+		worker.stop();
+	}
 }

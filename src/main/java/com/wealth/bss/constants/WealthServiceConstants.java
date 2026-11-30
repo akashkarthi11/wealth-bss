@@ -414,6 +414,11 @@ public final class WealthServiceConstants {
 	public static final int SYNC_STALE_SECONDS = 300;
 	public static final int SYNC_HEARTBEAT_SECONDS = 30;
 	public static final int SYNC_WORKERS = 2;
+	// WEALTH_SYNC_ROLE: all (one BSS does everything), api (only queues reads), worker (only runs queued reads)
+	public static final String SYNC_ROLE_ALL = "all";
+	public static final String SYNC_ROLE_API = "api";
+	public static final String SYNC_ROLE_WORKER = "worker";
+	public static final int SYNC_POLL_SECONDS = 10;
 	// A Gmail read that fails for a moment (a dropped connection, Google busy) is tried again in the background after each of these pauses, so the user does not have to press the button again.
 	public static final int[] SYNC_RETRY_PAUSE_SECONDS = { 20, 60, 120 };
 	public static final String GMAIL_PENDING = "/pending";

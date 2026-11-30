@@ -22,6 +22,7 @@ class ConnectionTesterTest {
 	private final AtomicReference<String> seenPath = new AtomicReference<>();
 	private final AtomicReference<String> seenAuth = new AtomicReference<>();
 	private final AtomicReference<String> seenApiKey = new AtomicReference<>();
+	private final AtomicReference<String> seenMethod = new AtomicReference<>();
 	private volatile int answer = 200;
 
 	@BeforeEach
@@ -29,6 +30,7 @@ class ConnectionTesterTest {
 		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		server.createContext("/", exchange -> {
 			seenPath.set(exchange.getRequestURI().toString());
+			seenMethod.set(exchange.getRequestMethod());
 			seenAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
 			seenApiKey.set(exchange.getRequestHeaders().getFirst("x-api-key"));
 			exchange.sendResponseHeaders(answer, -1);
@@ -59,6 +61,17 @@ class ConnectionTesterTest {
 		assertTrue(tester.test("anthropic", base, "sk-test"));
 		assertEquals("/v1/models", seenPath.get());
 		assertEquals("sk-test", seenApiKey.get());
+	}
+
+	@Test
+	void theAiAgentNeedsItsSecretAndIsAskedForItsHealthWithAPost() {
+		assertFalse(tester.test("ai-agent", base, null));
+		assertTrue(tester.test("ai-agent", base + "/", "agent-secret"));
+		assertEquals("/api/agent", seenPath.get());
+		assertEquals("POST", seenMethod.get());
+		assertEquals("Bearer agent-secret", seenAuth.get());
+		answer = 401;
+		assertFalse(tester.test("ai-agent", base, "wrong"));
 	}
 
 	@Test

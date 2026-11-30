@@ -66,6 +66,11 @@ public class WealthUserConnectionDaoImple extends WealthBaseDaoImple implements 
 	}
 
 	@Override
+	public List<WealthUserSyncEntity> findQueuedSyncs(String provider) {
+		return jdbcTemplate.query(QueryConstants.FIND_QUEUED_GMAIL_SYNCS, new BeanPropertyRowMapper<>(WealthUserSyncEntity.class), provider);
+	}
+
+	@Override
 	@Transactional
 	public WealthUserConnectionEntity upsert(WealthUserConnectionEntity entity) {
 		String methodName = "upsert";
