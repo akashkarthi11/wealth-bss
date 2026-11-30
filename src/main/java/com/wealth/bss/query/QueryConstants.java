@@ -491,6 +491,10 @@ public final class QueryConstants {
 
 	public static final String DECIDE_BANK_SENDER = "UPDATE WEALTH_BANK_SENDERS SET STATUS = ?, DECIDED_BY = CAST(? AS UUID), DECIDED_AT = NOW() WHERE ID = CAST(? AS UUID) AND STATUS = 'pending'";
 
+	public static final String UPDATE_BANK_SENDER = "UPDATE WEALTH_BANK_SENDERS SET BANK_NAME = ?, SENDER_NAME = ? WHERE ID = CAST(? AS UUID)";
+
+	public static final String DELETE_BANK_SENDER = "DELETE FROM WEALTH_BANK_SENDERS WHERE ID = CAST(? AS UUID)";
+
 	// deleting a payment also removes the cashback the app wrote for it and cancels its offer uses (balances are not reversed)
 	public static final String DELETE_TRANSACTION_REWARDS = "DELETE FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF IN "
 			+ "(SELECT 'reward:' || U.ID FROM WEALTH_OFFER_USES U WHERE U.USER_ID = CAST(? AS UUID) AND U.TRANSACTION_ID = CAST(? AS UUID))";
@@ -568,6 +572,22 @@ public final class QueryConstants {
 
 	public static final String INSERT_INSTRUMENT_PRICE = "INSERT INTO WEALTH_INSTRUMENT_PRICES (INSTRUMENT_ID, AS_OF, SOURCE, PRICE) VALUES (CAST(? AS UUID), ?, ?, ?) "
 			+ "ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
+
+	// Many prices in one statement (a year of daily closes is one round trip, not 300); the rows already stored are left as they are.
+	public static final String INSERT_INSTRUMENT_PRICES_HEAD = "INSERT INTO WEALTH_INSTRUMENT_PRICES (INSTRUMENT_ID, AS_OF, SOURCE, PRICE) VALUES ";
+	public static final String INSERT_INSTRUMENT_PRICES_ROW = "(CAST(? AS UUID), ?, ?, ?)";
+	public static final String INSERT_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
+
+	// The daily closes stored under one source (second parameter) for one instrument (first parameter): how many, the oldest and the newest.
+	public static final String FIND_PRICE_HISTORY_BY_INSTRUMENT = "SELECT COUNT(*) AS DAYS, MIN(AS_OF) AS FIRST_AS_OF, MAX(AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES "
+			+ "WHERE INSTRUMENT_ID = CAST(? AS UUID) AND SOURCE = ? AND REJECTED_AT IS NULL";
+
+	public static final String FIND_INSTRUMENT_ID = "SELECT ID FROM WEALTH_INSTRUMENTS WHERE ASSET_CLASS = ? AND SYMBOL = ?";
+
+	// The daily closes stored under one source (first parameter) for the active holdings of a user (second parameter): the most closes any one stock has and the newest close.
+	public static final String FIND_PRICE_HISTORY_SUMMARY_BY_USER = "SELECT COALESCE(MAX(X.N), 0) AS DAYS, MAX(X.LAST_AS_OF) AS LAST_AS_OF FROM (SELECT P.INSTRUMENT_ID, COUNT(*) AS N, "
+			+ "MAX(P.AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES P WHERE P.SOURCE = ? AND P.REJECTED_AT IS NULL AND P.INSTRUMENT_ID IN (SELECT H.INSTRUMENT_ID FROM WEALTH_HOLDINGS H "
+			+ "JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND H.STATUS = 'active') GROUP BY P.INSTRUMENT_ID) X";
 
 	// The caller's active holdings with account, instrument and latest price (a missing price stays null); largest value first, then by symbol.
 	public static final String FIND_HOLDING_DETAILS_BY_USER = "SELECT H.ACCOUNT_ID, A.BANK_NAME, A.ACCOUNT_NAME, TRIM(A.CURRENCY) AS ACCOUNT_CURRENCY, I.ID AS INSTRUMENT_ID, "

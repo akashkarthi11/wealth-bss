@@ -44,6 +44,7 @@ import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSenderUpdateRequestDto;
 import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 import com.wealth.common.model.dto.transaction.BankImportResultDto;
@@ -244,6 +245,41 @@ public class SmsServiceImple implements IfSmsService {
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return senderDto(senderDao.findById(id));
+	}
+
+	@Override
+	public SmsSenderDto updateSender(SmsSenderUpdateRequestDto request) {
+		String methodName = "updateSender";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
+		}
+		String bank = request.getBank() == null ? "" : request.getBank().trim();
+		if (bank.length() < 2 || bank.length() > WealthServiceConstants.SMS_BANK_WORD_MAX) {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		String sender = senderOf(request.getSender());
+		WealthBankSenderEntity known = senderDao.find(bank, sender);
+		if (known != null && !request.getId().equalsIgnoreCase(known.getId())) {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		if (!senderDao.update(request.getId(), bank, sender)) {
+			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return senderDto(senderDao.findById(request.getId()));
+	}
+
+	@Override
+	public void deleteSender(IdRequestDto request) {
+		String methodName = "deleteSender";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches() || !senderDao.delete(request.getId())) {
+			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 	}
 
 	// The bank names of the owner's active accounts, each once, A to Z.

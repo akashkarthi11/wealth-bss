@@ -1,5 +1,6 @@
 package com.wealth.bss.serviceinterface;
 
+import com.wealth.common.model.dto.admin.BrokerHistoryResultDto;
 import com.wealth.common.model.dto.admin.BrokerUserSaveRequestDto;
 import com.wealth.common.model.dto.admin.BrokerUserStatusDto;
 import com.wealth.common.model.dto.admin.ProviderRequestDto;
@@ -24,6 +25,14 @@ public interface IfBrokerSyncService {
 
 	// Fetches the user's own holdings and cash now into their own demat account; the note is kept either way. CREDENTIALS_INCOMPLETE, BROKER_FETCH_FAILED.
 	BrokerUserStatusDto userFetch();
+
+	// Starts fetching about 420 days of daily closes from Angel One for each of the user's holdings, in the background, and returns where it is. The closes are stored (those already
+	// stored are kept) so the technical figures can be worked out. One sign-in, one call per stock, paced; a stock that fails is counted and the others go on. When a fetch of this
+	// user is already running nothing new starts and its progress is returned. PROVIDER_NOT_FOUND, CREDENTIALS_INCOMPLETE; a sign-in failure shows in the note of the end result.
+	BrokerHistoryResultDto userHistory();
+
+	// Where the user's price history fetch is: running with its progress, how the last one ended, or idle (with the days already stored).
+	BrokerHistoryResultDto userHistoryStatus();
 
 	// Removes the user's login; false when there was none.
 	boolean userRemove();

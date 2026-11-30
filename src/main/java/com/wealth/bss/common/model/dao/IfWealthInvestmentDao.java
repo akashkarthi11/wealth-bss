@@ -1,8 +1,11 @@
 package com.wealth.bss.common.model.dao;
 
+import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.util.List;
 
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
@@ -26,4 +29,17 @@ public interface IfWealthInvestmentDao {
 	String saveHolding(String actor, String accountId, String priceSource, WealthHoldingEntity holding);
 
 	int[] saveBrokerHoldings(String actor, String accountId, String priceSource, List<WealthHoldingEntity> holdings);
+
+	// The id of the instrument with this asset class and symbol, or null when there is none.
+	String findInstrumentId(String assetClass, String symbol);
+
+	// Adds prices of one instrument under one source (asOf and prices are the same length, price above 0). A price already stored for the same time and source is left as it is.
+	// Returns how many were newly stored.
+	int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices);
+
+	// The daily closes stored under source for one instrument: days (how many), firstAsOf and lastAsOf (null when none).
+	WealthPriceHistorySummaryEntity findPriceHistoryByInstrument(String instrumentId, String source);
+
+	// userId is the caller. The daily closes stored under source for that user's active holdings: days (the most any one stock has) and lastAsOf.
+	WealthPriceHistorySummaryEntity findPriceHistorySummaryByUser(String userId, String source);
 }

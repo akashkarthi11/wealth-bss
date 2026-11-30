@@ -9,6 +9,7 @@ import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,6 +38,7 @@ public class AngelOneClient {
 	private static final String LOGIN = "/rest/auth/angelbroking/user/v1/loginByPassword";
 	private static final String HOLDINGS = "/rest/secure/angelbroking/portfolio/v1/getAllHolding";
 	private static final String FUNDS = "/rest/secure/angelbroking/user/v1/getRMS";
+	private static final String CANDLES = "/rest/secure/angelbroking/historical/v1/getCandleData";
 	private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 	private static final int SECONDS = 15;
 	private static final int TOTP_STEP_SECONDS = 30;
@@ -56,6 +58,10 @@ public class AngelOneClient {
 	// One holding as Angel One reports it.
 	public record Holding(String symbol, String isin, String exchange, String token, BigDecimal quantity, BigDecimal averagePrice, BigDecimal lastPrice, String product,
 			BigDecimal t1Quantity, BigDecimal collateralQuantity, BigDecimal haircut, BigDecimal close, BigDecimal profitAndLoss, BigDecimal pnlPercent) {
+	}
+
+	// One trading day's close from the candle history (the day as Angel One dates it, in Indian time).
+	public record Candle(LocalDate day, BigDecimal close) {
 	}
 
 	// What one sign-in reads: the holdings and the cash in the trading account (Angel One's availablecash; it can include margin, so it is only an estimate). cash is null when
@@ -134,6 +140,45 @@ public class AngelOneClient {
 	// Signs in and reads the holdings.
 	public List<Holding> holdings(String baseUrl, Credentials credentials) {
 		return readHoldings(baseUrl, credentials, login(baseUrl, credentials));
+	}
+
+	// The holdings with an access token already got from login (so one sign-in serves the holdings and every candle call).
+	public List<Holding> holdingsWith(String baseUrl, Credentials credentials, String token) {
+		return readHoldings(baseUrl, credentials, token);
+	}
+
+	// The daily closes of one share from the candle history, oldest first. An empty list when Angel One has no candles for the range; IllegalStateException with Angel One's short
+	// message when it refuses (a rate limit says so in that message). Rows that are not a date and a positive close are left out.
+	public List<Candle> dailyCloses(String baseUrl, Credentials credentials, String token, String exchange, String symbolToken, LocalDate from, LocalDate to) {
+		try {
+			String body = mapper.writeValueAsString(Map.of("exchange", exchange, "symboltoken", symbolToken, "interval", "ONE_DAY", "fromdate", from + " 09:15", "todate", to + " 15:30"));
+			JsonNode answer = send("candles", request(baseUrl + CANDLES, credentials).header("Authorization", "Bearer " + token).POST(HttpRequest.BodyPublishers.ofString(body)).build());
+			JsonNode rows = answer.path("data");
+			List<Candle> result = new ArrayList<>();
+			if (!rows.isArray()) {
+				return result;
+			}
+			for (JsonNode row : rows) {
+				if (!row.isArray() || row.size() < 5) {
+					continue;
+				}
+				try {
+					LocalDate day = LocalDate.parse(row.get(0).asText("").substring(0, 10));
+					BigDecimal close = new BigDecimal(row.get(4).asText("").trim());
+					if (close.signum() > 0) {
+						result.add(new Candle(day, close));
+					}
+				} catch (RuntimeException e) {
+					// not a date and a number: leave the row out
+				}
+			}
+			return result;
+		} catch (IOException e) {
+			throw new IllegalStateException("Angel One could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Angel One call was interrupted");
+		}
 	}
 
 	private BigDecimal readCash(String baseUrl, Credentials credentials, String token) {

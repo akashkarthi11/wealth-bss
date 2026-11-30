@@ -49,6 +49,7 @@ import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderUpdateRequestDto;
 import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 import com.wealth.common.model.dto.transaction.BankImportResultDto;
@@ -266,6 +267,35 @@ class SmsServiceTest {
 		assertEquals("KOTAKB", service.addSender(add).getSender());
 		add.setBank("K");
 		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.addSender(add)).getMessage());
+	}
+
+	@Test
+	void theAdminEditsAndRemovesNames() {
+		WealthBankSenderEntity row = sender("Kotak", "KOTAKB", "approved");
+		SmsSenderUpdateRequestDto edit = new SmsSenderUpdateRequestDto();
+		edit.setId(row.getId());
+		edit.setBank(" Kotak Mahindra ");
+		edit.setSender("kotakm");
+		when(senders.update(row.getId(), "Kotak Mahindra", "KOTAKM")).thenReturn(true);
+		when(senders.findById(row.getId())).thenReturn(sender("Kotak Mahindra", "KOTAKM", "approved"));
+		assertEquals("KOTAKM", service.updateSender(edit).getSender());
+		verify(context).requireAdmin();
+		WealthBankSenderEntity twin = sender("Kotak Mahindra", "KOTAKM", "approved");
+		twin.setId("71111111-1111-4111-8111-111111111111");
+		when(senders.find("Kotak Mahindra", "KOTAKM")).thenReturn(twin);
+		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.updateSender(edit)).getMessage());
+		edit.setSender("bad!");
+		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.updateSender(edit)).getMessage());
+		edit.setId("nope");
+		assertEquals(BaseError.SMS_SENDER_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateSender(edit)).getMessage());
+
+		IdRequestDto remove = new IdRequestDto();
+		remove.setId(row.getId());
+		when(senders.delete(row.getId())).thenReturn(true);
+		service.deleteSender(remove);
+		verify(senders).delete(row.getId());
+		when(senders.delete(row.getId())).thenReturn(false);
+		assertEquals(BaseError.SMS_SENDER_NOT_FOUND, assertThrows(KarthiException.class, () -> service.deleteSender(remove)).getMessage());
 	}
 
 	@Test

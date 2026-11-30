@@ -24,4 +24,10 @@ public interface IfWealthBankSenderDao {
 
 	// Sets a pending row approved or rejected; false when it is not pending any more.
 	boolean decide(String id, String status, String decidedBy);
+
+	// Changes the bank word and sender name of a row whatever its status; false when there is no such row.
+	boolean update(String id, String bankName, String senderName);
+
+	// Removes a row; false when there is no such row.
+	boolean delete(String id);
 }

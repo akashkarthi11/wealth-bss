@@ -21,6 +21,7 @@ import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSenderUpdateRequestDto;
 import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 
@@ -89,5 +90,18 @@ public class SmsServiceController implements IfSmsServiceContract {
 	public ResponseEntity<ApiResponse<SmsSenderDto, Void>> addSender(SmsSenderAddRequestDto request) throws KarthiException {
 		LOGGER.info("Entering sms senders add");
 		return responseTemplate.apires(smsService.addSender(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SmsSenderDto, Void>> updateSender(SmsSenderUpdateRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms senders update");
+		return responseTemplate.apires(smsService.updateSender(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<Void, Void>> deleteSender(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms senders delete");
+		smsService.deleteSender(request);
+		return responseTemplate.apires(null, BaseError.Success);
 	}
 }

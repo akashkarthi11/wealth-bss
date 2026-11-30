@@ -227,6 +227,8 @@ public final class WealthServiceConstants {
 	public static final String SMS_SENDERS_LIST = SMS_BASE + "/senders/list";
 	public static final String SMS_SENDERS_DECIDE = SMS_BASE + "/senders/decide";
 	public static final String SMS_SENDERS_ADD = SMS_BASE + "/senders/add";
+	public static final String SMS_SENDERS_UPDATE = SMS_BASE + "/senders/update";
+	public static final String SMS_SENDERS_DELETE = SMS_BASE + "/senders/delete";
 	public static final String SMS_SENDER_PATTERN = "^[A-Z0-9-]{2,20}$";
 	public static final String SMS_SENDER_APPROVED = "approved";
 	public static final String SMS_SENDER_PENDING = "pending";
@@ -414,6 +416,21 @@ public final class WealthServiceConstants {
 	public static final String BROKER_ACCOUNT_NAME = "Demat";
 	public static final String BROKER_SUBTYPE = "demat_equity";
 	public static final String BROKER_PRICE_SOURCE = "angel-one";
+	// Price history: Angel One daily closes, stored in wealth_instrument_prices under their own source name, one row per trading day stamped 15:30 IST (the close).
+	public static final String BROKER_PRICE_SOURCE_EOD = "angel-one-eod";
+	public static final String BROKER_HISTORY = "/history";
+	public static final String BROKER_HISTORY_STATUS = "/history-status";
+	public static final int BROKER_HISTORY_DAYS = 420;
+	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
+	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
+	public static final int BROKER_HISTORY_MIN_DAYS = 200;
+	public static final long BROKER_HISTORY_PAUSE_MILLIS = 400L;
+	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 2_000L, 5_000L, 10_000L };
+	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
+	public static final int MARKET_CLOSE_STAMP_MINUTE = 30;
+	public static final int MARKET_FINAL_HOUR = 15;
+	public static final int MARKET_FINAL_MINUTE = 45;
+	public static final int PRICE_INSERT_CHUNK = 500;
 	public static final String BROKER_LOCK = "wealth:broker-fetch:lock";
 	public static final String BROKER_ZONE = "Asia/Kolkata";
 	// 18:30 on weekdays, after the market has closed and the day's prices are final
@@ -458,6 +475,7 @@ public final class WealthServiceConstants {
 	public static final String YAHOO_SUFFIX_NSE = ".NS";
 	public static final String YAHOO_SUFFIX_BSE = ".BO";
 	public static final String EXCHANGE_BSE = "BSE";
+	public static final String EXCHANGE_NSE = "NSE";
 	public static final String BROKER_EQUITY_SUFFIX = "-EQ";
 	public static final String API_USAGE_BASE = "/wealth-service/api/v1/advisor/api-usage";
 	public static final String API_USAGE_LIST = "/list";

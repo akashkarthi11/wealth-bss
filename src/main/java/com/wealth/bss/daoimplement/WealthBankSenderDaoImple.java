@@ -24,7 +24,8 @@ public class WealthBankSenderDaoImple extends WealthBaseDaoImple implements IfWe
 
 	@Override
 	public List<WealthBankSenderEntity> findUsable(String userId) {
-		return jdbcTemplate.query(QueryConstants.FIND_USABLE_BANK_SENDERS, new BeanPropertyRowMapper<>(WealthBankSenderEntity.class), userId == null ? "" : userId);
+		String user = userId == null ? "" : userId;
+		return jdbcTemplate.query(QueryConstants.FIND_USABLE_BANK_SENDERS, new BeanPropertyRowMapper<>(WealthBankSenderEntity.class), user, user);
 	}
 
 	@Override
@@ -58,5 +59,21 @@ public class WealthBankSenderDaoImple extends WealthBaseDaoImple implements IfWe
 		LOGGER.info(WealthServiceConstants.ENTERING + "decide bank sender");
 		setActor(new WealthBankSenderEntity());
 		return jdbcTemplate.update(QueryConstants.DECIDE_BANK_SENDER, status, decidedBy, id) > 0;
+	}
+
+	@Override
+	@Transactional
+	public boolean update(String id, String bankName, String senderName) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "update bank sender");
+		setActor(new WealthBankSenderEntity());
+		return jdbcTemplate.update(QueryConstants.UPDATE_BANK_SENDER, bankName, senderName, id) > 0;
+	}
+
+	@Override
+	@Transactional
+	public boolean delete(String id) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "delete bank sender");
+		setActor(new WealthBankSenderEntity());
+		return jdbcTemplate.update(QueryConstants.DELETE_BANK_SENDER, id) > 0;
 	}
 }

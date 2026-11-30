@@ -11,6 +11,7 @@ import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSenderUpdateRequestDto;
 import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 
@@ -46,4 +47,10 @@ public interface IfSmsService {
 
 	// Admin: add an approved sender name for a bank word. SMS_SENDER_INVALID.
 	SmsSenderDto addSender(SmsSenderAddRequestDto request);
+
+	// Admin: change the bank word or sender name of a row. SMS_SENDER_INVALID when the pair already exists, SMS_SENDER_NOT_FOUND.
+	SmsSenderDto updateSender(SmsSenderUpdateRequestDto request);
+
+	// Admin: remove a row whatever its status. SMS_SENDER_NOT_FOUND.
+	void deleteSender(IdRequestDto request);
 }

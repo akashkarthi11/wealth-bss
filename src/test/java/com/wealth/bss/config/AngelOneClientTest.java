@@ -38,6 +38,10 @@ class AngelOneClientTest {
 	private volatile int fundsCode = 200;
 	private final java.util.concurrent.atomic.AtomicInteger logins = new java.util.concurrent.atomic.AtomicInteger();
 	private final AtomicReference<String> fundsAuth = new AtomicReference<>();
+	private final AtomicReference<String> candleBody = new AtomicReference<>();
+	private final AtomicReference<String> candleAuth = new AtomicReference<>();
+	private volatile String candleAnswer = "{\"status\":true,\"data\":[]}";
+	private volatile int candleCode = 200;
 
 	@BeforeEach
 	void start() throws IOException {
@@ -55,6 +59,11 @@ class AngelOneClientTest {
 		server.createContext("/rest/secure/angelbroking/user/v1/getRMS", exchange -> {
 			fundsAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
 			reply(exchange, fundsCode, fundsAnswer);
+		});
+		server.createContext("/rest/secure/angelbroking/historical/v1/getCandleData", exchange -> {
+			candleBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			candleAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+			reply(exchange, candleCode, candleAnswer);
 		});
 		server.start();
 		base = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -197,5 +206,48 @@ class AngelOneClientTest {
 		assertEquals(null, client.portfolio(base, credentials).cash());
 		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[{\"tradingsymbol\":\"LT-EQ\",\"quantity\":\"1\"}]}}";
 		assertEquals(1, client.portfolio(base, credentials).holdings().size());
+	}
+
+	@Test
+	void dailyClosesAreAskedForWithTheTokenTheTokenOfTheShareAndTheRangeAndReadOldestFirst() {
+		candleAnswer = "{\"status\":true,\"data\":[[\"2026-11-26T00:00:00+05:30\",100,110,95,105.5,1000],[\"2026-11-27T00:00:00+05:30\",105,112,101,\"108.25\",900],"
+				+ "[\"bad\",1,2,3,4,5],[\"2026-11-28T00:00:00+05:30\",1,2,3,0,5],[\"2026-11-29T00:00:00+05:30\",1,2],\"x\"]}";
+
+		List<AngelOneClient.Candle> candles = client.dailyCloses(base, credentials, "the-jwt", "NSE", "17963", java.time.LocalDate.of(2025, 10, 7), java.time.LocalDate.of(2026, 11, 30));
+
+		assertEquals("Bearer the-jwt", candleAuth.get());
+		assertTrue(candleBody.get().contains("\"symboltoken\":\"17963\"") && candleBody.get().contains("\"exchange\":\"NSE\"") && candleBody.get().contains("\"interval\":\"ONE_DAY\""));
+		assertTrue(candleBody.get().contains("\"fromdate\":\"2025-10-07 09:15\"") && candleBody.get().contains("\"todate\":\"2026-11-30 15:30\""));
+		assertEquals(2, candles.size(), "a bad date, a zero close, a short row and a non-row are left out");
+		assertEquals(java.time.LocalDate.of(2026, 11, 26), candles.get(0).day());
+		assertEquals(0, new java.math.BigDecimal("105.5").compareTo(candles.get(0).close()));
+		assertEquals(0, new java.math.BigDecimal("108.25").compareTo(candles.get(1).close()));
+		assertEquals(0, logins.get(), "the token comes from the caller: no sign-in is made");
+	}
+
+	@Test
+	void noCandlesIsAnEmptyListAndARefusalIsAFailureWithAngelOnesShortMessage() {
+		assertTrue(client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)).isEmpty());
+		candleAnswer = "{\"status\":true,\"data\":null}";
+		assertTrue(client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)).isEmpty());
+
+		candleAnswer = "{\"status\":false,\"message\":\"Access denied because of exceeding access rate\",\"errorcode\":\"AB1021\"}";
+		assertEquals("Access denied because of exceeding access rate",
+				assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+
+		candleAnswer = "not json";
+		candleCode = 500;
+		assertTrue(assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage().contains("HTTP 500"));
+	}
+
+	@Test
+	void theHoldingsCanBeReadWithATokenAlreadyGot() {
+		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[{\"tradingsymbol\":\"HAL-EQ\",\"exchange\":\"NSE\",\"isin\":\"INE066F01020\",\"symboltoken\":\"2303\",\"quantity\":5,\"averageprice\":1,\"ltp\":1}]}}";
+
+		List<Holding> holdings = client.holdingsWith(base, credentials, "kept-token");
+
+		assertEquals("Bearer kept-token", holdingsAuth.get());
+		assertEquals("2303", holdings.get(0).token());
+		assertEquals(0, logins.get());
 	}
 }

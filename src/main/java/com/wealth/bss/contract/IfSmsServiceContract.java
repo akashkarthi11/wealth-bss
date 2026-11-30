@@ -18,6 +18,7 @@ import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSenderUpdateRequestDto;
 import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 
@@ -50,4 +51,10 @@ public interface IfSmsServiceContract {
 
 	@PostMapping(WealthServiceConstants.SMS_SENDERS_ADD)
 	ResponseEntity<ApiResponse<SmsSenderDto, Void>> addSender(@RequestBody SmsSenderAddRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENDERS_UPDATE)
+	ResponseEntity<ApiResponse<SmsSenderDto, Void>> updateSender(@RequestBody SmsSenderUpdateRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENDERS_DELETE)
+	ResponseEntity<ApiResponse<Void, Void>> deleteSender(@RequestBody IdRequestDto request) throws KarthiException;
 }

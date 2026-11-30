@@ -1,5 +1,7 @@
 package com.wealth.bss.daoimplement;
 
+import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,6 +16,7 @@ import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
+import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.QueryConstants;
 import com.wealth.common.logger.KarthiLogger;
@@ -98,5 +101,47 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 		int closed = jdbcTemplate.update(QueryConstants.CLOSE_MISSING_HOLDINGS, accountId, String.join(",", kept));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | saved=" + kept.size() + " closed=" + closed);
 		return new int[] { kept.size(), closed };
+	}
+
+	@Override
+	public String findInstrumentId(String assetClass, String symbol) {
+		List<String> ids = jdbcTemplate.queryForList(QueryConstants.FIND_INSTRUMENT_ID, String.class, assetClass, symbol);
+		return ids.isEmpty() ? null : ids.get(0);
+	}
+
+	@Override
+	@Transactional
+	public int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices) {
+		String methodName = "saveInstrumentPrices";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		WealthHoldingEntity who = new WealthHoldingEntity();
+		who.setActor(actor);
+		setActor(who);
+		int stored = 0;
+		for (int from = 0; from < asOf.size(); from += WealthServiceConstants.PRICE_INSERT_CHUNK) {
+			int to = Math.min(asOf.size(), from + WealthServiceConstants.PRICE_INSERT_CHUNK);
+			List<String> rows = new ArrayList<>();
+			List<Object> args = new ArrayList<>();
+			for (int i = from; i < to; i++) {
+				rows.add(QueryConstants.INSERT_INSTRUMENT_PRICES_ROW);
+				args.add(instrumentId);
+				args.add(asOf.get(i));
+				args.add(source);
+				args.add(prices.get(i));
+			}
+			stored += jdbcTemplate.update(QueryConstants.INSERT_INSTRUMENT_PRICES_HEAD + String.join(", ", rows) + QueryConstants.INSERT_INSTRUMENT_PRICES_TAIL, args.toArray());
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + stored);
+		return stored;
+	}
+
+	@Override
+	public WealthPriceHistorySummaryEntity findPriceHistoryByInstrument(String instrumentId, String source) {
+		return jdbcTemplate.queryForObject(QueryConstants.FIND_PRICE_HISTORY_BY_INSTRUMENT, new BeanPropertyRowMapper<>(WealthPriceHistorySummaryEntity.class), instrumentId, source);
+	}
+
+	@Override
+	public WealthPriceHistorySummaryEntity findPriceHistorySummaryByUser(String userId, String source) {
+		return jdbcTemplate.queryForObject(QueryConstants.FIND_PRICE_HISTORY_SUMMARY_BY_USER, new BeanPropertyRowMapper<>(WealthPriceHistorySummaryEntity.class), source, userId);
 	}
 }

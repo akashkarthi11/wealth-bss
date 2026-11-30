@@ -29,12 +29,12 @@ management:
 
 wealth:
   jdbc:
-    url: ${WEALTH_JDBC_URL:}
-    username: ${WEALTH_DB_USERNAME:}
-    password: ${WEALTH_DB_PASSWORD:}
+    url: ${WEALTH_JDBC_URL:jdbc:postgresql://ep-weathered-dream-b3qxpsbn-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require}
+    username: ${WEALTH_DB_USERNAME:neondb_owner}
+    password: ${WEALTH_DB_PASSWORD:npg_mhLxPve8cj0p}
     pool-size: ${WEALTH_DB_POOL_SIZE:5}
   session:
-    secret: ${WEALTH_SESSION_SECRET:}
+    secret: ${WEALTH_SESSION_SECRET:redis://default:kAK6Eqg6D7Ii1lRgsV6bw8Mp5uvOYYJO@detailed-stellar-microstrong-31170.db.redis.io:17406}
   finvu:
     fiu-base-url: ${WEALTH_FINVU_FIU_BASE_URL:https://finsense.finvu.in/ConnectHub/FIU/API/V1}
     fiu-token: ${WEALTH_FINVU_FIU_TOKEN:}
