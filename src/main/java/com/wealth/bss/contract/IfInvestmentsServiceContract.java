@@ -26,6 +26,9 @@ public interface IfInvestmentsServiceContract {
 	@PostMapping(WealthServiceConstants.INVESTMENTS_PRICE_HISTORY)
 	ResponseEntity<ApiResponse<PriceHistoryDto, Void>> priceHistory() throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.INVESTMENTS_PRICE_CLOSES)
+	ResponseEntity<ApiResponse<com.wealth.common.model.dto.invest.PriceChartDto, Void>> priceCloses(@RequestBody com.wealth.common.model.dto.invest.PriceChartRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.INVESTMENTS_REFRESH)
 	ResponseEntity<ApiResponse<InvestmentsDto, Void>> refresh() throws KarthiException;
 }

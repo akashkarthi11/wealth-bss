@@ -18,6 +18,9 @@ public interface IfInvestmentsService {
 	// Price history screen shows right after a price history fetch.
 	PriceHistoryDto priceHistory();
 
+	// The stored daily closes of one stock on the Price history list (an admin: any stock anyone holds; another user: only their own), oldest first.
+	com.wealth.common.model.dto.invest.PriceChartDto priceCloses(com.wealth.common.model.dto.invest.PriceChartRequestDto request);
+
 	// Admin only. Adds or corrects one holding of the caller's investment account (valued by holdings) by hand: a mutual fund, digital gold or silver, a broker account that cannot be
 	// fetched. HOLDING_ACCOUNT_INVALID when the account is not the caller's, not active, not valued by holdings or the asset class does not fit its type; HOLDING_INVALID for a bad
 	// name, symbol, unit, quantity, value, price or date. The price is saved as a manual price on that day and the lists are dropped from the cache.

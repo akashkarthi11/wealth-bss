@@ -305,4 +305,81 @@ class InvestmentsServiceImpleTest {
 		org.junit.jupiter.api.Assertions.assertEquals("ITC", result.getStocks().get(0).getSymbol());
 		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryAll(org.mockito.ArgumentMatchers.any());
 	}
+
+	private static com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity historyRow(String symbol, String exchange) {
+		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity row = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
+		row.setSymbol(symbol);
+		row.setName(symbol + " Ltd");
+		row.setExchange(exchange);
+		return row;
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthInstrumentEntity instrument(String id, String symbol, String exchange) {
+		com.wealth.bss.common.model.entity.WealthInstrumentEntity item = new com.wealth.bss.common.model.entity.WealthInstrumentEntity();
+		item.setId(id);
+		item.setSymbol(symbol);
+		item.setExchange(exchange);
+		return item;
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthDailyCloseEntity close(String day, String price) {
+		com.wealth.bss.common.model.entity.WealthDailyCloseEntity close = new com.wealth.bss.common.model.entity.WealthDailyCloseEntity();
+		close.setAsOf(java.sql.Timestamp.valueOf(day + " 00:00:00"));
+		close.setPrice(new java.math.BigDecimal(price));
+		return close;
+	}
+
+	private static com.wealth.common.model.dto.invest.PriceChartRequestDto ask(String symbol) {
+		com.wealth.common.model.dto.invest.PriceChartRequestDto request = new com.wealth.common.model.dto.invest.PriceChartRequestDto();
+		request.setSymbol(symbol);
+		return request;
+	}
+
+	@Test
+	void theChartOfAStockOnTheListGivesItsStoredClosesOldestFirst() {
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(historyRow("HAL", "NSE"), historyRow("BEL", "NSE")));
+		when(dao.findHeldInstruments()).thenReturn(java.util.List.of(instrument("i-bel", "BEL", "NSE"), instrument("i-hal", "HAL", "NSE")));
+		when(dao.findDailyCloses("i-hal", "angel-one-eod")).thenReturn(java.util.List.of(close("2026-11-26", "4301.50"), close("2026-11-27", "4350.25")));
+
+		com.wealth.common.model.dto.invest.PriceChartDto result = service.priceCloses(ask(" hal "));
+
+		org.junit.jupiter.api.Assertions.assertEquals("HAL", result.getSymbol());
+		org.junit.jupiter.api.Assertions.assertEquals("HAL Ltd", result.getName());
+		org.junit.jupiter.api.Assertions.assertEquals(2, result.getCloses().size());
+		org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("4301.50"), result.getCloses().get(0).getClose());
+		org.junit.jupiter.api.Assertions.assertEquals(java.sql.Timestamp.valueOf("2026-11-27 00:00:00"), result.getCloses().get(1).getDay());
+	}
+
+	@Test
+	void aStockTheUserDoesNotHoldIsRefusedAndItsClosesAreNeverRead() {
+		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(historyRow("ITC", "NSE")));
+
+		com.wealth.common.generic.KarthiException refused = org.junit.jupiter.api.Assertions.assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.priceCloses(ask("HAL")));
+
+		org.junit.jupiter.api.Assertions.assertEquals(com.wealth.common.generic.BaseError.INVALID_REQUEST, refused.getMessage());
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findDailyCloses(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void aMissingOrTooLongSymbolIsRefusedBeforeAnythingIsRead() {
+		for (String bad : new String[] { null, "", "   ", "X".repeat(41) }) {
+			com.wealth.common.generic.KarthiException refused = org.junit.jupiter.api.Assertions.assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.priceCloses(ask(bad)));
+			org.junit.jupiter.api.Assertions.assertEquals(com.wealth.common.generic.BaseError.INVALID_REQUEST, refused.getMessage());
+		}
+		org.junit.jupiter.api.Assertions.assertThrows(com.wealth.common.generic.KarthiException.class, () -> service.priceCloses(null));
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryAll(org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void theCloseOfTheSameSymbolOnAnotherExchangeIsNotMixedIn() {
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(historyRow("HAL", "BSE")));
+		when(dao.findHeldInstruments()).thenReturn(java.util.List.of(instrument("i-nse", "HAL", "NSE"), instrument("i-bse", "HAL", "BSE")));
+		when(dao.findDailyCloses("i-bse", "angel-one-eod")).thenReturn(java.util.List.of(close("2026-11-27", "4350.25")));
+
+		com.wealth.common.model.dto.invest.PriceChartDto result = service.priceCloses(ask("HAL"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(1, result.getCloses().size());
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findDailyCloses(org.mockito.ArgumentMatchers.eq("i-nse"), org.mockito.ArgumentMatchers.any());
+	}
 }

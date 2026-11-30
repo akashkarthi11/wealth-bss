@@ -13,6 +13,7 @@ import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity;
+import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
@@ -29,6 +30,9 @@ import com.wealth.common.model.dto.CachedValueDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.invest.PriceChartDto;
+import com.wealth.common.model.dto.invest.PriceChartRequestDto;
+import com.wealth.common.model.dto.invest.PriceCloseDto;
 import com.wealth.common.model.dto.invest.PriceHistoryDto;
 import com.wealth.common.model.dto.invest.PriceHistoryRowDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
@@ -68,8 +72,7 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		} catch (KarthiException e) {
 			everyone = false;
 		}
-		List<WealthPriceHistoryRowEntity> rows = everyone ? wealthInvestmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)
-				: wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+		List<WealthPriceHistoryRowEntity> rows = visibleHistoryRows(everyone);
 		for (WealthPriceHistoryRowEntity row : rows) {
 			PriceHistoryRowDto dto = new PriceHistoryRowDto();
 			dto.setSymbol(row.getSymbol());
@@ -87,6 +90,44 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		result.setMinDays(WealthServiceConstants.BROKER_HISTORY_MIN_DAYS);
 		result.setEveryone(everyone);
 		result.setStocks(stocks);
+		return result;
+	}
+
+	private List<WealthPriceHistoryRowEntity> visibleHistoryRows(boolean everyone) {
+		return everyone ? wealthInvestmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)
+				: wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+	}
+
+	// Only a stock the caller may see on the Price history list is drawn; any other symbol is refused the same way as a bad one.
+	@Override
+	public PriceChartDto priceCloses(PriceChartRequestDto request) {
+		String methodName = "priceCloses";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String symbol = request == null || request.getSymbol() == null ? "" : request.getSymbol().trim();
+		if (symbol.isEmpty() || symbol.length() > WealthServiceConstants.PRICE_CHART_SYMBOL_MAX) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		boolean everyone = true;
+		try {
+			requestContextService.requireAdmin();
+		} catch (KarthiException e) {
+			everyone = false;
+		}
+		WealthPriceHistoryRowEntity row = visibleHistoryRows(everyone).stream().filter(item -> symbol.equalsIgnoreCase(item.getSymbol())).findFirst()
+				.orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
+		WealthInstrumentEntity instrument = wealthInvestmentDao.findHeldInstruments().stream()
+				.filter(item -> symbol.equalsIgnoreCase(item.getSymbol()) && java.util.Objects.equals(row.getExchange(), item.getExchange())).findFirst()
+				.orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
+		PriceChartDto result = new PriceChartDto();
+		result.setSymbol(row.getSymbol());
+		result.setName(row.getName());
+		for (WealthDailyCloseEntity close : wealthInvestmentDao.findDailyCloses(instrument.getId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)) {
+			PriceCloseDto dto = new PriceCloseDto();
+			dto.setDay(close.getAsOf());
+			dto.setClose(close.getPrice());
+			result.getCloses().add(dto);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | closes=" + result.getCloses().size());
 		return result;
 	}
 

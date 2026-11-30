@@ -148,6 +148,8 @@ public final class WealthServiceConstants {
 	public static final String INVESTMENTS_LIST = "/list";
 	public static final String INVESTMENTS_REFRESH = "/refresh";
 	public static final String INVESTMENTS_PRICE_HISTORY = "/price-history";
+	public static final String INVESTMENTS_PRICE_CLOSES = "/price-closes";
+	public static final int PRICE_CHART_SYMBOL_MAX = 40;
 	public static final String TRANSACTIONS_BASE = "/wealth-service/api/v1/transactions";
 	public static final String TRANSACTIONS_LIST = "/list";
 	public static final String TRANSACTIONS_SUMMARY = "/summary";

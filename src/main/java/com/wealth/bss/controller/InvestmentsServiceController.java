@@ -47,6 +47,12 @@ public class InvestmentsServiceController implements IfInvestmentsServiceContrac
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<com.wealth.common.model.dto.invest.PriceChartDto, Void>> priceCloses(com.wealth.common.model.dto.invest.PriceChartRequestDto request) throws KarthiException {
+		LOGGER.info("Entering priceCloses");
+		return responseTemplate.apires(investmentsService.priceCloses(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<InvestmentsDto, Void>> refresh() throws KarthiException {
 		LOGGER.info("Entering refresh");
 		return responseTemplate.apires(investmentsService.refresh(), BaseError.Success);
