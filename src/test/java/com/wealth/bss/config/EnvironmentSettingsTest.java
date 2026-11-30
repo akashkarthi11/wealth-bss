@@ -31,6 +31,7 @@ class EnvironmentSettingsTest {
 	private JobSettings jobs;
 	private GmailJobSettings gmailJobs;
 	private EvidenceJobSettings evidenceJob;
+	private InterestJobSettings interestJob;
 
 	@BeforeEach
 	void setUp() {
@@ -41,7 +42,8 @@ class EnvironmentSettingsTest {
 		jobs = new JobSettings();
 		gmailJobs = new GmailJobSettings();
 		evidenceJob = new EvidenceJobSettings();
-		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs, evidenceJob);
+		interestJob = new InterestJobSettings();
+		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs, evidenceJob, interestJob);
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(kafka.defaultServers()).thenReturn("");
@@ -95,7 +97,7 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
 
 		JobSettings fresh = new JobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings(), new EvidenceJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(JobSettings.defaults(), fresh.current());
@@ -133,14 +135,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey())));
 
 		GmailJobSettings fresh = new GmailJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh, new EvidenceJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh, new EvidenceJobSettings(), new InterestJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"minutes\":[5,15,30,60]") && "cron".equals(e.getActor())));
 
 		GmailJobSettings bad = new GmailJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad, new EvidenceJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad, new EvidenceJobSettings(), new InterestJobSettings());
 		when(dao.findAll()).thenReturn(List.of(row("job_gmail_fetch", "{\"enabled\":true,\"defaultMinutes\":10,\"minutes\":[10],\"customised\":false}", null, null)));
 		third.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), bad.current());
@@ -174,14 +176,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey())));
 
 		EvidenceJobSettings fresh = new EvidenceJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), fresh);
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), fresh, new InterestJobSettings());
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(EvidenceJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"runHour\":17") && "cron".equals(e.getActor())));
 
 		EvidenceJobSettings bad = new EvidenceJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), bad);
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), bad, new InterestJobSettings());
 		when(dao.findAll()).thenReturn(List.of(row("job_evidence", "{\"enabled\":true,\"runHour\":9,\"runMinute\":0}", null, null)));
 		third.pickAtBoot();
 		assertEquals(EvidenceJobSettings.defaults(), bad.current(), "9:00 is before the market closes");
@@ -203,6 +205,36 @@ class EnvironmentSettingsTest {
 				&& e.getUsername() == null && e.getPasswordEnc() == null));
 		settings.resetEvidenceJob();
 		verify(dao).upsert(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"runHour\":17")));
+	}
+
+	@Test
+	void atBootTheSavedInterestJobSettingsAreUsedAnAbsentRowIsCreatedAndABadOneKeepsTheDefaults() {
+		when(dao.findAll()).thenReturn(List.of(row("job_interest", "{\"enabled\":false,\"runHour\":3,\"runMinute\":15}", null, null)));
+		settings.pickAtBoot();
+		assertEquals(new InterestJobSettings.Values(false, 3, 15), interestJob.current());
+		verify(dao, never()).insertIfMissing(argThat(e -> "job_interest".equals(e.getSettingKey())));
+
+		InterestJobSettings fresh = new InterestJobSettings();
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), fresh);
+		when(dao.findAll()).thenReturn(List.of());
+		second.pickAtBoot();
+		assertEquals(InterestJobSettings.defaults(), fresh.current());
+		verify(dao).insertIfMissing(argThat(e -> "job_interest".equals(e.getSettingKey()) && e.getSettingValue().contains("\"runHour\":2") && "cron".equals(e.getActor())));
+
+		InterestJobSettings bad = new InterestJobSettings();
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), bad);
+		when(dao.findAll()).thenReturn(List.of(row("job_interest", "{\"enabled\":true,\"runHour\":24,\"runMinute\":0}", null, null)));
+		third.pickAtBoot();
+		assertEquals(InterestJobSettings.defaults(), bad.current(), "24:00 is not a time of day");
+	}
+
+	@Test
+	void savingAndResettingTheInterestJobSettingsWritesTheRowAsJson() {
+		settings.saveInterestJob(new InterestJobSettings.Values(false, 4, 5));
+		verify(dao).upsert(argThat(e -> "job_interest".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":false") && e.getSettingValue().contains("\"runHour\":4")
+				&& e.getUsername() == null && e.getPasswordEnc() == null));
+		settings.resetInterestJob();
+		verify(dao).upsert(argThat(e -> "job_interest".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"runHour\":2")));
 	}
 
 	@Test

@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.concurrent.Executor;
@@ -15,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.config.InterestEngine;
+import com.wealth.bss.config.InterestJobSettings;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -35,21 +37,24 @@ public class InterestJobServiceImple implements IfInterestJobService {
 	private final IfNexusCacheService nexusCache;
 	private final IfNexusReadService nexusRead;
 	private final IfApiUsageService usage;
+	private final InterestJobSettings settings;
 	private final String serviceKey;
 	private final Clock clock;
 	private final Executor worker;
 
 	@Autowired
 	public InterestJobServiceImple(IfInterestAccrualService accrual, IfNexusCacheService nexusCache, IfNexusReadService nexusRead, IfApiUsageService usage,
-			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(accrual, nexusCache, nexusRead, usage, serviceKey, Clock.system(InterestEngine.IST), Executors.newSingleThreadExecutor(runnable -> {
+			InterestJobSettings settings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(accrual, nexusCache, nexusRead, usage, settings, serviceKey, Clock.system(InterestEngine.IST), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "interest-job");
 			thread.setDaemon(true);
 			return thread;
 		}));
 	}
 
-	InterestJobServiceImple(IfInterestAccrualService accrual, IfNexusCacheService nexusCache, IfNexusReadService nexusRead, IfApiUsageService usage, String serviceKey, Clock clock, Executor worker) {
+	InterestJobServiceImple(IfInterestAccrualService accrual, IfNexusCacheService nexusCache, IfNexusReadService nexusRead, IfApiUsageService usage, InterestJobSettings settings, String serviceKey,
+			Clock clock, Executor worker) {
+		this.settings = settings;
 		this.accrual = accrual;
 		this.nexusCache = nexusCache;
 		this.nexusRead = nexusRead;
@@ -65,8 +70,12 @@ public class InterestJobServiceImple implements IfInterestJobService {
 				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
+		InterestJobSettings.Values now = settings.current();
+		if (!now.enabled()) {
+			return 0;
+		}
 		ZonedDateTime time = ZonedDateTime.now(clock);
-		if (time.getHour() * 60 + time.getMinute() < WealthServiceConstants.INTEREST_JOB_START_MINUTE) {
+		if (time.getHour() * 60 + time.getMinute() < now.minuteOfDay()) {
 			return 0;
 		}
 		// One run a day: the lock for today's date is taken once and kept for the day, so a restart or a second instance does not run it again.
@@ -99,6 +108,7 @@ public class InterestJobServiceImple implements IfInterestJobService {
 				}
 			}
 			LOGGER.info(WealthServiceConstants.EXITING + "interestJob | users=" + users.size() + " rowsWritten=" + rows);
+			settings.finished(Instant.now(clock), users.size() + " users, " + rows + " rows written" + (clean ? "." : "; some accounts failed."));
 			return clean;
 		});
 	}

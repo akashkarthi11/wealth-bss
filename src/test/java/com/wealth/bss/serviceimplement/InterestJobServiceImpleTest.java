@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.config.InterestEngine;
+import com.wealth.bss.config.InterestJobSettings;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.nexus.service.IfNexusReadService;
@@ -60,8 +61,12 @@ class InterestJobServiceImpleTest {
 
 	// India time: 01:59 is before the start (02:00), 02:00 is the start.
 	private InterestJobServiceImple job(String istTime, String key) {
+		return job(istTime, key, new InterestJobSettings());
+	}
+
+	private InterestJobServiceImple job(String istTime, String key, InterestJobSettings settings) {
 		Clock clock = Clock.fixed(Instant.parse("2026-12-01T" + istTime + ":00Z").minusSeconds(19800), InterestEngine.IST);
-		return new InterestJobServiceImple(accrual, lock, read, usage, key, clock, Runnable::run);
+		return new InterestJobServiceImple(accrual, lock, read, usage, settings, key, clock, Runnable::run);
 	}
 
 	@Test
@@ -78,6 +83,27 @@ class InterestJobServiceImpleTest {
 		assertEquals(0, job("01:30", KEY).runDue(KEY));
 		verify(lock, never()).tryLock(anyString(), any(Duration.class));
 		verify(accrual, never()).accrue(anyString());
+	}
+
+	@Test
+	void aSwitchedOffJobDoesNotRunAndDoesNotTakeTheLock() {
+		InterestJobSettings settings = new InterestJobSettings();
+		settings.set(new InterestJobSettings.Values(false, 2, 0));
+		assertEquals(0, job("05:00", KEY, settings).runDue(KEY));
+		verify(lock, never()).tryLock(anyString(), any(Duration.class));
+		verify(accrual, never()).accrue(anyString());
+	}
+
+	@Test
+	void theSavedStartTimeIsUsedAndTheLastRunIsRecorded() {
+		InterestJobSettings settings = new InterestJobSettings();
+		settings.set(new InterestJobSettings.Values(true, 3, 30));
+		assertEquals(0, job("03:29", KEY, settings).runDue(KEY));
+		verify(accrual, never()).accrue(anyString());
+		assertEquals(1, job("03:30", KEY, settings).runDue(KEY));
+		verify(accrual).accrue(ONE);
+		assertEquals("2 users, 2 rows written.", settings.lastNote());
+		assertEquals(Instant.parse("2026-12-01T03:30:00Z").minusSeconds(19800), settings.lastRunAt());
 	}
 
 	@Test

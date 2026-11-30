@@ -637,8 +637,13 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_INTEREST_RUN_DUE = "/run-due";
 	public static final String INTEREST_JOB_LOCK_PREFIX = "wealth:interest-job:";
 	public static final int INTEREST_JOB_LOCK_HOURS = 20;
-	// 02:00 IST: the accrual runs through yesterday.
-	public static final int INTEREST_JOB_START_MINUTE = 120;
+	// The nightly job's settings row, its admin routes and its deployed start time (02:00 IST): the accrual runs through yesterday.
+	public static final String SETTING_JOB_INTEREST = "job_interest";
+	public static final String ENV_INTEREST_JOBS_GET = "/jobs/interest/get";
+	public static final String ENV_INTEREST_JOBS_UPDATE = "/jobs/interest/update";
+	public static final String ENV_INTEREST_JOBS_RESET = "/jobs/interest/reset";
+	public static final int INTEREST_JOB_DEFAULT_HOUR = 2;
+	public static final int INTEREST_JOB_DEFAULT_MINUTE = 0;
 	public static final String USAGE_JOB_INTEREST = "interest-accrual";
 	public static final String INTEREST_REF_MONTH = "interest-month:";
 	public static final String INTEREST_REF_DAY = "interest-day:";

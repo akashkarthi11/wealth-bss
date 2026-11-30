@@ -36,6 +36,7 @@ class EnvironmentServiceImpleTest {
 	private JobSettings jobs;
 	private com.wealth.bss.config.GmailJobSettings gmailJobs;
 	private com.wealth.bss.config.EvidenceJobSettings evidenceJob;
+	private com.wealth.bss.config.InterestJobSettings interestJob;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -48,7 +49,8 @@ class EnvironmentServiceImpleTest {
 		jobs = new JobSettings();
 		gmailJobs = new com.wealth.bss.config.GmailJobSettings();
 		evidenceJob = new com.wealth.bss.config.EvidenceJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, "the-service-key", "deployed-code");
+		interestJob = new com.wealth.bss.config.InterestJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -230,6 +232,62 @@ class EnvironmentServiceImpleTest {
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.evidenceJobUpdate(evidenceRequest(true, 17, 0))));
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::evidenceJobReset));
 		verify(settings, never()).resetEvidenceJob();
+	}
+
+	private com.wealth.common.model.dto.admin.InterestJobSettingsDto interestRequest(boolean enabled, int hour, int minute) {
+		com.wealth.common.model.dto.admin.InterestJobSettingsDto r = new com.wealth.common.model.dto.admin.InterestJobSettingsDto();
+		r.setEnabled(enabled);
+		r.setRunHour(hour);
+		r.setRunMinute(minute);
+		return r;
+	}
+
+	@Test
+	void theInterestJobStartsAtTwoAnUpdateIsSavedBeforeItIsUsedAndTheLastRunIsShown() {
+		var now = service.interestJobGet();
+		assertTrue(now.isEnabled() && !now.isCustomised());
+		assertEquals(2, now.getRunHour());
+		assertEquals(0, now.getRunMinute());
+		assertEquals(null, now.getLastRunAt());
+
+		var changed = service.interestJobUpdate(interestRequest(false, 3, 30));
+		verify(settings).saveInterestJob(new com.wealth.bss.config.InterestJobSettings.Values(false, 3, 30));
+		assertTrue(!changed.isEnabled() && changed.isCustomised());
+		assertEquals(new com.wealth.bss.config.InterestJobSettings.Values(false, 3, 30), interestJob.current());
+
+		interestJob.finished(java.time.Instant.parse("2026-12-01T20:30:00Z"), "2 users, 14 rows written.");
+		var shown = service.interestJobGet();
+		assertEquals("2026-12-01T20:30:00Z", shown.getLastRunAt());
+		assertEquals("2 users, 14 rows written.", shown.getLastNote());
+
+		var back = service.interestJobReset();
+		verify(settings).resetInterestJob();
+		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	@Test
+	void anInterestJobTimeThatIsNotATimeOfTheDayIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.interestJobUpdate(null)));
+		for (int[] bad : new int[][] { { 24, 0 }, { 2, 60 }, { 2, -1 }, { -1, 30 } }) {
+			assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.interestJobUpdate(interestRequest(true, bad[0], bad[1]))), bad[0] + ":" + bad[1]);
+		}
+		verify(settings, never()).saveInterestJob(any());
+		assertEquals(com.wealth.bss.config.InterestJobSettings.defaults(), interestJob.current());
+		service.interestJobUpdate(interestRequest(true, 0, 0));
+		service.interestJobUpdate(interestRequest(true, 23, 59));
+	}
+
+	@Test
+	void theInterestJobSettingsAreForAnAdminOnlyAndAFailedSaveChangesNothing() {
+		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveInterestJob(any());
+		assertThrows(IllegalStateException.class, () -> service.interestJobUpdate(interestRequest(false, 2, 0)));
+		assertTrue(interestJob.current().enabled(), "not saved, so not used");
+
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::interestJobGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.interestJobUpdate(interestRequest(true, 2, 0))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::interestJobReset));
+		verify(settings, never()).resetInterestJob();
 	}
 
 	@Test
@@ -482,7 +540,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

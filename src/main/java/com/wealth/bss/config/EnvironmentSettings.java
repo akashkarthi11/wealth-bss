@@ -18,6 +18,7 @@ import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -38,10 +39,12 @@ public class EnvironmentSettings {
 	private final JobSettings jobs;
 	private final GmailJobSettings gmailJobs;
 	private final EvidenceJobSettings evidenceJob;
+	private final InterestJobSettings interestJob;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob) {
 		this.evidenceJob = evidenceJob;
+		this.interestJob = interestJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
@@ -61,6 +64,7 @@ public class EnvironmentSettings {
 			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
 			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
 			pickEvidenceJob(find(rows, WealthServiceConstants.SETTING_JOB_EVIDENCE));
+			pickInterestJob(find(rows, WealthServiceConstants.SETTING_JOB_INTEREST));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -140,6 +144,45 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The evidence job settings could not be written", e);
+		}
+	}
+
+	// Same again for the interest job: on its own, so a missing migration or a row that is not valid leaves the deployed defaults in use.
+	private void pickInterestJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_INTEREST, interestJson(InterestJobSettings.defaults()), null, null)));
+				return;
+			}
+			InterestJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), InterestJobSettingsDto.class);
+			InterestJobSettings.Values values = new InterestJobSettings.Values(saved.isEnabled(), saved.getRunHour(), saved.getRunMinute());
+			if (InterestJobSettings.valid(values)) {
+				interestJob.set(values);
+			} else {
+				LOGGER.warn("The saved interest job settings are not valid; the deployed ones are used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The interest job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveInterestJob(InterestJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_INTEREST, interestJson(values), null, null));
+	}
+
+	public void resetInterestJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_INTEREST, interestJson(InterestJobSettings.defaults()), null, null));
+	}
+
+	private static String interestJson(InterestJobSettings.Values values) {
+		InterestJobSettingsDto dto = new InterestJobSettingsDto();
+		dto.setEnabled(values.enabled());
+		dto.setRunHour(values.runHour());
+		dto.setRunMinute(values.runMinute());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The interest job settings could not be written", e);
 		}
 	}
 

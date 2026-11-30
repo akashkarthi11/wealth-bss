@@ -3,6 +3,7 @@ package com.wealth.bss.serviceinterface;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -64,6 +65,14 @@ public interface IfEnvironmentService {
 	EvidenceJobSettingsDto evidenceJobUpdate(EvidenceJobSettingsDto request);
 
 	EvidenceJobSettingsDto evidenceJobReset();
+
+	// The nightly interest job settings (admin only): on or off and the start time, IST, any time of the day. Saved to wealth_settings first, then used at once. The answer also carries how the last
+	// run ended (read only). INVALID_REQUEST for a time that is not a time of day.
+	InterestJobSettingsDto interestJobGet();
+
+	InterestJobSettingsDto interestJobUpdate(InterestJobSettingsDto request);
+
+	InterestJobSettingsDto interestJobReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);
