@@ -155,6 +155,11 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	public List<WealthDailyCloseEntity> findLatestPrices(String instrumentId) {
+		return jdbcTemplate.query(QueryConstants.FIND_LATEST_PRICES, new BeanPropertyRowMapper<>(WealthDailyCloseEntity.class), instrumentId);
+	}
+
+	@Override
 	public List<WealthDailyCloseEntity> findDailyCloses(String instrumentId, String source) {
 		return jdbcTemplate.query(QueryConstants.FIND_DAILY_CLOSES, new BeanPropertyRowMapper<>(WealthDailyCloseEntity.class), instrumentId, source);
 	}

@@ -52,6 +52,9 @@ public interface IfWealthInvestmentDao {
 	// Every daily close stored under source for one instrument, oldest first (asOf and price).
 	List<WealthDailyCloseEntity> findDailyCloses(String instrumentId, String source);
 
+	// The five newest prices stored for one instrument under any source (asOf, price, source, fetchedAt), newest first; a rejected price is left out.
+	List<WealthDailyCloseEntity> findLatestPrices(String instrumentId);
+
 	// The daily closes stored under source for one instrument: days (how many), firstAsOf and lastAsOf (null when none).
 	WealthPriceHistorySummaryEntity findPriceHistoryByInstrument(String instrumentId, String source);
 

@@ -57,6 +57,7 @@ class StockEvidenceServiceImpleTest {
 	private IfWealthInvestmentDao investments;
 	private IfWealthResearchSourceDao sources;
 	private NseFilingClient nse;
+	private com.wealth.bss.serviceinterface.IfStockAdvisorPackService packs;
 	private StockEvidenceServiceImple service;
 
 	@BeforeEach
@@ -65,7 +66,8 @@ class StockEvidenceServiceImpleTest {
 		investments = mock(IfWealthInvestmentDao.class);
 		sources = mock(IfWealthResearchSourceDao.class);
 		nse = mock(NseFilingClient.class);
-		service = new StockEvidenceServiceImple(context, investments, sources, nse, 0L, Runnable::run);
+		packs = mock(com.wealth.bss.serviceinterface.IfStockAdvisorPackService.class);
+		service = new StockEvidenceServiceImple(context, investments, sources, nse, packs, 0L, Runnable::run);
 		RequestHeaderUtil.setUserId(USER);
 	}
 
@@ -241,6 +243,27 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(Timestamp.from(Instant.parse("2026-11-30T10:08:00Z")), list.getStatements().get(0).getNewestAnnouncementAt());
 		assertEquals(0, list.getStatements().get(1).getAnnouncements());
 		assertNull(list.getStatements().get(1).getNewestAnnouncementAt());
+	}
+
+	@Test
+	void theListShowsTheDecisionGateAndWhatIsMissing() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BEL"), stock("ODD")));
+		when(packs.build(any())).thenAnswer(i -> {
+			String symbol = ((WealthInstrumentEntity) i.getArgument(0)).getSymbol();
+			if ("ODD".equals(symbol)) {
+				throw new IllegalStateException("no");
+			}
+			return "HAL".equals(symbol) ? java.util.Map.of("action_gate", "EVIDENCE_READY", "missing_evidence_types", List.of())
+					: java.util.Map.of("action_gate", "DATA_REQUIRED", "missing_evidence_types", List.of("financial_statement", "technical_indicator"));
+		});
+
+		EvidenceDto list = service.list();
+
+		assertEquals("EVIDENCE_READY", list.getStatements().get(0).getGate());
+		assertEquals("", list.getStatements().get(0).getMissing());
+		assertEquals("DATA_REQUIRED", list.getStatements().get(1).getGate());
+		assertEquals("financial_statement, technical_indicator", list.getStatements().get(1).getMissing());
+		assertNull(list.getStatements().get(2).getGate(), "a stock whose pack cannot be built shows no gate");
 	}
 
 	@Test

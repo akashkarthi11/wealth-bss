@@ -35,6 +35,7 @@ import com.wealth.bss.config.NseFilingClient.Filing;
 import com.wealth.bss.config.NseXbrlParser;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.bss.serviceinterface.IfStockAdvisorPackService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.advisor.EvidenceDto;
@@ -63,26 +64,29 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	private final IfWealthInvestmentDao investmentDao;
 	private final IfWealthResearchSourceDao sourceDao;
 	private final NseFilingClient nse;
+	private final IfStockAdvisorPackService packService;
 	private final Executor worker;
 	private final long pauseMillis;
 	// Where the collection is (one for everyone). Kept in memory: after a restart it shows nothing running.
 	private final AtomicReference<EvidenceRunDto> progress = new AtomicReference<>();
 
 	@Autowired
-	public StockEvidenceServiceImple(IfRequestContextService requestContextService, IfWealthInvestmentDao investmentDao, IfWealthResearchSourceDao sourceDao, NseFilingClient nse) {
-		this(requestContextService, investmentDao, sourceDao, nse, WealthServiceConstants.EVIDENCE_PAUSE_MILLIS, Executors.newSingleThreadExecutor(runnable -> {
+	public StockEvidenceServiceImple(IfRequestContextService requestContextService, IfWealthInvestmentDao investmentDao, IfWealthResearchSourceDao sourceDao, NseFilingClient nse,
+			IfStockAdvisorPackService packService) {
+		this(requestContextService, investmentDao, sourceDao, nse, packService, WealthServiceConstants.EVIDENCE_PAUSE_MILLIS, Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "stock-evidence");
 			thread.setDaemon(true);
 			return thread;
 		}));
 	}
 
-	StockEvidenceServiceImple(IfRequestContextService requestContextService, IfWealthInvestmentDao investmentDao, IfWealthResearchSourceDao sourceDao, NseFilingClient nse, long pauseMillis,
-			Executor worker) {
+	StockEvidenceServiceImple(IfRequestContextService requestContextService, IfWealthInvestmentDao investmentDao, IfWealthResearchSourceDao sourceDao, NseFilingClient nse,
+			IfStockAdvisorPackService packService, long pauseMillis, Executor worker) {
 		this.requestContextService = requestContextService;
 		this.investmentDao = investmentDao;
 		this.sourceDao = sourceDao;
 		this.nse = nse;
+		this.packService = packService;
 		this.pauseMillis = pauseMillis;
 		this.worker = worker;
 	}
@@ -139,6 +143,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				row.setNewestAnnouncementCategory(news.getNewestCategory());
 			}
 			technicalFigures(row, technicals.get(instrument.getSymbol()));
+			gate(row, instrument);
 			rows.add(row);
 		}
 		EvidenceDto result = new EvidenceDto();
@@ -171,6 +176,18 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("A stored statement's evidence could not be read (" + e.getClass().getSimpleName() + ")");
 		}
 		return dto;
+	}
+
+	// The decision gate of the stock as the Stock Advisor would see it now: EVIDENCE_READY or DATA_REQUIRED with the missing evidence types. A pack that cannot be built leaves it empty.
+	@SuppressWarnings("unchecked")
+	private void gate(EvidenceStatementDto dto, WealthInstrumentEntity instrument) {
+		try {
+			Map<String, Object> pack = packService.build(instrument);
+			dto.setGate((String) pack.get("action_gate"));
+			dto.setMissing(String.join(", ", (List<String>) pack.get("missing_evidence_types")));
+		} catch (RuntimeException e) {
+			LOGGER.warn("The decision gate could not be worked out for one stock (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	private static void technicalFigures(EvidenceStatementDto dto, WealthResearchSourceEntity source) {

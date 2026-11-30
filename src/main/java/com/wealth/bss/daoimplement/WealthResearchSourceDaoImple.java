@@ -49,6 +49,11 @@ public class WealthResearchSourceDaoImple extends WealthBaseDaoImple implements 
 	}
 
 	@Override
+	public List<WealthResearchSourceEntity> findPackSources(String ticker) {
+		return jdbcTemplate.query(QueryConstants.FIND_PACK_SOURCES, new BeanPropertyRowMapper<>(WealthResearchSourceEntity.class), ticker);
+	}
+
+	@Override
 	public List<WealthResearchSourceEntity> findLatestTechnicals() {
 		return jdbcTemplate.query(QueryConstants.FIND_LATEST_TECHNICALS, new BeanPropertyRowMapper<>(WealthResearchSourceEntity.class));
 	}
