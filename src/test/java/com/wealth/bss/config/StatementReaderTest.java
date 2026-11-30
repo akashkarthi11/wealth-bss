@@ -194,4 +194,54 @@ public class StatementReaderTest {
 		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures("{\"rows\":[]}").isEmpty());
 		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.aiFigures("{\"figures\":[1,2]}").isEmpty());
 	}
+
+
+	// A made-up statement in slice's layout: a summary, then sections of "merchant amount" lines each followed by its date, with avatar letters and page headings repeated.
+	private static String sliceText(String spends, String refunds, String cashback) {
+		return String.join("\r\n", "Credit card statement", "21 SEP - 20 OCT", "Due on 5 Nov", "Statement summary", "Spends ₹" + spends, "Refunds & repayments ₹" + refunds, "Cashback ₹" + cashback, "Interest ₹0.00",
+				"Total amount due ₹51,446.60", "Min amount due ₹2,572.33",
+				"Spends", "Zepto ₹290.40", "20 Oct '26 • UPI", "Google ₹149", "19 Oct '26 • UPI", "Geetha ilaner sh… ₹80", "G", "19 Oct '26 • UPI",
+				"Spends", "Mahammad shal… ₹10", "M", "10 Oct '26 • UPI", "Mahammad shal… ₹10", "M", "10 Oct '26 • UPI", "Cleartrip ₹1,780.89", "15 Oct '26 • UPI",
+				"Refunds & repayments", "Repayment ₹9,792", "15 Oct '26", "Apollo ₹1", "4 Oct '26", "Cashback", "Bigbasket ₹80", "16 Oct '26", "Swiggy ₹75", "3 Oct '26",
+				"GST details", "IGST ₹0", "CGST ₹0", "Glossary", "Spends", "All money you spent using your slice credit card");
+	}
+
+	@Test
+	void aSliceStatementIsReadFromItsSectionsAndSureWhenTheRowsAddUpToItsPrintedTotals() {
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(sliceText("2,320.29", "9,793.00", "155.00"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(10, rows.size());
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().allMatch(StatementReader.Line::sure), "the rows add up to the printed totals");
+		org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("2320.29"), rows.stream().filter(StatementReader.Line::debit).map(StatementReader.Line::amount).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
+		org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("9948.00"), rows.stream().filter(r -> !r.debit()).map(StatementReader.Line::amount).reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add));
+		StatementReader.Line first = rows.get(0);
+		org.junit.jupiter.api.Assertions.assertEquals("2026-10-20", first.day());
+		org.junit.jupiter.api.Assertions.assertEquals("Zepto", first.description());
+		org.junit.jupiter.api.Assertions.assertTrue(first.debit());
+		StatementReader.Line repayment = rows.stream().filter(r -> r.description().equals("Repayment")).findFirst().orElseThrow();
+		org.junit.jupiter.api.Assertions.assertFalse(repayment.debit());
+		org.junit.jupiter.api.Assertions.assertEquals("2026-10-15", repayment.day(), "the date line after a row is that row's date");
+		org.junit.jupiter.api.Assertions.assertEquals("2026-10-16", rows.stream().filter(r -> r.description().equals("Bigbasket")).findFirst().orElseThrow().day());
+	}
+
+	@Test
+	void twoRealIdenticalRowsOfASliceStatementBothStayAndTheGstLinesAreNotRows() {
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(sliceText("2,320.29", "9,793.00", "155.00"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(2, rows.stream().filter(r -> r.description().startsWith("Mahammad")).count());
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().noneMatch(r -> r.description().contains("GST") || r.description().startsWith("IGST") || r.description().startsWith("Interest")));
+	}
+
+	@Test
+	void aSliceStatementWhoseRowsDoNotAddUpIsReturnedButNotSure() {
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(sliceText("2,400.00", "9,793.00", "155.00"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(10, rows.size());
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().noneMatch(StatementReader.Line::sure), "a total that does not match is a warning: the rows wait for review");
+	}
+
+	@Test
+	void aStatementThatIsNotInTheSliceLayoutIsNotTakenForOne() {
+		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.lines("Savings statement\r\nSpends ₹10.00\r\nZepto ₹5.00\r\n20 Oct '26").isEmpty());
+	}
 }

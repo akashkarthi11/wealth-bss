@@ -106,6 +106,13 @@ public class AccountsServiceImple implements IfAccountsService {
 		// Every transaction dated after the latest balance moves the balance shown; the balance itself is never written, so a delete or a dismissal moves it back (rules 13).
 		for (WealthAccountBalanceEntity move : wealthAccountBalanceDao.findMovementsByUser(paginationDto)) {
 			WealthAccountBalanceEntity base = latest.get(move.getAccountId());
+			if (base == null && move.getBalance() != null && move.getBalance().signum() != 0) {
+				// no saved balance yet: the transactions alone give an estimate from zero, with no as-of date
+				base = new WealthAccountBalanceEntity();
+				base.setAccountId(move.getAccountId());
+				base.setBalance(BigDecimal.ZERO);
+				latest.put(move.getAccountId(), base);
+			}
 			if (base != null && move.getBalance() != null && move.getBalance().signum() != 0 && !WealthServiceConstants.BALANCE_PENDING_RECONCILIATION.equals(base.getStatus())) {
 				base.setBalance(base.getBalance().add(move.getBalance()));
 				base.setStatus(WealthServiceConstants.BALANCE_ESTIMATED);

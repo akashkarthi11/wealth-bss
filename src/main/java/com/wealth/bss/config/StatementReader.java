@@ -187,11 +187,106 @@ public final class StatementReader {
 			DateTimeFormatter.ofPattern("dd-MMM-uuuu", Locale.ENGLISH), DateTimeFormatter.ofPattern("dd-MMM-uu", Locale.ENGLISH), DateTimeFormatter.ofPattern("d MMM, uuuu", Locale.ENGLISH),
 			DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH));
 
-	// Every transaction row of the statement, in order. The HDFC card layout is known (sure); any other row that looks like a dated amount is read by the general rule (not sure).
+	// slice credit card layout: a "Statement summary" with Spends, Refunds & repayments and Cashback totals, then sections of "merchant ₹amount" lines, each followed by its date ("20 Oct '26 • UPI"),
+	// sometimes with a one letter avatar line between them. Spends are debits; refunds, repayments and cashback are credits.
+	private static final Pattern SLICE_AMOUNT_LINE = Pattern.compile("^(.+?)\\s*₹\\s*([\\d,]+(?:\\.\\d{1,2})?)$");
+	private static final Pattern SLICE_DATE = Pattern.compile("^(\\d{1,2}) ([A-Za-z]{3}) '(\\d{2})(?:\\s*[•·].*)?$");
+	private static final Pattern SLICE_SECTION = Pattern.compile("^(Spends|Refunds & repayments|Cashback)$");
+	private static final Pattern SLICE_END = Pattern.compile("^(GST details|Glossary|Payment obligations)$");
+	private static final Pattern SLICE_AVATAR = Pattern.compile("^\\S$");
+
+	// The rows of a slice statement, read from its own layout and checked against the totals its summary prints: when the debit rows add up to Spends and the credit rows to Refunds & repayments plus
+	// Cashback the rows are sure, otherwise they are returned not sure. Empty when the text is not this layout.
+	static List<Line> sliceLines(String text) {
+		List<Line> rows = new ArrayList<>();
+		String[] lines = text.split("\\R");
+		Map<String, BigDecimal> printed = new LinkedHashMap<>();
+		boolean summary = false;
+		String section = null;
+		BigDecimal debit = BigDecimal.ZERO;
+		BigDecimal credit = BigDecimal.ZERO;
+		for (int i = 0; i < lines.length; i++) {
+			String line = lines[i].trim();
+			if (line.equals("Statement summary")) {
+				summary = true;
+				continue;
+			}
+			if (SLICE_SECTION.matcher(line).matches()) {
+				section = line;
+				summary = false;
+				continue;
+			}
+			if (SLICE_END.matcher(line).matches()) {
+				section = null;
+				continue;
+			}
+			Matcher amountLine = SLICE_AMOUNT_LINE.matcher(line);
+			if (!amountLine.matches()) {
+				continue;
+			}
+			BigDecimal amount = number(amountLine.group(2));
+			if (summary && amount != null) {
+				printed.putIfAbsent(amountLine.group(1).trim(), amount);
+				continue;
+			}
+			if (section == null || amount == null || amount.signum() <= 0) {
+				continue;
+			}
+			Matcher date = null;
+			for (int j = i + 1; j < Math.min(lines.length, i + 3); j++) {
+				String next = lines[j].trim();
+				if (SLICE_AVATAR.matcher(next).matches()) {
+					continue;
+				}
+				date = SLICE_DATE.matcher(next);
+				break;
+			}
+			if (date == null || !date.matches()) {
+				continue;
+			}
+			String day = sliceDay(date.group(1), date.group(2), date.group(3));
+			if (day == null) {
+				continue;
+			}
+			boolean isDebit = section.equals("Spends");
+			rows.add(new Line(day, null, amountLine.group(1).trim(), amount.setScale(2, RoundingMode.HALF_UP), isDebit, false));
+			if (isDebit) {
+				debit = debit.add(amount);
+			} else {
+				credit = credit.add(amount);
+			}
+		}
+		BigDecimal spends = printed.get("Spends");
+		BigDecimal back = printed.getOrDefault("Refunds & repayments", BigDecimal.ZERO).add(printed.getOrDefault("Cashback", BigDecimal.ZERO));
+		boolean sure = !rows.isEmpty() && spends != null && debit.compareTo(spends) == 0 && credit.compareTo(back) == 0;
+		if (!sure) {
+			return rows;
+		}
+		List<Line> checked = new ArrayList<>();
+		for (Line row : rows) {
+			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true));
+		}
+		return checked;
+	}
+
+	private static String sliceDay(String day, String month, String year) {
+		try {
+			return LocalDate.parse(day + " " + month + " 20" + year, DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH)).toString();
+		} catch (DateTimeParseException e) {
+			return null;
+		}
+	}
+
+	// Every transaction row of the statement, in order. The HDFC card layout is known (sure); the slice layout is read from its sections and checked against its printed totals; any other row that
+	// looks like a dated amount is read by the general rule (not sure).
 	public static List<Line> lines(String text) {
 		List<Line> found = new ArrayList<>();
 		if (text == null) {
 			return found;
+		}
+		List<Line> slice = sliceLines(text);
+		if (!slice.isEmpty()) {
+			return slice;
 		}
 		for (String raw : text.split("\\R")) {
 			Matcher card = HDFC_ROW.matcher(raw);

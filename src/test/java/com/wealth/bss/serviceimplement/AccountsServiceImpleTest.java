@@ -251,6 +251,21 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
+	void anAccountWithNoSavedBalanceStartsFromZeroAndIsEstimatedFromItsTransactions() {
+		when(accounts.findByUser(any())).thenReturn(List.of(account("a1", "Atom", "savings", "INR", "active"), account("a2", "Atom", "savings", "INR", "active")));
+		when(balances.findLatestByUser(any())).thenReturn(List.of());
+		when(balances.findMovementsByUser(any())).thenReturn(List.of(balance("a1", "-250", "move"), balance("a2", "0", "move")));
+
+		AccountsOverviewDto overview = service.overview();
+
+		var byId = overview.getBanks().stream().flatMap(bank -> bank.getAccounts().stream()).collect(java.util.stream.Collectors.toMap(AccountDto::getId, a -> a));
+		assertEquals(0, new BigDecimal("-250").compareTo(byId.get("a1").getBalance()));
+		assertEquals("estimated", byId.get("a1").getBalanceStatus());
+		assertNull(byId.get("a1").getBalanceAsOf());
+		assertNull(byId.get("a2").getBalance(), "no transactions leaves the balance unknown");
+	}
+
+	@Test
 	void overviewIsEmptyForAUserWithNoAccounts() {
 		when(accounts.findByUser(any())).thenReturn(List.of());
 		when(balances.findLatestByUser(any())).thenReturn(List.of());
