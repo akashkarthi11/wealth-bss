@@ -244,4 +244,32 @@ public class StatementReaderTest {
 	void aStatementThatIsNotInTheSliceLayoutIsNotTakenForOne() {
 		org.junit.jupiter.api.Assertions.assertTrue(StatementReader.lines("Savings statement\r\nSpends ₹10.00\r\nZepto ₹5.00\r\n20 Oct '26").isEmpty());
 	}
+
+
+	@Test
+	void aSliceStatementWithCardSpendsAndABankTransferReadsBothAndMarksTheTransfer() {
+		String text = String.join("\r\n", "Credit card statement", "Statement summary", "Spends ₹300.00", "Bank transfers ₹5,000.00", "Interest ₹0.00", "Refunds & repayments ₹50.00", "Cashback ₹0.00", "Total amount due ₹5,250.00",
+				"Spends", "Zepto ₹300", "20 Oct '26 • UPI", "Bank transfers", "To HDFC Bank ••1234 ₹5,000", "12 Oct '26", "Refunds & repayments", "Repayment ₹50", "15 Oct '26", "GST details", "IGST ₹0", "Glossary",
+				"Bank transfers", "Money transferred from your slice credit card cash limit to your bank account ₹1", "5 Oct '26");
+
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(text);
+
+		org.junit.jupiter.api.Assertions.assertEquals(3, rows.size(), "the glossary after the last section is not read");
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().allMatch(StatementReader.Line::sure), "debits 300 + 5,000 and credit 50 add up to the printed totals");
+		StatementReader.Line transfer = rows.stream().filter(r -> r.description().startsWith("To HDFC")).findFirst().orElseThrow();
+		org.junit.jupiter.api.Assertions.assertEquals("transfer", transfer.kind());
+		org.junit.jupiter.api.Assertions.assertTrue(transfer.debit(), "money out of the card");
+		org.junit.jupiter.api.Assertions.assertNull(rows.stream().filter(r -> r.description().equals("Zepto")).findFirst().orElseThrow().kind());
+		org.junit.jupiter.api.Assertions.assertNull(rows.stream().filter(r -> r.description().equals("Repayment")).findFirst().orElseThrow().kind());
+	}
+
+	@Test
+	void aSliceStatementThatPrintsABankTransferTotalButNoRowForItIsNotSure() {
+		String text = String.join("\r\n", "Statement summary", "Spends ₹300.00", "Bank transfers ₹5,000.00", "Refunds & repayments ₹0.00", "Cashback ₹0.00", "Spends", "Zepto ₹300", "20 Oct '26 • UPI", "Glossary");
+
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(text);
+
+		org.junit.jupiter.api.Assertions.assertEquals(1, rows.size());
+		org.junit.jupiter.api.Assertions.assertFalse(rows.get(0).sure(), "the printed transfer total is not covered by any row");
+	}
 }

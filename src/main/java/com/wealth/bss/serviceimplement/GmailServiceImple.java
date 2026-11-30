@@ -346,6 +346,9 @@ public class GmailServiceImple implements IfGmailService {
 			one.put("amount", row.amount().toPlainString());
 			one.put("debit", row.debit());
 			one.put("sure", row.sure());
+			if (row.kind() != null) {
+				one.put("kind", row.kind());
+			}
 			list.add(one);
 		}
 		try {
@@ -395,6 +398,9 @@ public class GmailServiceImple implements IfGmailService {
 			line.setAmount(amount);
 			line.setDebit(Boolean.TRUE.equals(row.get("debit")));
 			line.setSure(Boolean.TRUE.equals(row.get("sure")));
+			if (row.get("kind") instanceof String kind && WealthServiceConstants.TRANSACTION_KINDS.contains(kind)) {
+				line.setKind(kind);
+			}
 			line.setAccountId(accountId);
 			line.setSuspicious(java.time.LocalDate.parse(day).isAfter(java.time.LocalDate.now().plusDays(1)));
 			lines.add(line);

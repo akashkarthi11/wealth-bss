@@ -176,7 +176,12 @@ public final class StatementReader {
 	}
 
 	// One transaction row of a statement. day is yyyy-MM-dd; debit is money out; sure is false when the row was read by the general rule (a bank layout that is not known).
-	public record Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure) {
+	// kind is null for an ordinary row (income or expense follows from the direction) and "transfer" for a bank transfer made from a credit card's cash limit, which is neither income nor spending.
+	public record Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure, String kind) {
+
+		public Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure) {
+			this(day, time, description, amount, debit, sure, null);
+		}
 	}
 
 	// HDFC credit card row: "23/10/2026| 00:00 5% Swiggy ORNGE CB + C 97.15 l": the date and time, the description, "+" for money in (payments, cashback), the rupee sign read as "C".
@@ -191,7 +196,9 @@ public final class StatementReader {
 	// sometimes with a one letter avatar line between them. Spends are debits; refunds, repayments and cashback are credits.
 	private static final Pattern SLICE_AMOUNT_LINE = Pattern.compile("^(.+?)\\s*₹\\s*([\\d,]+(?:\\.\\d{1,2})?)$");
 	private static final Pattern SLICE_DATE = Pattern.compile("^(\\d{1,2}) ([A-Za-z]{3}) '(\\d{2})(?:\\s*[•·].*)?$");
-	private static final Pattern SLICE_SECTION = Pattern.compile("^(Spends|Refunds & repayments|Cashback)$");
+	// The same statement can carry card spends and bank transfers (money moved from the card's cash limit to a bank account), and charges (interest, surcharge, fees) when there are any: all money out of the card.
+	private static final Pattern SLICE_SECTION = Pattern.compile("^(Spends|Bank transfers|Interest|Surcharge|Flat fee|Late fee|Foreclosure charge|Refunds & repayments|Cashback)$");
+	private static final List<String> SLICE_CREDIT_SECTIONS = List.of("Refunds & repayments", "Cashback");
 	private static final Pattern SLICE_END = Pattern.compile("^(GST details|Glossary|Payment obligations)$");
 	private static final Pattern SLICE_AVATAR = Pattern.compile("^\\S$");
 
@@ -218,6 +225,9 @@ public final class StatementReader {
 			}
 			if (SLICE_END.matcher(line).matches()) {
 				section = null;
+				if (line.equals("Glossary")) {
+					break;
+				}
 				continue;
 			}
 			Matcher amountLine = SLICE_AMOUNT_LINE.matcher(line);
@@ -248,23 +258,30 @@ public final class StatementReader {
 			if (day == null) {
 				continue;
 			}
-			boolean isDebit = section.equals("Spends");
-			rows.add(new Line(day, null, amountLine.group(1).trim(), amount.setScale(2, RoundingMode.HALF_UP), isDebit, false));
+			boolean isDebit = !SLICE_CREDIT_SECTIONS.contains(section);
+			rows.add(new Line(day, null, amountLine.group(1).trim(), amount.setScale(2, RoundingMode.HALF_UP), isDebit, false, section.equals("Bank transfers") ? "transfer" : null));
 			if (isDebit) {
 				debit = debit.add(amount);
 			} else {
 				credit = credit.add(amount);
 			}
 		}
-		BigDecimal spends = printed.get("Spends");
-		BigDecimal back = printed.getOrDefault("Refunds & repayments", BigDecimal.ZERO).add(printed.getOrDefault("Cashback", BigDecimal.ZERO));
-		boolean sure = !rows.isEmpty() && spends != null && debit.compareTo(spends) == 0 && credit.compareTo(back) == 0;
+		BigDecimal out = BigDecimal.ZERO;
+		BigDecimal back = BigDecimal.ZERO;
+		for (Map.Entry<String, BigDecimal> total : printed.entrySet()) {
+			if (SLICE_CREDIT_SECTIONS.contains(total.getKey())) {
+				back = back.add(total.getValue());
+			} else if (SLICE_SECTION.matcher(total.getKey()).matches()) {
+				out = out.add(total.getValue());
+			}
+		}
+		boolean sure = !rows.isEmpty() && printed.containsKey("Spends") && debit.compareTo(out) == 0 && credit.compareTo(back) == 0;
 		if (!sure) {
 			return rows;
 		}
 		List<Line> checked = new ArrayList<>();
 		for (Line row : rows) {
-			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true));
+			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true, row.kind()));
 		}
 		return checked;
 	}

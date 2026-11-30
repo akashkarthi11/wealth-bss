@@ -1667,4 +1667,27 @@ class GmailServiceImpleTest {
 		assertEquals("locked", history.get(1).getStatus());
 		assertTrue(history.get(1).getFigures().isEmpty());
 	}
+
+
+	@Test
+	void aRowMarkedAsATransferIsSavedAsATransferAndOtherRowsStayIncomeOrExpense() throws java.io.IOException {
+		var row = readCardStatement(java.util.List.of("25/10/2026| 11:00 SHOP B C 12.50 l"));
+		row.setLines("[{\"day\":\"2026-10-12\",\"time\":null,\"description\":\"To HDFC Bank\",\"amount\":\"5000.00\",\"debit\":true,\"sure\":true,\"kind\":\"transfer\"},"
+				+ "{\"day\":\"2026-10-13\",\"time\":null,\"description\":\"Zepto\",\"amount\":\"290.40\",\"debit\":true,\"sure\":true},"
+				+ "{\"day\":\"2026-10-14\",\"time\":null,\"description\":\"Odd\",\"amount\":\"1.00\",\"debit\":true,\"sure\":true,\"kind\":\"not-a-kind\"}]");
+		java.util.Map<String, String> kinds = new java.util.HashMap<>();
+		when(transactions.insert(any())).thenAnswer(i -> {
+			com.wealth.bss.common.model.entity.WealthTransactionEntity entity = i.getArgument(0);
+			kinds.put(entity.getDescription(), entity.getKind());
+			return entity;
+		});
+		var accept = new com.wealth.common.model.dto.admin.StatementAcceptRequestDto();
+		accept.setId("11111111-1111-1111-1111-111111111111");
+
+		service.statementAccept(accept);
+
+		assertEquals("transfer", kinds.get("To HDFC Bank"));
+		assertEquals("expense", kinds.get("Zepto"));
+		assertEquals("expense", kinds.get("Odd"), "an unknown kind is ignored");
+	}
 }
