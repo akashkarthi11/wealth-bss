@@ -32,6 +32,7 @@ import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.config.NseFilingClient;
+import com.wealth.bss.config.NseFilingClient.Announcement;
 import com.wealth.bss.config.NseFilingClient.Filing;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
@@ -151,6 +152,109 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(3, run.getFailed());
 		assertEquals("5 stocks: 1 statements stored; NSE lists no statement for TATAGOLD; failed: BAD, OTHER, LATE. Collect again to try them again", run.getNote());
 		verify(sources, org.mockito.Mockito.times(1)).saveShared(any(), any());
+	}
+
+	private static Announcement announcement(String category, String text, String url, String filedAt) {
+		return new Announcement("HAL", "Hindustan Aeronautics Limited", category, text, url, filedAt, "106855146", "220.40 KB");
+	}
+
+	@Test
+	void announcementsAreStoredOnceEachAsUnverifiedSharedEvidenceAndRoutineOnesAreLeftOut() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(nse.announcements(eq("HAL"), any(), any())).thenReturn(List.of(
+				announcement("Dividend", "HAL has informed the Exchange about a dividend", "https://nsearchives.nseindia.in/a.pdf", "2026-11-30T10:08:00Z"),
+				announcement("Press Release", "HAL press release", "https://nsearchives.nseindia.in/b.pdf", "2026-11-29T10:08:00Z"),
+				announcement("Trading Window", "closure", "https://nsearchives.nseindia.in/c.pdf", "2026-11-28T10:08:00Z"),
+				announcement("Updates", "intimation of something routine", "https://nsearchives.nseindia.in/d.pdf", "2026-11-27T10:08:00Z"),
+				announcement("Updates", "Receipt of an order worth 500 crore", "https://nsearchives.nseindia.in/e.pdf", "2026-11-26T10:08:00Z"),
+				announcement("Dividend", "already stored", "https://nsearchives.nseindia.in/f.pdf", "2026-11-25T10:08:00Z")));
+		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/f.pdf")).thenReturn(true);
+
+		var run = service.collect();
+
+		assertEquals(3, run.getAnnouncements());
+		assertEquals(0, run.getAnnouncementsFailed());
+		assertEquals("1 stock: 0 statements stored; NSE lists no statement for HAL; 3 new announcements", run.getNote());
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.times(3)).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity first = saved.getAllValues().get(0);
+		assertEquals("corporate_announcement", first.getSourceType());
+		assertEquals("unverified", first.getVerificationStatus());
+		assertEquals("NSE", first.getPublisher());
+		assertEquals("https://nsearchives.nseindia.in/a.pdf", first.getUrl());
+		assertEquals("Hindustan Aeronautics Limited: Dividend", first.getTitle());
+		assertEquals("HAL has informed the Exchange about a dividend", first.getExcerpt());
+		assertEquals(Timestamp.from(Instant.parse("2026-11-30T10:08:00Z")), first.getPublishedAt());
+		JsonNode evidence = new ObjectMapper().readTree(first.getEvidence());
+		assertEquals("Dividend", evidence.path("category").asText());
+		assertEquals("nse-corporate-announcements", evidence.path("source").asText());
+		assertEquals("exchange_listing_text", evidence.path("content_kind").asText());
+		assertEquals("news", saved.getAllValues().get(1).getSourceType());
+		assertEquals("https://nsearchives.nseindia.in/e.pdf", saved.getAllValues().get(2).getUrl());
+	}
+
+	@Test
+	void announcementsAreAskedFromTheNewestStoredDayOrTheLastNinetyDaysTheFirstTime() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BEL")));
+		when(nse.latestFiling(any())).thenReturn(Optional.empty());
+		when(sources.findLatestAnnouncementAt("HAL")).thenReturn(Timestamp.from(Instant.parse("2026-11-20T10:00:00Z")));
+
+		service.collect();
+
+		verify(nse).announcements("HAL", LocalDate.of(2026, 11, 19), LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+		verify(nse).announcements("BEL", LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(90), LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+	}
+
+	@Test
+	void anAnnouncementFailureIsReportedAndDoesNotStopTheStatementsOrTheOtherStocks() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("BAD"), stock("HAL")));
+		when(nse.latestFiling("BAD")).thenReturn(Optional.empty());
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/x.xml")).thenReturn(XBRL);
+		when(nse.announcements(eq("BAD"), any(), any())).thenThrow(new IllegalStateException("NSE refused the request (HTTP 403)"));
+		when(nse.announcements(eq("HAL"), any(), any())).thenReturn(List.of(announcement("Dividend", "d", "https://nsearchives.nseindia.in/a.pdf", "2026-11-30T10:08:00Z")));
+
+		var run = service.collect();
+
+		assertEquals(1, run.getStored());
+		assertEquals(1, run.getAnnouncements());
+		assertEquals(1, run.getAnnouncementsFailed());
+		assertTrue(run.getNote().endsWith("; 1 new announcements; announcements failed for BAD"), run.getNote());
+	}
+
+	@Test
+	void theListShowsHowManyAnnouncementsAreStoredAndTheNewestOne() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BEL")));
+		com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity summary = new com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity();
+		summary.setTicker("HAL");
+		summary.setTotal(12);
+		summary.setNewestAt(Timestamp.from(Instant.parse("2026-11-30T10:08:00Z")));
+		summary.setNewestCategory("Change in Director(s)");
+		when(sources.findAnnouncementSummaries()).thenReturn(List.of(summary));
+
+		EvidenceDto list = service.list();
+
+		assertEquals(12, list.getStatements().get(0).getAnnouncements());
+		assertEquals("Change in Director(s)", list.getStatements().get(0).getNewestAnnouncementCategory());
+		assertEquals(Timestamp.from(Instant.parse("2026-11-30T10:08:00Z")), list.getStatements().get(0).getNewestAnnouncementAt());
+		assertEquals(0, list.getStatements().get(1).getAnnouncements());
+		assertNull(list.getStatements().get(1).getNewestAnnouncementAt());
+	}
+
+	@Test
+	void theRoutineFilterKeepsMaterialCategoriesAndDropsRoutineOnes() {
+		for (String routine : List.of("Trading Window", "Newspaper Publication", "Copy of Newspaper Publication", "Loss of Share Certificates", "Certificate under SEBI (Depositories and Participants) Regulations, 2018",
+				"Disclosure under SEBI Takeover Regulations")) {
+			assertFalse(StockEvidenceServiceImple.keep(announcement(routine, "x", "u", "2026-11-30T10:08:00Z")), routine);
+		}
+		for (String material : List.of("Outcome of Board Meeting", "Dividend", "Credit Rating- Others", "Change in Management", "Record Date", "Press Release")) {
+			assertTrue(StockEvidenceServiceImple.keep(announcement(material, "x", "u", "2026-11-30T10:08:00Z")), material);
+		}
+		assertFalse(StockEvidenceServiceImple.keep(announcement("General Updates", "a routine note", "u", "2026-11-30T10:08:00Z")));
+		assertTrue(StockEvidenceServiceImple.keep(announcement("General Updates", "Acquisition of a subsidiary", "u", "2026-11-30T10:08:00Z")));
+		assertEquals("news", StockEvidenceServiceImple.announcementType(announcement("Analysts/Institutional Investor Meet/Con. Call Updates", "x", "u", "2026-11-30T10:08:00Z")));
+		assertEquals("corporate_announcement", StockEvidenceServiceImple.announcementType(announcement("Dividend", "x", "u", "2026-11-30T10:08:00Z")));
 	}
 
 	@Test

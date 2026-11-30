@@ -3,10 +3,13 @@ package com.wealth.bss.serviceimplement;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -20,9 +23,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
+import com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.config.NseFilingClient;
+import com.wealth.bss.config.NseFilingClient.Announcement;
 import com.wealth.bss.config.NseFilingClient.Filing;
 import com.wealth.bss.config.NseXbrlParser;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -41,6 +46,15 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 	private static final String STATUS_STORED = "stored";
 	private static final String STATUS_NONE = "none";
+	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+	// Routine filings an agent gains nothing from; matched against the NSE category, lower case.
+	private static final List<String> ROUTINE = List.of("trading window", "newspaper publication", "loss of share certificate", "duplicate share certificate", "certificate under sebi (depositories",
+			"takeover regulations", "reg. 74");
+	// NSE files many items under a bare "Updates"; those are kept only when the text names something that moves a stock.
+	private static final List<String> VAGUE = List.of("updates", "general updates");
+	private static final List<String> MATERIAL = List.of("result", "dividend", "acquisition", "order", "rating", "board meeting", "merger", "demerger", "buyback", "fund raising", "default", "fraud",
+			"penalty", "agreement", "capacity", "expansion", "bonus", "split", "outcome");
+	private static final List<String> NEWS = List.of("press release", "analysts/institutional investor meet");
 
 	private final IfRequestContextService requestContextService;
 	private final IfWealthInvestmentDao investmentDao;
@@ -104,9 +118,20 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		for (WealthResearchSourceEntity source : sourceDao.findLatestStatements()) {
 			latest.put(source.getTicker(), source);
 		}
+		Map<String, WealthAnnouncementSummaryEntity> announcements = new HashMap<>();
+		for (WealthAnnouncementSummaryEntity summary : sourceDao.findAnnouncementSummaries()) {
+			announcements.put(summary.getTicker(), summary);
+		}
 		List<EvidenceStatementDto> rows = new ArrayList<>();
 		for (WealthInstrumentEntity instrument : investmentDao.findHeldInstruments()) {
-			rows.add(row(instrument.getSymbol(), latest.get(instrument.getSymbol())));
+			EvidenceStatementDto row = row(instrument.getSymbol(), latest.get(instrument.getSymbol()));
+			WealthAnnouncementSummaryEntity news = announcements.get(instrument.getSymbol());
+			if (news != null) {
+				row.setAnnouncements(news.getTotal());
+				row.setNewestAnnouncementAt(news.getNewestAt());
+				row.setNewestAnnouncementCategory(news.getNewestCategory());
+			}
+			rows.add(row);
 		}
 		EvidenceDto result = new EvidenceDto();
 		result.setRun(status());
@@ -173,8 +198,16 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		publish(result);
 		List<String> failedNames = new ArrayList<>();
 		List<String> noneNames = new ArrayList<>();
+		List<String> announcementFailed = new ArrayList<>();
 		for (WealthInstrumentEntity instrument : todo) {
 			String outcome = one(instrument.getSymbol());
+			int news = announce(instrument.getSymbol());
+			if (news < 0) {
+				result.setAnnouncementsFailed(result.getAnnouncementsFailed() + 1);
+				announcementFailed.add(instrument.getSymbol());
+			} else {
+				result.setAnnouncements(result.getAnnouncements() + news);
+			}
 			switch (outcome) {
 			case "stored" -> result.setStored(result.getStored() + 1);
 			case "skipped" -> result.setSkipped(result.getSkipped() + 1);
@@ -189,14 +222,16 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			}
 			result.setProcessed(result.getProcessed() + 1);
 			publish(result);
-			if (!"skipped".equals(outcome) && !pause()) {
+			if (!pause()) {
 				break;
 			}
 		}
 		result.setNote(result.getStocks() + (result.getStocks() == 1 ? " stock: " : " stocks: ") + result.getStored() + " statements stored"
 				+ (result.getSkipped() > 0 ? ", " + result.getSkipped() + " already up to date" : "")
 				+ (noneNames.isEmpty() ? "" : "; NSE lists no statement for " + names(noneNames))
-				+ (failedNames.isEmpty() ? "" : "; failed: " + names(failedNames) + ". Collect again to try them again"));
+				+ (failedNames.isEmpty() ? "" : "; failed: " + names(failedNames) + ". Collect again to try them again")
+				+ (result.getAnnouncements() > 0 ? "; " + result.getAnnouncements() + " new announcements" : "")
+				+ (announcementFailed.isEmpty() ? "" : "; announcements failed for " + names(announcementFailed)));
 		LOGGER.info("Stock evidence: " + result.getNote());
 		return result;
 	}
@@ -210,6 +245,8 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		copy.setSkipped(result.getSkipped());
 		copy.setNone(result.getNone());
 		copy.setFailed(result.getFailed());
+		copy.setAnnouncements(result.getAnnouncements());
+		copy.setAnnouncementsFailed(result.getAnnouncementsFailed());
 		progress.set(copy);
 	}
 
@@ -255,6 +292,71 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
 			return "failed";
 		}
+	}
+
+	// One stock's announcements: asks NSE from the day of the newest stored one (a day earlier, to be safe), or the last 90 days the first time, and stores each kept item once. Returns the number
+	// newly stored, or -1 when NSE could not be asked.
+	private int announce(String symbol) {
+		try {
+			LocalDate today = LocalDate.now(IST);
+			Timestamp newest = sourceDao.findLatestAnnouncementAt(symbol);
+			LocalDate from = newest == null ? today.minusDays(WealthServiceConstants.ANNOUNCEMENT_FIRST_DAYS) : newest.toInstant().atZone(IST).toLocalDate().minusDays(1);
+			int added = 0;
+			for (Announcement item : nse.announcements(symbol, from, today)) {
+				if (!keep(item) || sourceDao.existsShared(symbol, item.fileUrl())) {
+					continue;
+				}
+				sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, announcementSource(symbol, item));
+				added++;
+			}
+			return added;
+		} catch (IllegalStateException | IllegalArgumentException e) {
+			LOGGER.warn("Announcements could not be collected: " + e.getMessage());
+			return -1;
+		}
+	}
+
+	// false for the routine filings (trading window, newspaper copies, share-certificate notices) and for a vague "Updates" item whose text names nothing material.
+	static boolean keep(Announcement item) {
+		String category = item.category().toLowerCase(Locale.ROOT);
+		if (ROUTINE.stream().anyMatch(category::contains)) {
+			return false;
+		}
+		if (VAGUE.contains(category.trim())) {
+			String text = item.text().toLowerCase(Locale.ROOT);
+			return MATERIAL.stream().anyMatch(text::contains);
+		}
+		return true;
+	}
+
+	static String announcementType(Announcement item) {
+		String category = item.category().toLowerCase(Locale.ROOT);
+		return NEWS.stream().anyMatch(category::contains) ? WealthServiceConstants.SOURCE_TYPE_NEWS : WealthServiceConstants.SOURCE_TYPE_ANNOUNCEMENT;
+	}
+
+	private static WealthResearchSourceEntity announcementSource(String symbol, Announcement item) {
+		ObjectNode evidence = MAPPER.createObjectNode();
+		evidence.put("category", item.category());
+		evidence.put("nse_symbol", symbol);
+		evidence.put("company", item.company());
+		evidence.put("nse_seq_id", item.sequenceId());
+		evidence.put("file_size", item.fileSize());
+		evidence.put("filed_at", item.filedAt());
+		evidence.put("source", "nse-corporate-announcements");
+		evidence.put("content_kind", "exchange_listing_text");
+		evidence.put("note", "The one-line listing NSE gives for the filing. The filed document was not read.");
+		String title = (item.company().isBlank() ? symbol : item.company()) + ": " + (item.category().isBlank() ? "Announcement" : item.category());
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(announcementType(item));
+		row.setTitle(title.length() > 500 ? title.substring(0, 500) : title);
+		row.setUrl(item.fileUrl());
+		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
+		row.setPublishedAt(Timestamp.from(Instant.parse(item.filedAt())));
+		row.setExcerpt(item.text().isBlank() ? item.category() : item.text());
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_UNVERIFIED);
+		return row;
 	}
 
 	private static WealthResearchSourceEntity source(String symbol, Filing filing, NseXbrlParser.Statement statement) {

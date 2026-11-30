@@ -438,6 +438,10 @@ public final class WealthServiceConstants {
 	public static final String SOURCE_TYPE_STATEMENT = "financial_statement";
 	public static final String SOURCE_PUBLISHER_NSE = "NSE";
 	public static final String SOURCE_VERIFIED = "verified";
+	public static final String SOURCE_UNVERIFIED = "unverified";
+	public static final String SOURCE_TYPE_ANNOUNCEMENT = "corporate_announcement";
+	public static final String SOURCE_TYPE_NEWS = "news";
+	public static final int ANNOUNCEMENT_FIRST_DAYS = 90;
 	public static final String BROKER_HISTORY = "/history";
 	public static final String BROKER_HISTORY_STATUS = "/history-status";
 	public static final int BROKER_HISTORY_DAYS = 420;

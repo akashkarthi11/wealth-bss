@@ -601,6 +601,12 @@ public final class QueryConstants {
 	public static final String FIND_LATEST_STATEMENTS = "SELECT DISTINCT ON (S.TICKER) S.ID, S.TICKER, S.SOURCE_TYPE, S.TITLE, S.URL, S.PUBLISHER, S.PUBLISHED_AT, S.RETRIEVED_AT, S.EXCERPT, "
 			+ "CAST(S.EVIDENCE AS TEXT) AS EVIDENCE, S.VERIFICATION_STATUS FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES S WHERE S.RUN_ID IS NULL AND S.SOURCE_TYPE = 'financial_statement' "
 			+ "AND S.PUBLISHER = 'NSE' ORDER BY S.TICKER, S.EVIDENCE->>'reporting_period_end' DESC NULLS LAST, S.PUBLISHED_AT DESC NULLS LAST";
+	// the newest announcement or news item NSE listed for a ticker, and per ticker how many are stored, the newest one's time and category
+	public static final String FIND_LATEST_ANNOUNCEMENT_AT = "SELECT MAX(PUBLISHED_AT) FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES WHERE RUN_ID IS NULL AND TICKER = ? AND PUBLISHER = 'NSE' "
+			+ "AND SOURCE_TYPE IN ('corporate_announcement', 'news')";
+	public static final String FIND_ANNOUNCEMENT_SUMMARIES = "SELECT S.TICKER, COUNT(*) AS TOTAL, MAX(S.PUBLISHED_AT) AS NEWEST_AT, "
+			+ "(ARRAY_AGG(S.EVIDENCE->>'category' ORDER BY S.PUBLISHED_AT DESC NULLS LAST))[1] AS NEWEST_CATEGORY FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES S "
+			+ "WHERE S.RUN_ID IS NULL AND S.PUBLISHER = 'NSE' AND S.SOURCE_TYPE IN ('corporate_announcement', 'news') GROUP BY S.TICKER";
 
 	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone.
 	public static final String FIND_HELD_INSTRUMENTS = "SELECT DISTINCT I.ID, I.SYMBOL, I.EXCHANGE FROM WEALTH_INSTRUMENTS I WHERE I.ASSET_CLASS = 'indian_equity' AND "

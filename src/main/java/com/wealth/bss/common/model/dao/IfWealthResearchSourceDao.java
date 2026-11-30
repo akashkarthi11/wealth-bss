@@ -1,7 +1,9 @@
 package com.wealth.bss.common.model.dao;
 
+import java.sql.Timestamp;
 import java.util.List;
 
+import com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 
 public interface IfWealthResearchSourceDao {
@@ -14,4 +16,10 @@ public interface IfWealthResearchSourceDao {
 
 	// The newest stored financial statement filed with NSE for each ticker (the latest reporting period), by ticker.
 	List<WealthResearchSourceEntity> findLatestStatements();
+
+	// When the newest NSE announcement or news item stored for the ticker was filed; null when none is stored.
+	Timestamp findLatestAnnouncementAt(String ticker);
+
+	// Per ticker: how many NSE announcements and news items are stored, and the newest one's time and category.
+	List<WealthAnnouncementSummaryEntity> findAnnouncementSummaries();
 }

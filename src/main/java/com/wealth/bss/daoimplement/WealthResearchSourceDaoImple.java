@@ -1,5 +1,6 @@
 package com.wealth.bss.daoimplement;
 
+import java.sql.Timestamp;
 import java.util.List;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
@@ -8,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
+import com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.QueryConstants;
@@ -44,5 +46,15 @@ public class WealthResearchSourceDaoImple extends WealthBaseDaoImple implements 
 	@Override
 	public List<WealthResearchSourceEntity> findLatestStatements() {
 		return jdbcTemplate.query(QueryConstants.FIND_LATEST_STATEMENTS, new BeanPropertyRowMapper<>(WealthResearchSourceEntity.class));
+	}
+
+	@Override
+	public Timestamp findLatestAnnouncementAt(String ticker) {
+		return jdbcTemplate.queryForObject(QueryConstants.FIND_LATEST_ANNOUNCEMENT_AT, Timestamp.class, ticker);
+	}
+
+	@Override
+	public List<WealthAnnouncementSummaryEntity> findAnnouncementSummaries() {
+		return jdbcTemplate.query(QueryConstants.FIND_ANNOUNCEMENT_SUMMARIES, new BeanPropertyRowMapper<>(WealthAnnouncementSummaryEntity.class));
 	}
 }

@@ -36,12 +36,15 @@ public class NseFilingClient {
 	private static final KarthiLogger LOGGER = new KarthiLogger(NseFilingClient.class);
 	private static final String PROVIDER = "nse-filings";
 	private static final String INDEX = "https://www.nseindia.com/api/integrated-filing-results";
+	private static final String ANNOUNCEMENTS = "https://www.nseindia.com/api/corporate-announcements";
 	private static final String FILING_TYPE = "Integrated Filing- Financials";
 	private static final String AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 	private static final String REFERER = "https://www.nseindia.com/companies-listing/corporate-integrated-filing";
 	private static final Set<String> HOSTS = Set.of("nsearchives.nseindia.com", "nsearchives.nseindia.in", "www.nseindia.com", "www.nseindia.in");
 	private static final int SECONDS = 20;
 	private static final int XBRL_MAX_BYTES = 5 * 1024 * 1024;
+	private static final int ANNOUNCEMENTS_MAX_BYTES = 2 * 1024 * 1024;
+	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd-MM-uuuu", Locale.ENGLISH);
 	private static final DateTimeFormatter QUARTER_END = DateTimeFormatter.ofPattern("d-MMM-uuuu", Locale.ENGLISH);
 	private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("d-MMM-uuuu HH:mm:ss", Locale.ENGLISH);
 	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
@@ -51,10 +54,15 @@ public class NseFilingClient {
 			String revisionRemark) {
 	}
 
+	// One announcement NSE lists for a company: category (NSE's "desc"), the one-line text, the filed document, when it was filed (ISO instant) and NSE's own id.
+	public record Announcement(String symbol, String company, String category, String text, String fileUrl, String filedAt, String sequenceId, String fileSize) {
+	}
+
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final IfApiUsageService usage;
 	private final String indexAddress;
+	private final String announcementsAddress;
 	private final Predicate<URI> allowed;
 
 	public NseFilingClient() {
@@ -67,8 +75,13 @@ public class NseFilingClient {
 	}
 
 	NseFilingClient(IfApiUsageService usage, String indexAddress, Predicate<URI> allowed) {
+		this(usage, indexAddress, ANNOUNCEMENTS, allowed);
+	}
+
+	NseFilingClient(IfApiUsageService usage, String indexAddress, String announcementsAddress, Predicate<URI> allowed) {
 		this.usage = usage;
 		this.indexAddress = indexAddress;
+		this.announcementsAddress = announcementsAddress;
 		this.allowed = allowed;
 	}
 
@@ -102,6 +115,38 @@ public class NseFilingClient {
 		}
 		return candidates.stream().max(Comparator.comparing(Filing::periodEnd).thenComparing(f -> "consolidated".equalsIgnoreCase(f.consolidated()) ? 1 : 0)
 				.thenComparing(f -> f.filedAt() == null ? "" : f.filedAt()));
+	}
+
+	// What NSE lists for the symbol between two days (both included), newest first, with only the rows that name this symbol and carry a date and an NSE-hosted document. An empty list for a fund or a
+	// quiet company; IllegalStateException when NSE cannot be reached, answers over 2 MB, or answers with another shape than a list.
+	public List<Announcement> announcements(String symbol, LocalDate from, LocalDate to) {
+		String query = "?index=equities&symbol=" + enc(symbol) + "&from_date=" + DAY.format(from) + "&to_date=" + DAY.format(to);
+		String body = text(announcementsAddress + query, "announcements", "application/json, text/plain, */*");
+		if (body.length() > ANNOUNCEMENTS_MAX_BYTES) {
+			throw new IllegalStateException("NSE's announcements answer is over the 2 MB safety limit");
+		}
+		JsonNode rows;
+		try {
+			rows = mapper.readTree(body);
+		} catch (IOException e) {
+			throw new IllegalStateException("NSE did not answer with JSON");
+		}
+		if (!rows.isArray()) {
+			throw new IllegalStateException("NSE answered with another shape than expected (no list)");
+		}
+		List<Announcement> found = new ArrayList<>();
+		Set<String> seen = new java.util.HashSet<>();
+		for (JsonNode row : rows) {
+			String file = row.path("attchmntFile").asText("").trim();
+			String filed = stamp(row.path("an_dt").asText(""));
+			if (!symbol.equalsIgnoreCase(row.path("symbol").asText("").trim()) || filed == null || file.isEmpty() || !allowed.test(safeUri(file)) || !seen.add(file)) {
+				continue;
+			}
+			found.add(new Announcement(symbol.toUpperCase(Locale.ROOT), row.path("sm_name").asText("").trim(), row.path("desc").asText("").trim(), cleanText(row.path("attchmntText").asText("")), file, filed,
+					row.path("seq_id").asText(""), row.path("attFileSize").asText("")));
+		}
+		found.sort(Comparator.comparing(Announcement::filedAt).reversed());
+		return found;
 	}
 
 	// The text of an XBRL document NSE filed; IllegalStateException when the address is not an NSE https address, NSE refuses, or the document is over 5 MB.
@@ -193,6 +238,20 @@ public class NseFilingClient {
 		} catch (DateTimeParseException e) {
 			return null;
 		}
+	}
+
+	private static URI safeUri(String address) {
+		try {
+			return URI.create(address);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	// Plain text only: markup removed, white space collapsed, at most 1,800 characters.
+	static String cleanText(String text) {
+		String plain = text == null ? "" : text.replaceAll("<[^>]*>", " ").replaceAll("\\s+", " ").trim();
+		return plain.length() > 1800 ? plain.substring(0, 1800) : plain;
 	}
 
 	private static String firstNonBlank(String a, String b) {

@@ -35,6 +35,8 @@ class NseFilingClientTest {
 	private volatile String indexAnswer = "{\"data\":[]}";
 	private volatile int indexCode = 200;
 	private volatile String xbrlAnswer = "<xbrl/>";
+	private final AtomicReference<String> annQuery = new AtomicReference<>();
+	private volatile String annAnswer = "[]";
 	private IfApiUsageService usage;
 	private NseFilingClient client;
 
@@ -54,10 +56,19 @@ class NseFilingClientTest {
 			reply(exchange, indexCode, indexAnswer);
 		});
 		server.createContext("/xbrl", exchange -> reply(exchange, 200, xbrlAnswer));
+		server.createContext("/old/api/corporate-announcements", exchange -> {
+			exchange.getResponseHeaders().add("Location", base + "/new/api/corporate-announcements?" + exchange.getRequestURI().getRawQuery());
+			exchange.sendResponseHeaders(301, -1);
+			exchange.close();
+		});
+		server.createContext("/new/api/corporate-announcements", exchange -> {
+			annQuery.set(exchange.getRequestURI().getRawQuery());
+			reply(exchange, 200, annAnswer);
+		});
 		server.start();
 		base = "http://127.0.0.1:" + server.getAddress().getPort();
 		usage = mock(IfApiUsageService.class);
-		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", uri -> uri != null && "127.0.0.1".equals(uri.getHost()));
+		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", base + "/old/api/corporate-announcements", uri -> uri != null && "127.0.0.1".equals(uri.getHost()));
 	}
 
 	@AfterEach
@@ -97,6 +108,54 @@ class NseFilingClientTest {
 		assertTrue(query.get().contains("symbol=hal") && query.get().contains("type=Integrated%20Filing-%20Financials") && query.get().contains("index=equities"), query.get());
 		assertEquals("https://www.nseindia.com/companies-listing/corporate-integrated-filing", referer.get());
 		assertTrue(agent.get().startsWith("Mozilla/5.0"));
+	}
+
+	private String note(String symbol, String desc, String text, String filed, String file, String seq) {
+		return "{\"symbol\":\"" + symbol + "\",\"sm_name\":\"Hindustan Aeronautics Limited\",\"desc\":\"" + desc + "\",\"attchmntText\":\"" + text + "\",\"an_dt\":\"" + filed + "\",\"attchmntFile\":\"" + file
+				+ "\",\"attFileSize\":\"220.40 KB\",\"seq_id\":\"" + seq + "\"}";
+	}
+
+	@Test
+	void announcementsAreAskedForTheSymbolAndDaysFollowingNsesRedirectAndComeBackNewestFirstWithIstTimes() {
+		annAnswer = "[" + note("HAL", "Dividend", "HAL has informed the Exchange about a dividend", "11-Nov-2026 15:33:11", base + "/xbrl/a.pdf", "1") + ","
+				+ note("HAL", "Change in Director(s)", "<b>Change</b>   in directors", "30-Nov-2026 15:38:00", base + "/xbrl/b.pdf", "2") + "]";
+
+		var found = client.announcements("hal", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2026, 11, 30));
+
+		assertEquals(2, found.size());
+		assertEquals("Change in Director(s)", found.get(0).category());
+		assertEquals("2026-11-30T10:08:00Z", found.get(0).filedAt(), "15:38 Indian time");
+		assertEquals("Change in directors", found.get(0).text(), "markup removed, spaces collapsed");
+		assertEquals("HAL", found.get(0).symbol());
+		assertEquals("Hindustan Aeronautics Limited", found.get(0).company());
+		assertEquals("Dividend", found.get(1).category());
+		assertTrue(annQuery.get().contains("symbol=hal") && annQuery.get().contains("from_date=01-10-2026") && annQuery.get().contains("to_date=30-11-2026") && annQuery.get().contains("index=equities"), annQuery.get());
+	}
+
+	@Test
+	void announcementRowsOfAnotherSymbolWithoutADateOrAnNseDocumentOrRepeatedAreLeftOut() {
+		annAnswer = "[" + note("BEL", "Dividend", "x", "11-Nov-2026 15:33:11", base + "/xbrl/bel.pdf", "1") + ","
+				+ note("HAL", "Dividend", "x", "not a date", base + "/xbrl/nodate.pdf", "2") + ","
+				+ note("HAL", "Dividend", "x", "11-Nov-2026 15:33:11", "https://evil.example.com/x.pdf", "3") + ","
+				+ note("HAL", "Dividend", "x", "11-Nov-2026 15:33:11", "", "4") + ","
+				+ note("HAL", "Dividend", "kept", "11-Nov-2026 15:33:11", base + "/xbrl/ok.pdf", "5") + ","
+				+ note("HAL", "Dividend", "again", "11-Nov-2026 15:33:11", base + "/xbrl/ok.pdf", "6") + "]";
+
+		var found = client.announcements("HAL", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2026, 11, 30));
+
+		assertEquals(1, found.size());
+		assertEquals("kept", found.get(0).text());
+	}
+
+	@Test
+	void anEmptyAnnouncementListIsFineAndAnotherShapeOrAnAnswerOverTwoMegabytesFails() {
+		assertTrue(client.announcements("TATAGOLD", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2026, 11, 30)).isEmpty());
+
+		annAnswer = "{\"error\":\"blocked\"}";
+		assertThrows(IllegalStateException.class, () -> client.announcements("HAL", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2026, 11, 30)));
+
+		annAnswer = "[" + "x".repeat(2 * 1024 * 1024 + 1) + "]";
+		assertThrows(IllegalStateException.class, () -> client.announcements("HAL", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2026, 11, 30)));
 	}
 
 	@Test
