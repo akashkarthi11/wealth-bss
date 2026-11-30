@@ -1,3 +1,5 @@
+# Deploys the BSS jar to the BSS server (systemd service wealth-bss on 10.0.1.54:8081) over SSH, the same way the BFF deploys.
+# Needs the ORACLE_HOST, ORACLE_USER, ORACLE_SSH_KEY and ORACLE_HOST_FINGERPRINT secrets. The server keeps its own settings in /etc/wealth/bss.env.
 name: Deploy BSS to Oracle VM
 
 on:
@@ -7,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 concurrency:
   group: deploy-bss
@@ -28,70 +29,59 @@ jobs:
             echo "::error::ORACLE_HOST_FINGERPRINT does not match the verified ECDSA host key."
             exit 1
           fi
-      - name: Deploy BSS (waits for the image that CI publishes)
-        uses: appleboy/ssh-action@v1.2.2
-        env:
-          IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
-          REGISTRY_USER: ${{ github.actor }}
-          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SPRING_PROFILES_ACTIVE: dev
-          WEALTH_JDBC_URL: ${{ secrets.WEALTH_JDBC_URL }}
-          WEALTH_DB_USERNAME: ${{ secrets.WEALTH_DB_USERNAME }}
-          WEALTH_DB_PASSWORD: ${{ secrets.WEALTH_DB_PASSWORD }}
-          REDIS_URL: ${{ secrets.REDIS_URL }}
-          WEALTH_SESSION_SECRET: ${{ secrets.WEALTH_SESSION_SECRET }}
-          WEALTH_ACCESS_KEY: ${{ secrets.WEALTH_ACCESS_KEY }}
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          host: ${{ secrets.ORACLE_HOST }}
-          username: ${{ secrets.ORACLE_USER }}
-          key: ${{ secrets.ORACLE_SSH_KEY }}
-          fingerprint: ${{ secrets.ORACLE_HOST_FINGERPRINT }}
-          command_timeout: 25m
-          envs: IMAGE,REGISTRY_USER,REGISTRY_TOKEN,SPRING_PROFILES_ACTIVE,WEALTH_JDBC_URL,WEALTH_DB_USERNAME,WEALTH_DB_PASSWORD,REDIS_URL,WEALTH_SESSION_SECRET,WEALTH_ACCESS_KEY
-          script: |
-            set -u
-            test -n "$WEALTH_JDBC_URL" || { echo "Missing WEALTH_JDBC_URL secret"; exit 1; }
-            test -n "$WEALTH_DB_USERNAME" || { echo "Missing WEALTH_DB_USERNAME secret"; exit 1; }
-            test -n "$WEALTH_DB_PASSWORD" || { echo "Missing WEALTH_DB_PASSWORD secret"; exit 1; }
-            test -n "$REDIS_URL" || { echo "Missing REDIS_URL secret"; exit 1; }
-            test -n "$WEALTH_SESSION_SECRET" || { echo "Missing WEALTH_SESSION_SECRET secret"; exit 1; }
-            test -n "$WEALTH_ACCESS_KEY" || { echo "Missing WEALTH_ACCESS_KEY secret"; exit 1; }
-            echo "$REGISTRY_TOKEN" | sudo docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
-            # The image exists only after CI build and tests pass; wait up to 15 min for it.
-            pulled=0
-            for i in $(seq 1 30); do
-              if sudo docker pull "$IMAGE"; then pulled=1; break; fi
-              echo "image not published yet ($i/30), waiting 30s"; sleep 30
-            done
-            [ "$pulled" = 1 ] || { echo "Image $IMAGE never appeared; CI probably failed. Nothing changed."; exit 1; }
-            PREV="$(sudo docker inspect wealth-bss --format '{{.Config.Image}}' 2>/dev/null || true)"
-            sudo docker rm -f wealth-bss 2>/dev/null || true
-            run_bss() {
-              sudo docker run -d --name wealth-bss --restart unless-stopped --memory=400m --cpus=0.7 \
-                -e SPRING_PROFILES_ACTIVE="$SPRING_PROFILES_ACTIVE" \
-                -e SERVER_PORT=8080 \
-                -p 127.0.0.1:8081:8080 \
-                -p 10.0.1.54:8081:8080 \
-                -v /etc/wealth/jwt-private.pem:/etc/wealth/jwt-private.pem:ro \
-                -v /etc/wealth/aiven-ca.pem:/etc/wealth/aiven-ca.pem:ro \
-                -e JWT_PRIVATE_KEY_PATH=/etc/wealth/jwt-private.pem \
-                --env-file /etc/wealth/bss-config.env \
-                -e JAVA_TOOL_OPTIONS="-Xms128m -Xmx256m" \
-                -e WEALTH_JDBC_URL="$WEALTH_JDBC_URL" \
-                -e WEALTH_DB_USERNAME="$WEALTH_DB_USERNAME" \
-                -e WEALTH_DB_PASSWORD="$WEALTH_DB_PASSWORD" \
-                -e SPRING_DATA_REDIS_URL="$REDIS_URL" \
-                -e WEALTH_SESSION_SECRET="$WEALTH_SESSION_SECRET" \
-                -e WEALTH_ACCESS_KEY="$WEALTH_ACCESS_KEY" \
-                "$1"
-            }
-            run_bss "$IMAGE"
-            for i in $(seq 1 60); do
-              [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/actuator/health)" = 200 ] && { echo "wealth-bss is UP on 8081 with $IMAGE"; exit 0; }
-              sleep 5
-            done
-            echo "Health check failed."
-            sudo docker logs --tail 30 wealth-bss 2>&1 | grep -viE 'password|secret|token' || true
-            sudo docker rm -f wealth-bss 2>/dev/null || true
-            if [ -n "$PREV" ]; then echo "Rolling back to $PREV"; run_bss "$PREV"; fi
-            exit 1
+          repository: akashkarthi11/wealth-common
+          ref: development
+          path: wealth-common
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Install shared library from source
+        run: mvn -B -f wealth-common/pom.xml install -DskipTests
+      - name: Build and test (deploy stops here if tests fail)
+        run: mvn -B clean verify
+      - name: Prepare SSH (the host key must match the verified fingerprint)
+        env:
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -t ecdsa "$SSH_HOST" > ~/.ssh/known_hosts
+          ssh-keygen -lf ~/.ssh/known_hosts | grep -q 'SHA256:D4qwc2obm5GrMxueJhxpoE0fmDmdYDUnXPwAzmpispQ' || { echo "::error::The server host key does not match the verified fingerprint."; exit 1; }
+      - name: Upload jar
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            target/wealth-bss-0.1.0-SNAPSHOT.jar "$SSH_USER@$SSH_HOST:/tmp/bss.new.jar"
+      - name: Install, restart and verify
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes "$SSH_USER@$SSH_HOST" 'bash -s' <<'REMOTE'
+          set -u
+          JAR=/opt/wealth/bss.jar
+          sudo cp -p "$JAR" "$JAR.prev"
+          sudo install -o wealth -g wealth -m 644 /tmp/bss.new.jar "$JAR"
+          sudo rm -f /tmp/bss.new.jar
+          sudo systemctl restart wealth-bss
+          for i in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -w '%{http_code}' http://10.0.1.54:8081/actuator/health)" = 200 ] && { echo "wealth-bss is UP on 8081"; exit 0; }
+            sleep 3
+          done
+          echo "health check failed, rolling back"
+          sudo cp -p "$JAR.prev" "$JAR"
+          sudo systemctl restart wealth-bss
+          exit 1
+          REMOTE
+      - name: Remove SSH material
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts

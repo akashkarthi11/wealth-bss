@@ -12,8 +12,8 @@ The old Node app in `wealth/` has its own `rules.md` (ledger, balances, interest
 - Browser → wealth-ui server → BFF → BSS → Neon Postgres and Redis. No step is skipped.
 - Only wealth-ui talks to the BFF. Only the BFF talks to the BSS. Only the BSS talks to the database and Redis.
 - The BSS address lives only in the BFF setting `WEALTH_BSS_BASE_URL`. It is never set in Vercel or the browser.
-- The BSS runs in Docker on `140.245.200.17`, port 8081, bound to that server only. Its public address is the Cloudflare tunnel `https://speeds-unto-portland-experienced.trycloudflare.com`, which is `140.245.200.17:8081`. The BFF uses that address (`WEALTH_BSS_BASE_URL`). Never use `localhost:18081` on the BFF server: that old local BSS is stopped and disabled.
-- A quick tunnel gets a new address when it restarts. If it changes, update `WEALTH_BSS_BASE_URL` in `/etc/wealth/bff.env`, update this rule, and restart the BFF (with approval).
+- The BSS runs as a systemd service `wealth-bss` (a Java jar, like the BFF) on `140.245.200.17`, bound to its private address `10.0.1.54:8081`. Nothing else runs on that server: no Docker, Caddy or tunnel. The BFF calls it directly (`WEALTH_BSS_BASE_URL=http://10.0.1.54:8081` in `/etc/wealth/bff.env`). Never use `localhost:18081` on the BFF server: that old local BSS is stopped and disabled.
+- The BSS settings live in `/etc/wealth/bss.env` on that server (root only, never printed), so a deploy carries no secrets. The jar is `/opt/wealth/bss.jar` (the last one is `bss.jar.prev`); logs: `journalctl -u wealth-bss`.
 - The BFF address lives only in the server-side Vercel variable `WEALTH_BFF_URL`. The browser never sees it or the JWT.
 
 ### 2. Never invent
@@ -135,4 +135,4 @@ Owner rule, 2026-11-29. It replaces "a transaction never changes a balance" for 
 - Only one BSS instance runs scheduled jobs. Interest is written only by the nightly job, never from screenshots or other routes.
 - Provider keys stay server-side. Do not expose them or return them in responses.
 - Request cache keys and TTLs stay the same as the Node app while both serve traffic.
-- A push to `development` builds and tests the image, then deploys it to the Docker host over SSH. Check `/actuator/health` (db and redis UP) after it.
+- A push to `development` builds and tests the jar, copies it to the server, restarts `wealth-bss` and checks `http://10.0.1.54:8081/actuator/health` (db and redis UP); a failed check puts the previous jar back.
