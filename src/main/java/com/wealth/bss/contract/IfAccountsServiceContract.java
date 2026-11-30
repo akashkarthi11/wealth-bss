@@ -15,6 +15,8 @@ import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
+import com.wealth.common.model.dto.account.AccountBillingRequestDto;
+import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.FdTermsRequestDto;
 import com.wealth.common.model.dto.account.AccountDetailDto;
 import com.wealth.common.model.dto.account.AccountDto;
@@ -40,6 +42,12 @@ public interface IfAccountsServiceContract {
 
 	@PostMapping(WealthServiceConstants.ACCOUNTS_FD_TERMS_UPDATE)
 	ResponseEntity<ApiResponse<AccountDto, Void>> updateFdTerms(@RequestBody FdTermsRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ACCOUNTS_BILLING_UPDATE)
+	ResponseEntity<ApiResponse<AccountDto, Void>> updateBilling(@RequestBody AccountBillingRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ACCOUNTS_CARD_UPDATE)
+	ResponseEntity<ApiResponse<AccountDto, Void>> updateCard(@RequestBody AccountCardRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ACCOUNTS_DETAIL)
 	ResponseEntity<ApiResponse<AccountDetailDto, Void>> detail(@RequestBody IdRequestDto request) throws KarthiException;

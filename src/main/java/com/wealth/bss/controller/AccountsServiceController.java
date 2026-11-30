@@ -17,6 +17,8 @@ import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
+import com.wealth.common.model.dto.account.AccountBillingRequestDto;
+import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.FdTermsRequestDto;
 import com.wealth.common.model.dto.account.AccountDetailDto;
 import com.wealth.common.model.dto.account.AccountDto;
@@ -65,6 +67,18 @@ public class AccountsServiceController implements IfAccountsServiceContract {
 	public ResponseEntity<ApiResponse<AccountDto, Void>> updateFdTerms(FdTermsRequestDto request) throws KarthiException {
 		LOGGER.info("Entering updateFdTerms");
 		return responseTemplate.apires(accountsService.updateFdTerms(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AccountDto, Void>> updateBilling(AccountBillingRequestDto request) throws KarthiException {
+		LOGGER.info("Entering updateBilling");
+		return responseTemplate.apires(accountsService.updateBilling(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AccountDto, Void>> updateCard(AccountCardRequestDto request) throws KarthiException {
+		LOGGER.info("Entering updateCard");
+		return responseTemplate.apires(accountsService.updateCard(request), BaseError.Success);
 	}
 
 	@Override

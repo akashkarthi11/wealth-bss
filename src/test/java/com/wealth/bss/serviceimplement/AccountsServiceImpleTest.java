@@ -623,4 +623,137 @@ class AccountsServiceImpleTest {
 		terms.setPrincipal(BigDecimal.ZERO);
 		assertEquals(BaseError.FD_TERMS_INVALID, assertThrows(KarthiException.class, () -> service.updateFdTerms(request)).getMessage());
 	}
+
+	private static final String CARD_ID = "11111111-1111-1111-1111-111111111111";
+
+	private com.wealth.common.model.dto.account.AccountBillingRequestDto billing(Integer bill, Integer due) {
+		com.wealth.common.model.dto.account.AccountBillingRequestDto r = new com.wealth.common.model.dto.account.AccountBillingRequestDto();
+		r.setAccountId(CARD_ID);
+		r.setBillDay(bill);
+		r.setDueDay(due);
+		return r;
+	}
+
+	@Test
+	void aCardSavesItsBillDayAndDueDayForTheOwnerAndTheCacheIsDropped() {
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "HDFC", "card", "INR", "active"));
+		WealthAccountEntity saved = account(CARD_ID, "HDFC", "card", "INR", "active");
+		saved.setBillDay(5);
+		saved.setDueDay(25);
+		when(accounts.updateBilling(any())).thenReturn(saved);
+
+		AccountDto dto = service.updateBilling(billing(5, 25));
+
+		verify(accounts).updateBilling(org.mockito.ArgumentMatchers.argThat(e -> USER_ID.equals(e.getUserId()) && CARD_ID.equals(e.getId()) && Integer.valueOf(5).equals(e.getBillDay()) && Integer.valueOf(25).equals(e.getDueDay())));
+		verify(nexus).evict("accounts-overview", USER_ID);
+		assertEquals(5, dto.getBillDay());
+		assertEquals(25, dto.getDueDay());
+		org.junit.jupiter.api.Assertions.assertNotNull(dto.getNextBillOn());
+		org.junit.jupiter.api.Assertions.assertNotNull(dto.getNextDueOn());
+	}
+
+	@Test
+	void aDayCanBeClearedAndAnyRoleMayDoItOnItsOwnCard() {
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "HDFC", "card", "INR", "active"));
+		when(accounts.updateBilling(any())).thenReturn(account(CARD_ID, "HDFC", "card", "INR", "active"));
+
+		service.updateBilling(billing(null, null));
+
+		verify(accounts).updateBilling(org.mockito.ArgumentMatchers.argThat(e -> e.getBillDay() == null && e.getDueDay() == null));
+		org.mockito.Mockito.verify(context, org.mockito.Mockito.never()).requireAdmin();
+	}
+
+	@Test
+	void billingIsRefusedForANonCardInvalidDaysAndAnotherUsersAccount() {
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "HDFC", "savings", "INR", "active"));
+		assertEquals(BaseError.ACCOUNT_BILLING_INVALID, assertThrows(KarthiException.class, () -> service.updateBilling(billing(5, 25))).getMessage());
+		assertEquals(BaseError.ACCOUNT_BILLING_INVALID, assertThrows(KarthiException.class, () -> service.updateBilling(billing(0, 25))).getMessage());
+		assertEquals(BaseError.ACCOUNT_BILLING_INVALID, assertThrows(KarthiException.class, () -> service.updateBilling(billing(5, 32))).getMessage());
+		when(accounts.findById(any())).thenReturn(null);
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateBilling(billing(5, 25))).getMessage());
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "HDFC", "card", "INR", "closed"));
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateBilling(billing(5, 25))).getMessage());
+		com.wealth.common.model.dto.account.AccountBillingRequestDto bad = billing(5, 25);
+		bad.setAccountId("x");
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.updateBilling(bad)).getMessage());
+		org.mockito.Mockito.verify(accounts, org.mockito.Mockito.never()).updateBilling(any());
+	}
+
+	@Test
+	void theNextDateOfADayOfTheMonthCountsTodayAndUsesTheLastDayOfAShortMonth() {
+		java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 1);
+		assertEquals("2026-12-05", AccountsServiceImple.nextOccurrence(5, today));
+		assertEquals("2026-12-01", AccountsServiceImple.nextOccurrence(1, today));
+		assertEquals("2026-12-31", AccountsServiceImple.nextOccurrence(31, today));
+		assertEquals("2027-01-01", AccountsServiceImple.nextOccurrence(1, java.time.LocalDate.of(2026, 12, 2)));
+		assertEquals("2027-02-28", AccountsServiceImple.nextOccurrence(31, java.time.LocalDate.of(2027, 1, 31).plusDays(1)));
+		assertEquals("2026-02-28", AccountsServiceImple.nextOccurrence(30, java.time.LocalDate.of(2026, 2, 10)));
+		org.junit.jupiter.api.Assertions.assertNull(AccountsServiceImple.nextOccurrence(null, today));
+		org.junit.jupiter.api.Assertions.assertNull(AccountsServiceImple.nextOccurrence(0, today));
+	}
+
+	private com.wealth.common.model.dto.account.AccountCardRequestDto card(String limit, String billed, String unbilled) {
+		com.wealth.common.model.dto.account.AccountCardRequestDto r = new com.wealth.common.model.dto.account.AccountCardRequestDto();
+		r.setAccountId(CARD_ID);
+		r.setCreditLimit(limit == null ? null : new BigDecimal(limit));
+		r.setBilledAmount(billed == null ? null : new BigDecimal(billed));
+		r.setUnbilledAmount(unbilled == null ? null : new BigDecimal(unbilled));
+		return r;
+	}
+
+	@Test
+	void aCreditCardSavesItsLimitBilledAndUnbilledAmountsForTheOwner() {
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "Slice", "credit_card", "INR", "active"));
+		WealthAccountEntity saved = account(CARD_ID, "Slice", "credit_card", "INR", "active");
+		saved.setCreditLimit(new BigDecimal("100000"));
+		saved.setBilledAmount(new BigDecimal("12000.50"));
+		saved.setUnbilledAmount(new BigDecimal("3400"));
+		when(accounts.updateCard(any())).thenReturn(saved);
+
+		AccountDto dto = service.updateCard(card("100000", "12000.50", "3400"));
+
+		verify(accounts).updateCard(org.mockito.ArgumentMatchers.argThat(e -> USER_ID.equals(e.getUserId()) && CARD_ID.equals(e.getId()) && new BigDecimal("100000").equals(e.getCreditLimit())
+				&& new BigDecimal("12000.50").equals(e.getBilledAmount()) && new BigDecimal("3400").equals(e.getUnbilledAmount())));
+		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(context, org.mockito.Mockito.never()).requireAdmin();
+		assertEquals(new BigDecimal("12000.50"), dto.getBilledAmount());
+		assertEquals(new BigDecimal("100000"), dto.getCreditLimit());
+	}
+
+	@Test
+	void anAmountCanBeClearedAndOnlyACreditCardTakesThem() {
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "Slice", "credit_card", "INR", "active"));
+		when(accounts.updateCard(any())).thenReturn(account(CARD_ID, "Slice", "credit_card", "INR", "active"));
+		service.updateCard(card(null, "0", null));
+		verify(accounts).updateCard(org.mockito.ArgumentMatchers.argThat(e -> e.getCreditLimit() == null && e.getUnbilledAmount() == null && BigDecimal.ZERO.equals(e.getBilledAmount())));
+
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "HDFC", "savings", "INR", "active"));
+		assertEquals(BaseError.ACCOUNT_CARD_INVALID, assertThrows(KarthiException.class, () -> service.updateCard(card("1", "1", "1"))).getMessage());
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "Slice", "credit_card", "INR", "active"));
+		assertEquals(BaseError.ACCOUNT_CARD_INVALID, assertThrows(KarthiException.class, () -> service.updateCard(card("-1", "1", "1"))).getMessage());
+		assertEquals(BaseError.ACCOUNT_CARD_INVALID, assertThrows(KarthiException.class, () -> service.updateCard(card("1", "20000000000", "1"))).getMessage());
+		when(accounts.findById(any())).thenReturn(account(CARD_ID, "Slice", "credit_card", "INR", "closed"));
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateCard(card("1", "1", "1"))).getMessage());
+		when(accounts.findById(any())).thenReturn(null);
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateCard(card("1", "1", "1"))).getMessage());
+	}
+
+	@Test
+	void theOverviewAddsUpWhatTheCardsAreBilledAndNotYetBilled() {
+		WealthAccountEntity one = account("a1", "Slice", "credit_card", "INR", "active");
+		one.setBilledAmount(new BigDecimal("1000.50"));
+		one.setUnbilledAmount(new BigDecimal("200"));
+		WealthAccountEntity two = account("a2", "HDFC", "credit_card", "INR", "active");
+		two.setBilledAmount(new BigDecimal("500"));
+		WealthAccountEntity foreign = account("a3", "Amex", "credit_card", "USD", "active");
+		foreign.setBilledAmount(new BigDecimal("9999"));
+		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("credit_card", "LIABILITY")));
+		when(accounts.findByUser(any())).thenReturn(List.of(one, two, foreign));
+		when(balances.findLatestByUser(any())).thenReturn(List.of());
+
+		AccountsOverviewDto overview = service.overview();
+
+		assertEquals(new BigDecimal("1500.50"), overview.getTotals().getBilled());
+		assertEquals(new BigDecimal("200"), overview.getTotals().getUnbilled());
+	}
 }

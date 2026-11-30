@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.wealth.bss.common.model.dao.IfWealthInterestDao;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthInterestDayEntity;
 import com.wealth.bss.common.model.entity.WealthInterestHistoryEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLedgerEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
@@ -104,6 +105,11 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 	@Override
 	public List<WealthInterestHistoryEntity> findHistory(String userId) {
 		return jdbcTemplate.query(InterestQueryConstants.FIND_HISTORY, new BeanPropertyRowMapper<>(WealthInterestHistoryEntity.class), userId);
+	}
+
+	@Override
+	public List<WealthInterestDayEntity> findDays(String userId, String fromDay) {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_DAILY, new BeanPropertyRowMapper<>(WealthInterestDayEntity.class), userId, fromDay);
 	}
 
 	@Override

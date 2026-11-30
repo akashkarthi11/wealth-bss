@@ -28,6 +28,14 @@ public class WealthAccountEntity extends GenericEntity {
 	private Date fdMaturityOn;
 	private String fdPayout;
 	private String fdCompounding;
+	// A card or loan: the bill day and the payment due day, a day of the month (migration 0088)
+	private Integer billDay;
+	private Integer dueDay;
+	// A credit card: the limit, the last bill and what was spent since it, and when they were set (migration 0089)
+	private BigDecimal creditLimit;
+	private BigDecimal billedAmount;
+	private BigDecimal unbilledAmount;
+	private java.sql.Timestamp cardAmountsAsOf;
 
 	@Override
 	public String tableName() {

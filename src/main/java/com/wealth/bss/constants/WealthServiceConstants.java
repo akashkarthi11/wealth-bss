@@ -131,6 +131,11 @@ public final class WealthServiceConstants {
 	public static final String ACCOUNTS_CREATE = "/create";
 	public static final String ACCOUNTS_BALANCE_RECORD = "/balances/record";
 	public static final String ACCOUNTS_FD_TERMS_UPDATE = "/fd-terms/update";
+	public static final String ACCOUNTS_BILLING_UPDATE = "/billing/update";
+	public static final int BILLING_DAY_MAX = 31;
+	public static final String ACCOUNTS_CARD_UPDATE = "/card/update";
+	public static final String SUBTYPE_CREDIT_CARD = "credit_card";
+	public static final long CARD_AMOUNT_MAX = 10_000_000_000L;
 	public static final String VALUATION_BALANCE = "balance";
 	public static final String BALANCE_VERIFIED = "verified";
 	public static final String BALANCE_REPORTED = "reported";
@@ -661,6 +666,8 @@ public final class WealthServiceConstants {
 	// An account of the user's own accrues from a balance up to 60 days old (changeable per account, 1 to 120); the engine's 2 days is for a product with a published rate.
 	public static final int INTEREST_OWN_MAX_AGE_DAYS = 60;
 	public static final int INTEREST_MAX_AGE_LIMIT = 120;
+	// The days of the Interest by day chart and list.
+	public static final int INTEREST_DAYS_SHOWN = 180;
 	public static final int INTEREST_START_AHEAD_DAYS = 366;
 	public static final long INTEREST_FD_AMOUNT_MAX = 10_000_000_000L;
 

@@ -86,4 +86,28 @@ public class WealthAccountDaoImple extends WealthBaseDaoImple implements IfWealt
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
 	}
+
+	@Override
+	@Transactional
+	public WealthAccountEntity updateBilling(WealthAccountEntity entity) {
+		String methodName = "updateBilling";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(entity);
+		List<WealthAccountEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_ACCOUNT_BILLING, new BeanPropertyRowMapper<>(WealthAccountEntity.class), entity.getBillDay(), entity.getDueDay(),
+				entity.getUserId(), entity.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public WealthAccountEntity updateCard(WealthAccountEntity entity) {
+		String methodName = "updateCard";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(entity);
+		List<WealthAccountEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_ACCOUNT_CARD, new BeanPropertyRowMapper<>(WealthAccountEntity.class), entity.getCreditLimit(), entity.getBilledAmount(),
+				entity.getUnbilledAmount(), entity.getUserId(), entity.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
+		return rows.isEmpty() ? null : rows.get(0);
+	}
 }

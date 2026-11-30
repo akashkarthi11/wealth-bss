@@ -34,6 +34,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.account.FdTermsDto;
 import com.wealth.common.model.dto.interest.InterestAccountRequestDto;
 import com.wealth.common.model.dto.interest.InterestAccountResultDto;
+import com.wealth.common.model.dto.interest.InterestDayDto;
 import com.wealth.common.model.dto.interest.InterestHistoryDto;
 import com.wealth.common.model.dto.interest.InterestSourceDto;
 import com.wealth.common.model.dto.interest.InterestUnlinkedDto;
@@ -92,6 +93,15 @@ public class InterestServiceImple implements IfInterestService {
 			sources.add(source(userId, row, today));
 		}
 		view.setSources(sources);
+		List<InterestDayDto> days = new ArrayList<>();
+		interestDao.findDays(userId, today.minusDays(WealthServiceConstants.INTEREST_DAYS_SHOWN).toString()).forEach(d -> {
+			InterestDayDto dto = new InterestDayDto();
+			dto.setDay(d.getDay());
+			dto.setAccountId(d.getAccountId());
+			dto.setAmount(d.getAmount());
+			days.add(dto);
+		});
+		view.setDays(days);
 		List<InterestUnlinkedDto> unlinked = new ArrayList<>();
 		for (WealthAccountEntity a : interestDao.findUnlinked(userId)) {
 			InterestUnlinkedDto dto = new InterestUnlinkedDto();

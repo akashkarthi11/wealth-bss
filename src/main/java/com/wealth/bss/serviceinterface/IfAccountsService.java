@@ -4,6 +4,8 @@ import java.util.List;
 
 import com.wealth.common.model.dto.AccountIdRequestDto;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.account.AccountBillingRequestDto;
+import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
@@ -34,6 +36,14 @@ public interface IfAccountsService {
 
 	// Admin only. Changes the terms of one of the caller's fixed deposits; a term that is not sent keeps its value. FD_TERMS_INVALID for another type or terms that do not fit.
 	AccountDto updateFdTerms(FdTermsRequestDto request);
+
+	// The caller sets the bill day and the payment due day (each 1 to 31, a day left out clears it) of one of their own active card or loan accounts. ACCOUNT_BILLING_INVALID for a day outside 1 to 31 or
+	// an account that is not a card or loan, WEALTH_ACCOUNT_NOT_FOUND for another user's account. The account then carries both days and the next date of each.
+	AccountDto updateBilling(AccountBillingRequestDto request);
+
+	// The caller sets the credit limit, the billed amount and the unbilled amount (each 0 or more, one left out is cleared) of one of their own active credit cards. ACCOUNT_CARD_INVALID for a negative or
+	// too large amount or an account that is not a credit card, WEALTH_ACCOUNT_NOT_FOUND for another user's account.
+	AccountDto updateCard(AccountCardRequestDto request);
 
 	// One account with its balance history and splits; WEALTH_ACCOUNT_NOT_FOUND when it is not the caller's.
 	AccountDetailDto detail(IdRequestDto request);

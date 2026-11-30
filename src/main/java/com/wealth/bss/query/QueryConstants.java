@@ -49,7 +49,7 @@ public final class QueryConstants {
 	// ---- accounts ----
 	// account_type, current_balance, balance_as_of and balance_status are legacy copies and are never selected (docs/migration/db-review.md section 5).
 	private static final String ACCOUNT_COLUMNS = "ID, USER_ID, ACCOUNT_KEY, BANK_NAME, ACCOUNT_NAME, SUBTYPE_CODE, MASKED_IDENTIFIER, TRIM(CURRENCY) AS CURRENCY, STATUS, "
-			+ "FD_PRINCIPAL, FD_BOOKED_ON, FD_MATURITY_ON, FD_PAYOUT, FD_COMPOUNDING, CREATED_AT AS CRTD_DT, UPDATED_AT AS UPDT_DT";
+			+ "FD_PRINCIPAL, FD_BOOKED_ON, FD_MATURITY_ON, FD_PAYOUT, FD_COMPOUNDING, BILL_DAY, DUE_DAY, CREDIT_LIMIT, BILLED_AMOUNT, UNBILLED_AMOUNT, CARD_AMOUNTS_AS_OF, CREATED_AT AS CRTD_DT, UPDATED_AT AS UPDT_DT";
 
 	public static final String FIND_ACCOUNTS_BY_USER = "SELECT " + ACCOUNT_COLUMNS + " FROM " + WEALTH_ACCOUNTS + " WHERE USER_ID = CAST(? AS UUID) ORDER BY BANK_NAME, ACCOUNT_NAME";
 
@@ -64,6 +64,13 @@ public final class QueryConstants {
 
 	public static final String UPDATE_ACCOUNT_FD_TERMS = "UPDATE " + WEALTH_ACCOUNTS + " SET FD_PRINCIPAL = COALESCE(?, FD_PRINCIPAL), FD_BOOKED_ON = COALESCE(?, FD_BOOKED_ON), "
 			+ "FD_MATURITY_ON = COALESCE(?, FD_MATURITY_ON), FD_PAYOUT = COALESCE(?, FD_PAYOUT), FD_COMPOUNDING = COALESCE(?, FD_COMPOUNDING), UPDATED_AT = NOW() "
+			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) RETURNING " + ACCOUNT_COLUMNS;
+
+	// the bill day and the due day of a card or loan; a null clears the day
+	public static final String UPDATE_ACCOUNT_BILLING = "UPDATE " + WEALTH_ACCOUNTS + " SET BILL_DAY = ?, DUE_DAY = ?, UPDATED_AT = NOW() WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) RETURNING " + ACCOUNT_COLUMNS;
+
+	// the limit, the billed and the unbilled amount of a credit card, stamped now; a null clears an amount
+	public static final String UPDATE_ACCOUNT_CARD = "UPDATE " + WEALTH_ACCOUNTS + " SET CREDIT_LIMIT = ?, BILLED_AMOUNT = ?, UNBILLED_AMOUNT = ?, CARD_AMOUNTS_AS_OF = NOW(), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) RETURNING " + ACCOUNT_COLUMNS;
 
 	// ---- account balances ----

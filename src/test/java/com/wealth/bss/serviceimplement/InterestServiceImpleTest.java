@@ -349,4 +349,18 @@ class InterestServiceImpleTest {
 		assertNull(s.getPeriodEnd());
 		assertEquals(new BigDecimal("534.25"), s.getPeriodAccrued());
 	}
+
+	@Test
+	void theViewCarriesTheLedgerByDayForTheLastSixMonths() {
+		com.wealth.bss.common.model.entity.WealthInterestDayEntity day = new com.wealth.bss.common.model.entity.WealthInterestDayEntity();
+		day.setDay("2026-11-29");
+		day.setAccountId(ACCOUNT);
+		day.setAmount(new BigDecimal("17.80821918"));
+		when(dao.findDays(USER, "2026-06-03")).thenReturn(List.of(day));
+		InterestViewDto view = service.view();
+		assertEquals(1, view.getDays().size());
+		assertEquals("2026-11-29", view.getDays().get(0).getDay());
+		assertEquals(ACCOUNT, view.getDays().get(0).getAccountId());
+		assertEquals(new BigDecimal("17.80821918"), view.getDays().get(0).getAmount());
+	}
 }

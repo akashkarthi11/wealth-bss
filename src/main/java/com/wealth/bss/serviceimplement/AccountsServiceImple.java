@@ -1,6 +1,8 @@
 package com.wealth.bss.serviceimplement;
 
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.ArrayList;
@@ -35,6 +37,8 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.AccountIdRequestDto;
 import com.wealth.common.model.dto.CachedValueDto;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.account.AccountBillingRequestDto;
+import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.AccountBalanceDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
@@ -323,6 +327,83 @@ public class AccountsServiceImple implements IfAccountsService {
 	}
 
 	@Override
+	public AccountDto updateBilling(AccountBillingRequestDto request) {
+		String methodName = "updateBilling";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || !isId(request.getAccountId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (!validDay(request.getBillDay()) || !validDay(request.getDueDay())) {
+			throw new KarthiException(BaseError.ACCOUNT_BILLING_INVALID);
+		}
+		PaginationDto paginationDto = caller();
+		paginationDto.setId(request.getAccountId());
+		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		if (account == null || !WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus())) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		WealthAccountSubtypeEntity subtype = subtypesByCode().get(account.getSubtypeCode());
+		if (subtype == null || !WealthServiceConstants.CATEGORY_LIABILITY.equals(subtype.getCategory())) {
+			throw new KarthiException(BaseError.ACCOUNT_BILLING_INVALID);
+		}
+		WealthAccountEntity change = new WealthAccountEntity();
+		change.setUserId(paginationDto.getUserId());
+		change.setId(account.getId());
+		change.setBillDay(request.getBillDay());
+		change.setDueDay(request.getDueDay());
+		WealthAccountEntity saved = wealthAccountDao.updateBilling(change);
+		if (saved == null) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, change.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return toAccount(saved, subtype, null);
+	}
+
+	private static boolean validDay(Integer day) {
+		return day == null || (day >= 1 && day <= WealthServiceConstants.BILLING_DAY_MAX);
+	}
+
+	@Override
+	public AccountDto updateCard(AccountCardRequestDto request) {
+		String methodName = "updateCard";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || !isId(request.getAccountId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (!validAmount(request.getCreditLimit()) || !validAmount(request.getBilledAmount()) || !validAmount(request.getUnbilledAmount())) {
+			throw new KarthiException(BaseError.ACCOUNT_CARD_INVALID);
+		}
+		PaginationDto paginationDto = caller();
+		paginationDto.setId(request.getAccountId());
+		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		if (account == null || !WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus())) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		if (!WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(account.getSubtypeCode())) {
+			throw new KarthiException(BaseError.ACCOUNT_CARD_INVALID);
+		}
+		WealthAccountEntity change = new WealthAccountEntity();
+		change.setUserId(paginationDto.getUserId());
+		change.setId(account.getId());
+		change.setCreditLimit(request.getCreditLimit());
+		change.setBilledAmount(request.getBilledAmount());
+		change.setUnbilledAmount(request.getUnbilledAmount());
+		WealthAccountEntity saved = wealthAccountDao.updateCard(change);
+		if (saved == null) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, change.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
+	}
+
+	// An amount is empty (cleared), or 0 up to the largest the screen takes.
+	private static boolean validAmount(BigDecimal amount) {
+		return amount == null || (amount.signum() >= 0 && amount.compareTo(BigDecimal.valueOf(WealthServiceConstants.CARD_AMOUNT_MAX)) <= 0);
+	}
+
+	@Override
 	public AccountDetailDto detail(IdRequestDto request) {
 		String methodName = "detail";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
@@ -413,12 +494,28 @@ public class AccountsServiceImple implements IfAccountsService {
 	private AccountDto toAccount(WealthAccountEntity entity, WealthAccountSubtypeEntity subtype, WealthAccountBalanceEntity balance) {
 		AccountDto dto = GenericAssembler.toDTO(entity, AccountDto.class);
 		dto.setCategory(subtype == null ? null : subtype.getCategory());
+		LocalDate today = LocalDate.now(ZoneId.of(WealthServiceConstants.BROKER_ZONE));
+		dto.setNextBillOn(nextOccurrence(entity.getBillDay(), today));
+		dto.setNextDueOn(nextOccurrence(entity.getDueDay(), today));
 		if (balance != null) {
 			dto.setBalance(balance.getBalance());
 			dto.setBalanceAsOf(balance.getAsOf());
 			dto.setBalanceStatus(balance.getStatus());
 		}
 		return dto;
+	}
+
+	// The next date (today counts) of a day of the month, YYYY-MM-DD; in a month with fewer days, its last day. Empty when no day is set.
+	static String nextOccurrence(Integer day, LocalDate today) {
+		if (day == null || day < 1 || day > 31) {
+			return null;
+		}
+		LocalDate here = today.withDayOfMonth(Math.min(day, today.lengthOfMonth()));
+		if (!here.isBefore(today)) {
+			return here.toString();
+		}
+		LocalDate next = today.withDayOfMonth(1).plusMonths(1);
+		return next.withDayOfMonth(Math.min(day, next.lengthOfMonth())).toString();
 	}
 
 	private BankDto newBank(String name) {
@@ -435,11 +532,22 @@ public class AccountsServiceImple implements IfAccountsService {
 		totals.setInvestment(BigDecimal.ZERO);
 		totals.setLiability(BigDecimal.ZERO);
 		totals.setNetWorth(BigDecimal.ZERO);
+		totals.setBilled(BigDecimal.ZERO);
+		totals.setUnbilled(BigDecimal.ZERO);
 		return totals;
 	}
 
 	// Rupee balances only; a balance waiting for reconciliation is left out; a holdings account counts at the market value of its holdings.
 	private void add(AccountTotalsDto totals, AccountDto account) {
+		// What a credit card is billed and not yet billed counts whatever its balance is (a card with no balance recorded still owes its bill).
+		if (WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(account.getSubtypeCode()) && WealthServiceConstants.CURRENCY_INR.equals(account.getCurrency())) {
+			if (account.getBilledAmount() != null) {
+				totals.setBilled(totals.getBilled().add(account.getBilledAmount()));
+			}
+			if (account.getUnbilledAmount() != null) {
+				totals.setUnbilled(totals.getUnbilled().add(account.getUnbilledAmount()));
+			}
+		}
 		if (account.getBalance() == null || !WealthServiceConstants.CURRENCY_INR.equals(account.getCurrency())
 				|| WealthServiceConstants.BALANCE_PENDING_RECONCILIATION.equals(account.getBalanceStatus())) {
 			return;

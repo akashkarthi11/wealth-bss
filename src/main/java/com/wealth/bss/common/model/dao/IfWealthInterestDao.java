@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthInterestDayEntity;
 import com.wealth.bss.common.model.entity.WealthInterestHistoryEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLedgerEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
@@ -49,6 +50,9 @@ public interface IfWealthInterestDao {
 
 	// The latest 200 interest income entries (duplicates left out).
 	List<WealthInterestHistoryEntity> findHistory(String userId);
+
+	// The ledger summed per day and account from a day (YYYY-MM-DD) on, oldest first: the data of the Interest by day chart and list.
+	List<WealthInterestDayEntity> findDays(String userId, String fromDay);
 
 	List<String> findUserIdsWithLinks();
 
