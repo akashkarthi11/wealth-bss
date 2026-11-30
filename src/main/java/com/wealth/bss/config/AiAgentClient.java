@@ -96,10 +96,18 @@ public class AiAgentClient {
 
 	// Starts (or finds) the run of a stock the user holds; the agent answers its run id, status and next step.
 	public JsonNode run(String baseUrl, String secret, String userId, String ticker) {
+		return run(baseUrl, secret, userId, ticker, null);
+	}
+
+	// The same with an idempotency key: a run is one per stock and day unless a key is given, so a key makes a new run (Run again after a finished one).
+	public JsonNode run(String baseUrl, String secret, String userId, String ticker, String idempotencyKey) {
 		ObjectNode body = mapper.createObjectNode();
 		body.put("action", "run");
 		body.put("userId", userId);
 		body.put("ticker", ticker);
+		if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+			body.put("idempotencyKey", idempotencyKey);
+		}
 		return call(baseUrl, secret, body, "run", HEALTH_SECONDS);
 	}
 

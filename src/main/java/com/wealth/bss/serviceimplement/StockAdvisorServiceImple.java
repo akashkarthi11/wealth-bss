@@ -109,7 +109,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		String key = connection.get()[1];
 		JsonNode started;
 		try {
-			started = agent.run(base, key, userId, symbol);
+			started = start(base, key, userId, symbol, advisorDao.findLatestRun(userId, symbol));
 		} catch (AgentFailure failure) {
 			return note(symbol, refusal(failure));
 		}
@@ -135,10 +135,11 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			String key = connection.get()[1];
 			for (WealthAdvisorStockEntity row : advisorDao.findStocks(userId)) {
 				boolean going = row.getRunId() != null && driving.contains(row.getRunId());
-				boolean doneToday = "completed".equals(row.getStatus()) && row.getRunAt() != null && sameDay(row.getRunAt());
-				if (!going && !doneToday && waiting.add(row.getSymbol())) {
+				// A debate that finished today is left alone; a DATA REQUIRED result is looked at again, because the evidence may be complete now.
+				boolean debatedToday = "completed".equals(row.getStatus()) && row.getRunAt() != null && sameDay(row.getRunAt()) && !"DATA REQUIRED".equals(row.getDecision());
+				if (!going && !debatedToday && waiting.add(row.getSymbol())) {
 					String symbol = row.getSymbol();
-					worker.execute(() -> runQueued(userId, symbol, base, key));
+					worker.execute(() -> runQueued(userId, symbol, base, key, row));
 				}
 			}
 		}
@@ -146,9 +147,9 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	}
 
 	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.
-	private void runQueued(String userId, String symbol, String base, String key) {
+	private void runQueued(String userId, String symbol, String base, String key, WealthAdvisorStockEntity latest) {
 		try {
-			JsonNode started = agent.run(base, key, userId, symbol);
+			JsonNode started = start(base, key, userId, symbol, latest);
 			String runId = started.path("runId").asText("");
 			if (UUID.matcher(runId).matches() && !TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
 				drive(runId, base, key);
@@ -158,6 +159,14 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		} finally {
 			waiting.remove(symbol);
 		}
+	}
+
+	// A stock whose newest run is completed gets a new run (Run again); any other state asks for the run of the day, which continues a failed or part done one and finds a running one.
+	private JsonNode start(String base, String key, String userId, String symbol, WealthAdvisorStockEntity latest) {
+		if (latest != null && "completed".equals(latest.getStatus())) {
+			return agent.run(base, key, userId, symbol, "again-" + System.currentTimeMillis());
+		}
+		return agent.run(base, key, userId, symbol);
 	}
 
 	private static boolean sameDay(java.sql.Timestamp at) {

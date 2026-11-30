@@ -238,6 +238,40 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
+	void runAgainAfterAFinishedRunAsksTheAgentForANewRunAndAnyOtherStateForTheRunOfTheDay() {
+		agentOn();
+		when(advisor.findLatestRun(USER, "AWL")).thenReturn(row("AWL", RUN, "completed", 9, "DATA REQUIRED"));
+		when(advisor.findLatestRun(USER, "HAL")).thenReturn(row("HAL", RUN, "failed", 4, null));
+		when(agent.run(anyString(), anyString(), anyString(), eq("AWL"), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"queued\"}"));
+		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"running\"}"));
+
+		service.run(request("AWL", null));
+		service.run(request("HAL", null));
+
+		verify(agent).run(eq("https://ai-agent.test"), eq("agent-secret"), eq(USER), eq("AWL"), org.mockito.ArgumentMatchers.startsWith("again-"));
+		verify(agent).run("https://ai-agent.test", "agent-secret", USER, "HAL");
+	}
+
+	@Test
+	void runAllLooksAgainAtADataRequiredResultFromTodayButLeavesARealDebateOfTodayAlone() {
+		agentOn();
+		WealthAdvisorStockEntity closedToday = row("AWL", RUN, "completed", 9, "DATA REQUIRED");
+		closedToday.setRunAt(Timestamp.from(Instant.now()));
+		WealthAdvisorStockEntity debatedToday = row("BEL", RUN, "completed", 9, "HOLD");
+		debatedToday.setRunAt(Timestamp.from(Instant.now()));
+		when(advisor.findStocks(USER)).thenReturn(List.of(closedToday, debatedToday));
+		when(agent.run(anyString(), anyString(), anyString(), eq("AWL"), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"completed\"}"));
+
+		service.runAll();
+
+		assertEquals(1, queued.size());
+		queued.get(0).run();
+		verify(agent).run(anyString(), anyString(), anyString(), eq("AWL"), org.mockito.ArgumentMatchers.startsWith("again-"));
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"));
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"), anyString());
+	}
+
+	@Test
 	void runAllDoesNothingWithoutTheAgentAndIsForAnAdminOnly() {
 		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", null, null, null, null)));
 
