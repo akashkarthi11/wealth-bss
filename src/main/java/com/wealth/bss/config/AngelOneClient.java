@@ -28,8 +28,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
 
-// Angel One SmartAPI, read only: sign in (client code, PIN and a one-time code made from the TOTP secret) and read the holdings. The same two calls the old
-// app made. Failures carry a short reason that never includes a secret; nothing from the answer is logged.
+// Angel One SmartAPI, read only: sign in (client code, PIN and a one-time code made from the TOTP secret), read the holdings and the cash, and read a share's daily candles
+// (the price history). Failures carry a short reason that never includes a secret; nothing from the answer is logged.
 @Component
 public class AngelOneClient {
 
