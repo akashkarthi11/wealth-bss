@@ -58,6 +58,15 @@ public final class WealthServiceConstants {
 	public static final String ENV_SIGNUP_UPDATE = "/signup/update";
 	public static final String ENV_SIGNUP_CLOSE = "/signup/close";
 	public static final String ENV_SIGNUP_RESET = "/signup/reset";
+	public static final String ENV_JOBS_GET = "/jobs/get";
+	public static final String ENV_JOBS_UPDATE = "/jobs/update";
+	public static final String ENV_JOBS_RESET = "/jobs/reset";
+	// The row of wealth_settings that holds the Angel One fetch job settings (JSON text).
+	public static final String SETTING_JOB_BROKER = "job_broker_fetch";
+	public static final int JOB_HOLIDAY_RUNS_MIN = 2;
+	public static final int JOB_HOLIDAY_RUNS_MAX = 10;
+	public static final int JOB_HOLIDAY_MINUTES_MIN = 10;
+	public static final int JOB_HOLIDAY_MINUTES_MAX = 120;
 	public static final String INTERNAL_SETTINGS_BASE = "/wealth-service/api/v1/internal/settings";
 	public static final String INTERNAL_PICK = "/pick";
 	public static final String HEADER_SERVICE_KEY = "X-Service-Key";
@@ -419,15 +428,6 @@ public final class WealthServiceConstants {
 	public static final String BROKER_PRICE_SOURCE = "angel-one";
 	// Price history: Angel One daily closes, stored in wealth_instrument_prices under their own source name, one row per trading day stamped 15:30 IST (the close).
 	public static final String BROKER_PRICE_SOURCE_EOD = "angel-one-eod";
-	public static final String BROKER_HISTORY = "/history";
-	public static final String BROKER_HISTORY_STATUS = "/history-status";
-	public static final int BROKER_HISTORY_DAYS = 420;
-	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
-	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
-	public static final int BROKER_HISTORY_MIN_DAYS = 200;
-	public static final long BROKER_HISTORY_PAUSE_MILLIS = 1_000L;
-	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 3_000L, 6_000L, 12_000L, 20_000L };
-	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
 	// Stock evidence: NSE-filed financial statements stored in wealth_stock_advisor_research_sources, shared by every run.
 	public static final String EVIDENCE_BASE = "/wealth-service/api/v1/advisor/evidence";
 	public static final String EVIDENCE_COLLECT = "/collect";
@@ -438,15 +438,35 @@ public final class WealthServiceConstants {
 	public static final String SOURCE_TYPE_STATEMENT = "financial_statement";
 	public static final String SOURCE_PUBLISHER_NSE = "NSE";
 	public static final String SOURCE_VERIFIED = "verified";
+	public static final String BROKER_HISTORY = "/history";
+	public static final String BROKER_HISTORY_STATUS = "/history-status";
+	public static final int BROKER_HISTORY_DAYS = 420;
+	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
+	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
+	public static final int BROKER_HISTORY_MIN_DAYS = 200;
+	public static final long BROKER_HISTORY_PAUSE_MILLIS = 1_000L;
+	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 3_000L, 6_000L, 12_000L, 20_000L };
+	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
 	public static final int MARKET_CLOSE_STAMP_MINUTE = 30;
 	public static final int MARKET_FINAL_HOUR = 15;
 	public static final int MARKET_FINAL_MINUTE = 45;
 	public static final int PRICE_INSERT_CHUNK = 500;
 	public static final String BROKER_LOCK = "wealth:broker-fetch:lock";
 	public static final String BROKER_ZONE = "Asia/Kolkata";
-	// 18:30 on weekdays, after the market has closed and the day's prices are final
-	public static final String BROKER_FETCH_CRON = "0 30 18 * * MON-FRI";
-	public static final int BROKER_LOCK_MINUTES = 30;
+	public static final String INTERNAL_BROKER_BASE = "/wealth-service/api/v1/internal/broker";
+	public static final String INTERNAL_BROKER_SYNC_DUE = "/sync-due";
+	// The BFF calls the tick once a minute; the lock only stops a second instance running the same tick.
+	public static final int BROKER_TICK_LOCK_SECONDS = 50;
+	// Fetch window, IST on weekdays: 09:15 to 15:30 (market hours).
+	public static final int BROKER_WINDOW_OPEN_MINUTE = 9 * 60 + 15;
+	public static final int BROKER_WINDOW_CLOSE_MINUTE = 15 * 60 + 30;
+	public static final int BROKER_INTERVAL_DEFAULT = 10;
+	public static final int[] BROKER_INTERVALS = { 1, 5, 10, 15, 30, 60 };
+	// A tick lands a few seconds before the saved fetch time reaches the interval; this much early still counts as due.
+	public static final long BROKER_DUE_TOLERANCE_MILLIS = 30_000L;
+	// Holiday guard: identical holdings in this many runs spanning this long stop the user's fetch for the rest of the day.
+	public static final int BROKER_UNCHANGED_RUNS = 3;
+	public static final long BROKER_UNCHANGED_MILLIS = 30L * 60_000L;
 	public static final long REDIS_RETRY_MILLIS = 10_000;
 	public static final int NEXUS_LOCAL_MAX_ENTRIES = 10_000;
 	// Nexus read cache (rules 10): fresh under the refresh time, stale after it (a refresh is requested), gone after the expiry.

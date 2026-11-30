@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // Admin only. Not public: the interceptor needs a valid token, and the service checks the role.
 @RequestMapping(WealthServiceConstants.ENVIRONMENT_BASE)
@@ -53,6 +54,15 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_ADDRESS_SAVE)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> addressSave(@RequestBody ConnectionRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_JOBS_GET)
+	ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_JOBS_UPDATE)
+	ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsUpdate(@RequestBody JobSettingsDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_JOBS_RESET)
+	ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsReset() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_SIGNUP_GET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> signupGet() throws KarthiException;

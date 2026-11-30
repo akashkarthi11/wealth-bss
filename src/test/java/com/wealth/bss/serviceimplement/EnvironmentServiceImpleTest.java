@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.config.EnvironmentSettings;
+import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.config.PostgresEndpoint;
 import com.wealth.bss.config.RedisEndpoint;
@@ -32,6 +33,7 @@ class EnvironmentServiceImpleTest {
 	private KafkaEndpoint kafka;
 	private PostgresEndpoint postgres;
 	private EnvironmentSettings settings;
+	private JobSettings jobs;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -41,7 +43,8 @@ class EnvironmentServiceImpleTest {
 		kafka = mock(KafkaEndpoint.class);
 		postgres = mock(PostgresEndpoint.class);
 		settings = mock(EnvironmentSettings.class);
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, "the-service-key", "deployed-code");
+		jobs = new JobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -61,6 +64,72 @@ class EnvironmentServiceImpleTest {
 
 	private String codeOf(Runnable call) {
 		return assertThrows(KarthiException.class, call::run).getMessage();
+	}
+
+	private com.wealth.common.model.dto.admin.JobSettingsDto jobRequest(boolean enabled, int defaultMinutes, java.util.List<Integer> minutes, int runs, int holidayMinutes) {
+		com.wealth.common.model.dto.admin.JobSettingsDto r = new com.wealth.common.model.dto.admin.JobSettingsDto();
+		r.setEnabled(enabled);
+		r.setDefaultMinutes(defaultMinutes);
+		r.setMinutes(minutes);
+		r.setHolidayRuns(runs);
+		r.setHolidayMinutes(holidayMinutes);
+		return r;
+	}
+
+	@Test
+	void theJobSettingsStartAtTheDeployedDefaultsAndAnUpdateIsSavedBeforeItIsUsed() {
+		var now = service.jobsGet();
+		assertTrue(now.isEnabled() && !now.isCustomised());
+		assertEquals(10, now.getDefaultMinutes());
+		assertEquals(java.util.List.of(1, 5, 10, 15, 30, 60), now.getMinutes());
+		assertEquals(3, now.getHolidayRuns());
+		assertEquals(30, now.getHolidayMinutes());
+
+		var changed = service.jobsUpdate(jobRequest(false, 15, java.util.List.of(5, 15, 60), 4, 45));
+		org.mockito.InOrder order = org.mockito.Mockito.inOrder(settings);
+		order.verify(settings).saveJobs(new JobSettings.Values(false, 15, java.util.List.of(5, 15, 60), 4, 45));
+		assertTrue(!changed.isEnabled() && changed.isCustomised());
+		assertEquals(java.util.List.of(5, 15, 60), jobs.current().minutes());
+
+		var back = service.jobsReset();
+		verify(settings).resetJobs();
+		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	@Test
+	void aJobSettingThatIsNotUsableIsRefusedAndNothingIsSavedOrChanged() {
+		java.util.List<Integer> all = java.util.List.of(1, 5, 10, 15, 30, 60);
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(null)));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, null, 3, 30))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, java.util.List.of(), 3, 30))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 7, java.util.List.of(7, 10), 3, 30))), "7 is not a supported interval");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, java.util.List.of(5, 15), 3, 30))), "the default must be one of the allowed");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 5, java.util.List.of(5, 5), 3, 30))), "no repeats");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, all, 1, 30))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, all, 11, 30))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, all, 3, 9))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, all, 3, 121))));
+		verify(settings, never()).saveJobs(any());
+		assertEquals(JobSettings.defaults(), jobs.current());
+		service.jobsUpdate(jobRequest(true, 10, all, 2, 10));
+		service.jobsUpdate(jobRequest(true, 10, all, 10, 120));
+	}
+
+	@Test
+	void ifTheJobSettingsCannotBeSavedTheOnesInUseDoNotChange() {
+		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveJobs(any());
+		assertThrows(IllegalStateException.class, () -> service.jobsUpdate(jobRequest(false, 10, java.util.List.of(1, 5, 10, 15, 30, 60), 3, 30)));
+		assertTrue(jobs.current().enabled(), "not saved, so not used");
+	}
+
+	@Test
+	void theJobSettingsAreForAnAdminOnly() {
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::jobsGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.jobsUpdate(jobRequest(true, 10, java.util.List.of(1, 5, 10, 15, 30, 60), 3, 30))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::jobsReset));
+		verify(settings, never()).saveJobs(any());
+		verify(settings, never()).resetJobs();
 	}
 
 	@Test
@@ -303,7 +372,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

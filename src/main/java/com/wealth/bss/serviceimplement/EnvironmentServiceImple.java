@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.config.EnvironmentSettings;
+import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.config.PostgresEndpoint;
 import com.wealth.bss.config.RedisEndpoint;
@@ -22,6 +23,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 @Service
 public class EnvironmentServiceImple implements IfEnvironmentService {
@@ -37,11 +39,13 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final KafkaEndpoint kafka;
 	private final PostgresEndpoint postgres;
 	private final EnvironmentSettings settings;
+	private final JobSettings jobs;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+		this.jobs = jobs;
 		this.requestContextService = requestContextService;
 		this.redis = redis;
 		this.kafka = kafka;
@@ -185,6 +189,48 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		String url = origin(request.getUrl());
 		settings.saveAddress(key, url);
 		return addressInfo(url);
+	}
+
+	@Override
+	public JobSettingsDto jobsGet() {
+		requestContextService.requireAdmin();
+		return jobsInfo();
+	}
+
+	@Override
+	public JobSettingsDto jobsUpdate(JobSettingsDto request) {
+		String methodName = "jobsUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		JobSettings.Values values = request == null ? null
+				: new JobSettings.Values(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes(), request.getHolidayRuns(), request.getHolidayMinutes());
+		if (!JobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveJobs(values);
+		jobs.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return jobsInfo();
+	}
+
+	@Override
+	public JobSettingsDto jobsReset() {
+		requestContextService.requireAdmin();
+		settings.resetJobs();
+		jobs.reset();
+		return jobsInfo();
+	}
+
+	private JobSettingsDto jobsInfo() {
+		JobSettings.Values now = jobs.current();
+		JobSettingsDto dto = new JobSettingsDto();
+		dto.setEnabled(now.enabled());
+		dto.setDefaultMinutes(now.defaultMinutes());
+		dto.setMinutes(now.minutes());
+		dto.setHolidayRuns(now.holidayRuns());
+		dto.setHolidayMinutes(now.holidayMinutes());
+		dto.setCustomised(jobs.isCustomised());
+		return dto;
 	}
 
 	@Override

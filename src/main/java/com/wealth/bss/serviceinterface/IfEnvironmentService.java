@@ -2,6 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // Environment settings an admin can see and change: where Redis and Kafka are. Admin only. A change is used at once, is saved only when the
 // new address answers, and returns to the deployed one on restart. Passwords and other credentials stay in the server environment, never shown.
@@ -36,6 +37,15 @@ public interface IfEnvironmentService {
 	ConnectionDto postgresUpdate(ConnectionRequestDto request);
 
 	ConnectionDto postgresReset();
+
+	// The Angel One fetch job settings (admin only): on or off, the default interval, the intervals a user may pick (from 1, 5, 10, 15, 30, 60) and the holiday guard.
+	// Saved to wealth_settings first, then used at once, and kept after a restart. INVALID_REQUEST for a set that is not usable.
+	JobSettingsDto jobsGet();
+
+	JobSettingsDto jobsUpdate(JobSettingsDto request);
+
+	// Back to the deployed settings.
+	JobSettingsDto jobsReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);

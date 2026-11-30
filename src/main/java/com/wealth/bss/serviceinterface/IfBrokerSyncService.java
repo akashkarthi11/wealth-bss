@@ -38,6 +38,8 @@ public interface IfBrokerSyncService {
 	// Removes the user's login; false when there was none.
 	boolean userRemove();
 
-	// The daily run: every enabled Angel One row with the daily fetch on and an owner. A failure is logged and noted on the row, never thrown.
-	void runDaily();
+	// Service to service: the BFF calls this once a minute with the shared service key. Fetches the holdings of every user who is due now: auto-fetch on, inside the market window
+	// (weekdays 09:15-15:30 IST), their own interval (1 to 60 minutes) passed since the last fetch, and not paused as a holiday (the same holdings over 30 minutes). Does nothing outside the window.
+	// A failure is noted on that user's connection and never stops the next user. Returns how many users were fetched. SERVICE_KEY_REJECTED without the key.
+	int syncDue(String serviceKey);
 }

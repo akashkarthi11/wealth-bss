@@ -1,6 +1,8 @@
 package com.wealth.bss.serviceimplement;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -18,10 +20,11 @@ import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
@@ -42,6 +45,7 @@ import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Candle;
 import com.wealth.bss.config.AngelOneClient.Credentials;
 import com.wealth.bss.config.AngelOneClient.Holding;
+import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
@@ -83,6 +87,10 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	// Where the price history fetch is (one for everyone: running, or how the last one ended). Kept in memory: after a restart the screen shows nothing running and the stored days from the data.
 	private final Map<String, BrokerHistoryResultDto> historyProgress = new ConcurrentHashMap<>();
 	private final Executor historyWorker;
+	private final String serviceKey;
+	private final JobSettings jobs;
+	// Per user, the holdings last seen by the timed fetch (for the holiday guard). In memory: a restart starts the count again.
+	private final Map<String, Run> runs = new ConcurrentHashMap<>();
 	private static final String HISTORY_KEY = "all";
 	private static final int STORE_FAILED = -1;
 	private static final int STORE_SKIPPED = -2;
@@ -90,20 +98,23 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	@Autowired
 	public BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
 			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, IfThirdPartyService thirdPartyService,
-			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao) {
-		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao,
+			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
+			JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao, jobs,
 				Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), WealthServiceConstants.BROKER_HISTORY_PAUSE_MILLIS, WealthServiceConstants.BROKER_HISTORY_RETRY_PAUSES_MILLIS,
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "angel-one-history");
 					thread.setDaemon(true);
 					return thread;
-				}));
+				}), serviceKey);
 	}
 
 	BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
 			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, IfThirdPartyService thirdPartyService,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
-			Clock clock, long historyPauseMillis, long[] historyRetryPausesMillis, Executor historyWorker) {
+			JobSettings jobs, Clock clock, long historyPauseMillis, long[] historyRetryPausesMillis, Executor historyWorker, String serviceKey) {
+		this.jobs = jobs;
+		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.historyWorker = historyWorker;
 		this.clock = clock;
 		this.historyPauseMillis = historyPauseMillis;
@@ -148,75 +159,143 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 	}
 
-	// 18:30 IST on weekdays. A Redis lock keeps a second instance from running it as well (the internal lock when Redis is off or down; the run is safe to repeat).
+	// The BFF calls this once a minute with the service key. Outside the market window (weekdays 09:15-15:30 IST) it does nothing; inside, it fetches only the users whose own interval has passed
+	// and who are not paused as a holiday. The nexus lock (Redis, or internal when Redis is down, rules 10a) keeps a second instance from running the same minute. Returns the users fetched.
 	@Override
-	@Scheduled(cron = WealthServiceConstants.BROKER_FETCH_CRON, zone = WealthServiceConstants.BROKER_ZONE)
-	public void runDaily() {
-		usage.runJob(WealthServiceConstants.USAGE_JOB_BROKER_FETCH, this::dailyRun);
-	}
-
-	// The daily fetch itself, counted as one run of the job "broker-fetch". True when it worked: every row was fetched, or another instance had the lock.
-	private boolean dailyRun() {
-		String methodName = "runDaily";
-		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		if (!lock()) {
-			LOGGER.info("Daily broker fetch skipped: another instance has it");
-			return true;
+	public int syncDue(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
-		WealthConnectionEntity shared = providerRow();
-		if (shared != null && shared.getOwnerUserId() != null) {
-			adoptShared(shared.getOwnerUserId());
+		ZonedDateTime now = ZonedDateTime.now(clock);
+		if (!jobs.current().enabled() || !inWindow(now) || !nexusCache.tryLock(WealthServiceConstants.BROKER_LOCK, Duration.ofSeconds(WealthServiceConstants.BROKER_TICK_LOCK_SECONDS))) {
+			return 0;
 		}
-		boolean allWorked = dailyUsers();
-		List<WealthConnectionEntity> rows = new ArrayList<>(connectionDao.findAll().stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())
-				&& r.isEnabled() && r.isAutoFetch() && r.getOwnerUserId() != null && r.getCredentialEnc() != null && userDao.find(r.getOwnerUserId(), WealthServiceConstants.BROKER_ANGEL_ONE) == null).toList());
-		for (WealthConnectionEntity row : rows) {
-			String note;
-			try {
-				note = sync(row, row.getOwnerUserId(), WealthServiceConstants.ACTOR_CRON);
-			} catch (KarthiException e) {
-				note = "Failed: " + failureReason(e);
-			} catch (RuntimeException e) {
-				LOGGER.warn("Daily broker fetch failed: " + e.getClass().getSimpleName());
-				note = "Failed: the fetch could not be saved";
+		List<BooleanSupplier> tasks = dueTasks(now);
+		if (tasks.isEmpty()) {
+			return 0;
+		}
+		LOGGER.info(WealthServiceConstants.ENTERING + "syncDue | due=" + tasks.size());
+		usage.runJob(WealthServiceConstants.USAGE_JOB_BROKER_FETCH, () -> {
+			boolean allWorked = true;
+			for (BooleanSupplier task : tasks) {
+				allWorked = task.getAsBoolean() && allWorked;
 			}
-			allWorked = allWorked && !note.startsWith("Failed");
-			noted(row, note, WealthServiceConstants.ACTOR_CRON);
-		}
-		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + rows.size());
-		return allWorked;
+			return allWorked;
+		});
+		return tasks.size();
 	}
 
-	// Every user's own login with the daily fetch on, one at a time: a failure is noted on that user's connection only. True when all worked.
-	private boolean dailyUsers() {
+	private static boolean inWindow(ZonedDateTime now) {
+		int minute = now.getHour() * 60 + now.getMinute();
+		return now.getDayOfWeek() != DayOfWeek.SATURDAY && now.getDayOfWeek() != DayOfWeek.SUNDAY
+				&& minute >= WealthServiceConstants.BROKER_WINDOW_OPEN_MINUTE && minute <= WealthServiceConstants.BROKER_WINDOW_CLOSE_MINUTE;
+	}
+
+	// One task per user (or leftover shared row) that is due now. A failure is noted on that user's connection only and never stops the next one; a task is true when it worked.
+	private List<BooleanSupplier> dueTasks(ZonedDateTime now) {
+		List<BooleanSupplier> tasks = new ArrayList<>();
 		WealthConnectionEntity provider = providerRow();
-		if (provider == null || !provider.isEnabled() || provider.getBaseUrl() == null || provider.getBaseUrl().isBlank()) {
-			return true;
+		if (provider != null && provider.getOwnerUserId() != null) {
+			adoptShared(provider.getOwnerUserId());
 		}
-		boolean allWorked = true;
-		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {
-			Map<String, String> values = angelOne.readExtra(cipher.decrypt(row.getCredentialEnc()));
-			if (!"true".equals(values.get(KEY_AUTO))) {
-				continue;
+		if (provider != null && provider.isEnabled() && filled(provider.getBaseUrl())) {
+			String baseUrl = provider.getBaseUrl();
+			for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {
+				Map<String, String> values = angelOne.readExtra(cipher.decrypt(row.getCredentialEnc()));
+				if ("true".equals(values.get(KEY_AUTO)) && isDue(row.getUserId(), parseMillis(values.get(KEY_AT)), intervalOf(values), now)) {
+					tasks.add(() -> {
+						String note;
+						try {
+							note = syncWith(baseUrl, angelOne.credentials(values.get(KEY_API), values), row.getUserId(), WealthServiceConstants.ACTOR_CRON);
+						} catch (KarthiException e) {
+							note = "Failed: " + failureReason(e);
+						} catch (RuntimeException e) {
+							LOGGER.warn("Broker fetch failed for a user: " + e.getClass().getSimpleName());
+							note = "Failed: the fetch could not be saved";
+						}
+						saveNote(row.getUserId(), note);
+						return !note.startsWith("Failed");
+					});
+				}
 			}
-			String note;
-			try {
-				note = syncWith(provider.getBaseUrl(), angelOne.credentials(values.get(KEY_API), values), row.getUserId(), WealthServiceConstants.ACTOR_CRON);
-			} catch (KarthiException e) {
-				note = "Failed: " + failureReason(e);
-			} catch (RuntimeException e) {
-				LOGGER.warn("Daily broker fetch failed for a user: " + e.getClass().getSimpleName());
-				note = "Failed: the fetch could not be saved";
-			}
-			allWorked = allWorked && !note.startsWith("Failed");
-			saveNote(row.getUserId(), note);
 		}
-		return allWorked;
+		for (WealthConnectionEntity row : connectionDao.findAll()) {
+			if (WealthServiceConstants.BROKER_ANGEL_ONE.equals(row.getProvider()) && row.isEnabled() && row.isAutoFetch() && row.getOwnerUserId() != null && row.getCredentialEnc() != null
+					&& userDao.find(row.getOwnerUserId(), WealthServiceConstants.BROKER_ANGEL_ONE) == null
+					&& isDue(row.getOwnerUserId(), row.getLastFetchAt() == null ? 0L : row.getLastFetchAt().getTime(), jobs.current().defaultMinutes(), now)) {
+				tasks.add(() -> {
+					String note;
+					try {
+						note = sync(row, row.getOwnerUserId(), WealthServiceConstants.ACTOR_CRON);
+					} catch (KarthiException e) {
+						note = "Failed: " + failureReason(e);
+					} catch (RuntimeException e) {
+						LOGGER.warn("Broker fetch failed: " + e.getClass().getSimpleName());
+						note = "Failed: the fetch could not be saved";
+					}
+					noted(row, note, WealthServiceConstants.ACTOR_CRON);
+					return !note.startsWith("Failed");
+				});
+			}
+		}
+		return tasks;
 	}
 
-	// The nexus lock is in Redis while it answers, otherwise internal (rules 10a); either way a second run in the same window is refused.
-	private boolean lock() {
-		return nexusCache.tryLock(WealthServiceConstants.BROKER_LOCK, Duration.ofMinutes(WealthServiceConstants.BROKER_LOCK_MINUTES));
+	// Due when the interval has passed since the last fetch (a little early counts, the tick is once a minute) and the user is not paused for today.
+	private boolean isDue(String userId, long lastFetchMillis, int intervalMinutes, ZonedDateTime now) {
+		Run run = runs.get(userId);
+		if (run != null && run.day().equals(now.toLocalDate()) && run.paused()) {
+			return false;
+		}
+		return now.toInstant().toEpochMilli() - lastFetchMillis >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS;
+	}
+
+	// The user's saved interval while an admin still allows it, otherwise the admin's default.
+	private int intervalOf(Map<String, String> values) {
+		try {
+			return jobs.intervalOr(Integer.parseInt(values.getOrDefault(KEY_INTERVAL, "")));
+		} catch (NumberFormatException e) {
+			return jobs.current().defaultMinutes();
+		}
+	}
+
+	private static long parseMillis(String value) {
+		try {
+			return filled(value) ? Long.parseLong(value) : 0L;
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
+	// Holiday guard: the same holdings in several runs spread over half an hour mean the market is not trading, so the user's fetch stops for the rest of the day.
+	private void track(String userId, String signature) {
+		ZonedDateTime now = ZonedDateTime.now(clock);
+		long at = now.toInstant().toEpochMilli();
+		runs.compute(userId, (id, old) -> {
+			if (old == null || !old.day().equals(now.toLocalDate()) || !old.signature().equals(signature)) {
+				return new Run(now.toLocalDate(), signature, at, 1, false);
+			}
+			int count = old.count() + 1;
+			JobSettings.Values guard = jobs.current();
+			boolean pause = count >= guard.holidayRuns() && at - old.since() >= guard.holidayMinutes() * 60_000L;
+			if (pause && !old.paused()) {
+				LOGGER.info("Broker fetch paused for today for a user: holdings unchanged");
+			}
+			return new Run(old.day(), signature, old.since(), count, pause);
+		});
+	}
+
+	private static String signature(List<Holding> fetched) {
+		StringBuilder text = new StringBuilder();
+		for (Holding item : fetched) {
+			text.append(item.symbol()).append('|').append(item.quantity()).append('|').append(item.lastPrice()).append('|').append(item.close()).append(';');
+		}
+		return text.toString();
+	}
+
+	// The same holdings seen since (time of the first), how many runs saw them, and whether the user is paused for the day.
+	private record Run(LocalDate day, String signature, long since, int count, boolean paused) {
 	}
 
 	// Reads the holdings with the saved login and writes them to the owner's demat account; returns the note, e.g. "12 holdings, 1 closed".
@@ -249,18 +328,26 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.BROKER_PRICE_SOURCE, holdings);
 		saveCash(ownerUserId, accountId, cash, now, actor);
+		if (WealthServiceConstants.ACTOR_CRON.equals(actor)) {
+			track(ownerUserId, signature(fetched));
+		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, ownerUserId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, ownerUserId);
 		return result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed";
 	}
 
 	// The cash in the trading account is kept as a reported balance of the demat account (an estimate: Angel One's figure may include margin). It is not the account's value
-	// and not part of net worth; a failure here never fails the fetch.
+	// and not part of net worth; a failure here never fails the fetch. A new row is written only when the cash changed since the latest one, so a fetch every few minutes does not pile up rows.
 	private void saveCash(String ownerUserId, String accountId, BigDecimal cash, Timestamp now, String actor) {
 		if (cash == null) {
 			return;
 		}
 		try {
+			PaginationDto lookup = new PaginationDto();
+			lookup.setUserId(ownerUserId);
+			if (balanceDao.findLatestByUser(lookup).stream().anyMatch(b -> accountId.equals(b.getAccountId()) && b.getBalance() != null && b.getBalance().compareTo(cash) == 0)) {
+				return;
+			}
 			WealthAccountBalanceEntity entity = new WealthAccountBalanceEntity();
 			entity.setActor(actor);
 			entity.setUserId(ownerUserId);
@@ -278,6 +365,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 
 	private static final String KEY_API = "apiKey";
 	private static final String KEY_AUTO = "autoFetch";
+	private static final String KEY_INTERVAL = "intervalMinutes";
 	private static final String KEY_NOTE = "fetchNote";
 	private static final String KEY_AT = "fetchAt";
 
@@ -350,7 +438,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			}
 			Map<String, String> values = new LinkedHashMap<>(angelOne.readExtra(cipher.decrypt(row.getCredentialEnc())));
 			values.put(KEY_NOTE, note.length() > WealthServiceConstants.FETCH_NOTE_MAX_LENGTH ? note.substring(0, WealthServiceConstants.FETCH_NOTE_MAX_LENGTH) : note);
-			values.put(KEY_AT, String.valueOf(System.currentTimeMillis()));
+			values.put(KEY_AT, String.valueOf(clock.millis()));
 			userDao.saveCredential(userId, WealthServiceConstants.BROKER_ANGEL_ONE, cipher.encrypt(angelOne.writeExtra(values)));
 		} catch (RuntimeException e) {
 			LOGGER.warn("The Angel One fetch note was not kept (" + e.getClass().getSimpleName() + ")");
@@ -376,6 +464,9 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		dto.setMacSet(filled(values.get("macAddress")));
 		dto.setSaved(angelOne.credentials(values.get(KEY_API), values).complete());
 		dto.setAutoFetch("true".equals(values.get(KEY_AUTO)));
+		dto.setIntervalMinutes(intervalOf(values));
+		dto.setIntervalOptions(jobs.current().minutes());
+		dto.setJobOn(jobs.current().enabled());
 		dto.setStatus(row == null ? null : row.getLastStatus());
 		dto.setCheckedAt(row == null ? null : row.getLastCheckedAt());
 		dto.setFetchNote(values.get(KEY_NOTE));
@@ -392,6 +483,9 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		String userId = currentUser();
 		if (request == null || providerRow() == null) {
 			throw new KarthiException(request == null ? BaseError.PROVIDER_INVALID : BaseError.PROVIDER_NOT_FOUND);
+		}
+		if (request.getIntervalMinutes() != 0 && !jobs.allowed(request.getIntervalMinutes())) {
+			throw new KarthiException(BaseError.PROVIDER_INVALID);
 		}
 		Map<String, String> values = userValues(userId);
 		Map<String, String> entered = new LinkedHashMap<>();
@@ -410,6 +504,9 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			}
 		}
 		values.put(KEY_AUTO, String.valueOf(request.isAutoFetch()));
+		if (request.getIntervalMinutes() != 0) {
+			values.put(KEY_INTERVAL, String.valueOf(request.getIntervalMinutes()));
+		}
 		writeValues(userId, values);
 		return userStatus();
 	}

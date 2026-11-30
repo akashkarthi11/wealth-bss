@@ -102,7 +102,46 @@ class BrokerSyncServiceImpleTest {
 		when(users.findByProvider(any())).thenAnswer(i -> new java.util.ArrayList<>(store.values()));
 		when(users.delete(any(), any())).thenAnswer(i -> store.remove(i.getArgument(0) + "|" + i.getArgument(1)) != null);
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
-		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users);
+		moving = new Moving(java.time.ZonedDateTime.parse("2026-12-01T10:00:00+05:30[Asia/Kolkata]").toInstant());
+		jobs = new com.wealth.bss.config.JobSettings();
+		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, jobs, moving, 0L,
+				new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
+	}
+
+	private static final String SERVICE_KEY = "the-service-key";
+	private com.wealth.bss.config.JobSettings jobs;
+	private Moving moving;
+
+	// A clock the test moves: starts Tuesday 1 Dec 2026, 10:00 IST (inside the fetch window).
+	private static final class Moving extends java.time.Clock {
+		private java.time.Instant now;
+
+		Moving(java.time.Instant start) {
+			this.now = start;
+		}
+
+		void set(String isoIst) {
+			now = java.time.ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant();
+		}
+
+		void plusMinutes(long minutes) {
+			now = now.plusSeconds(minutes * 60);
+		}
+
+		@Override
+		public java.time.ZoneId getZone() {
+			return java.time.ZoneId.of("Asia/Kolkata");
+		}
+
+		@Override
+		public java.time.Clock withZone(java.time.ZoneId zone) {
+			return this;
+		}
+
+		@Override
+		public java.time.Instant instant() {
+			return now;
+		}
 	}
 
 	private WealthConnectionEntity angelRow(boolean complete, boolean enabled, boolean autoFetch, String owner) {
@@ -215,7 +254,7 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void theDailyRunFetchesEveryUserWhoSwitchedItOnAndNotedTheFailureOnThatUserOnly() {
+	void theTickFetchesEveryUserWhoSwitchedItOnAndNotesTheFailureOnThatUserOnly() {
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("22222222-2222-2222-2222-222222222222");
 		service.userSave(login("k2", "B2", "1234", "JBSWY3DP", "00:11", true));
@@ -228,7 +267,7 @@ class BrokerSyncServiceImpleTest {
 				.when(angel).portfolio(any(), any());
 		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
 
-		service.runDaily();
+		assertEquals(2, service.syncDue(SERVICE_KEY));
 
 		verify(angel, org.mockito.Mockito.times(2)).portfolio(any(), any());
 		String noteOne = cipher.decrypt(store.get("22222222-2222-2222-2222-222222222222|angel-one").getCredentialEnc());
@@ -331,13 +370,13 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void theDailyRunFetchesOnlyEnabledRowsWithTheSwitchOnAndAnOwnerAsCron() {
+	void theTickFetchesOnlyEnabledRowsWithTheSwitchOnAndAnOwnerAsCron() {
 		when(connections.findAll()).thenReturn(List.of(angelRow(true, true, true, OWNER), angelRow(true, false, true, OWNER), angelRow(true, true, false, OWNER),
 				angelRow(true, true, true, null)));
 		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", "1")), null)).when(angel).portfolio(any(), any());
 		when(accounts.findByUser(any())).thenReturn(List.of(account("acc-1")));
 
-		service.runDaily();
+		service.syncDue(SERVICE_KEY);
 
 		verify(investments, org.mockito.Mockito.times(1)).saveBrokerHoldings(eq("cron"), eq("acc-1"), any(), anyList());
 		verify(connections).clearCredential("angel-one");
@@ -346,44 +385,44 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void theDailyRunSkipsWhenTheNexusLockIsHeldAndGoesAheadWhenItIsFree() {
+	void theTickSkipsWhenTheNexusLockIsHeldAndGoesAheadWhenItIsFree() {
 		when(connections.findAll()).thenReturn(List.of(angelRow(true, true, true, OWNER)));
 		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(), null)).when(angel).portfolio(any(), any());
 		when(accounts.findByUser(any())).thenReturn(List.of(account("acc-1")));
 
 		when(nexusCache.tryLock(eq("wealth:broker-fetch:lock"), any(java.time.Duration.class))).thenReturn(false);
-		service.runDaily();
+		assertEquals(0, service.syncDue(SERVICE_KEY));
 		verify(angel, never()).portfolio(any(), any());
 
 		when(nexusCache.tryLock(eq("wealth:broker-fetch:lock"), any(java.time.Duration.class))).thenReturn(true);
-		service.runDaily();
+		assertEquals(1, service.syncDue(SERVICE_KEY));
 		verify(angel).portfolio(any(), any());
 	}
 
 	@Test
-	void theDailyRunIsCountedAsOneRunOfTheJobAndItsResultIsHonest() {
+	void aTickWithUsersDueIsCountedAsOneRunOfTheJobAndAnIdleTickIsNot() {
 		when(connections.findAll()).thenReturn(List.of(angelRow(true, true, true, OWNER)));
 		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(), null)).when(angel).portfolio(any(), any());
 		when(accounts.findByUser(any())).thenReturn(List.of(account("acc-1")));
 		ArgumentCaptor<java.util.function.BooleanSupplier> work = ArgumentCaptor.forClass(java.util.function.BooleanSupplier.class);
 
-		service.runDaily();
+		service.syncDue(SERVICE_KEY);
 		verify(usage).runJob(eq("broker-fetch"), work.capture());
-		assertTrue(work.getValue().getAsBoolean(), "a run where every row worked is a good run");
+		assertTrue(work.getValue().getAsBoolean(), "a run where every user worked is a good run");
 
 		org.mockito.Mockito.doThrow(new IllegalStateException("Account blocked")).when(angel).portfolio(any(), any());
-		assertEquals(false, work.getValue().getAsBoolean(), "a run with a failed row is a failed run");
+		assertEquals(false, work.getValue().getAsBoolean(), "a run with a failed user is a failed run");
 
-		when(nexusCache.tryLock(eq("wealth:broker-fetch:lock"), any(java.time.Duration.class))).thenReturn(false);
-		assertTrue(work.getValue().getAsBoolean(), "another instance holding the lock is not a failure");
+		moving.plusMinutes(1);
+		service.syncDue(SERVICE_KEY);
+		verify(usage, org.mockito.Mockito.times(1)).runJob(any(), any());
 	}
 
 	@Test
-	void aFailureInTheDailyRunIsNotedOnTheRowAndNeverThrown() {
-		when(connections.findAll()).thenReturn(List.of(angelRow(true, true, true, OWNER)));
+	void aFailureInTheTickIsNotedOnTheUserAndNeverThrown() {		when(connections.findAll()).thenReturn(List.of(angelRow(true, true, true, OWNER)));
 		org.mockito.Mockito.doThrow(new IllegalStateException("Account blocked")).when(angel).portfolio(any(), any());
 
-		service.runDaily();
+		service.syncDue(SERVICE_KEY);
 
 		assertTrue(cipher.decrypt(store.get(OWNER + "|angel-one").getCredentialEnc()).contains("Failed: Account blocked"), "the failure is noted on the user's own connection");
 	}
@@ -420,13 +459,254 @@ class BrokerSyncServiceImpleTest {
 		verify(balances, never()).insert(any());
 	}
 
+	// ---- the timed fetch: BFF tick once a minute, market window, per-user interval, holiday guard ----
+
+	private void oneUserWithAutoFetch(int intervalMinutes) {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		var save = login("k1", "A1", "1234", "JBSWY3DP", "00:11", true);
+		save.setIntervalMinutes(intervalMinutes);
+		service.userSave(save);
+		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
+	}
+
+	private void brokerShows(String lastPrice) {
+		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", lastPrice)), null)).when(angel).portfolio(any(), any());
+	}
+
+	@Test
+	void theTickIsRefusedWithoutTheServiceKeyAndDoesNothing() {
+		oneUserWithAutoFetch(0);
+		brokerShows("100");
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.syncDue(null)));
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.syncDue("another-key")));
+		verify(angel, never()).portfolio(any(), any());
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+	}
+
+	@Test
+	void theTickDoesNothingOutsideMarketHoursAndOnWeekends() {
+		oneUserWithAutoFetch(0);
+		brokerShows("100");
+		for (String time : List.of("2026-12-01T09:14:00", "2026-12-01T15:31:00", "2026-12-01T18:30:00", "2026-12-01T02:00:00", "2026-12-05T11:00:00", "2026-12-06T11:00:00")) {
+			moving.set(time);
+			assertEquals(0, service.syncDue(SERVICE_KEY), time);
+		}
+		verify(angel, never()).portfolio(any(), any());
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+
+		moving.set("2026-12-01T09:15:00");
+		assertEquals(1, service.syncDue(SERVICE_KEY), "the window opens at 09:15");
+		oneUserWithAutoFetch(1);
+		moving.set("2026-12-01T15:30:00");
+		assertEquals(1, service.syncDue(SERVICE_KEY), "and includes 15:30");
+	}
+
+	@Test
+	void eachUserIsFetchedOnlyWhenTheirOwnIntervalHasPassed() {
+		oneUserWithAutoFetch(30);
+		brokerShows("100");
+		assertEquals(1, service.syncDue(SERVICE_KEY), "the first fetch is due at once");
+
+		moving.plusMinutes(10);
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(19);
+		assertEquals(0, service.syncDue(SERVICE_KEY), "29 minutes is not yet 30");
+		brokerShows("101");
+		moving.plusMinutes(1);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "30 minutes has passed");
+		verify(angel, org.mockito.Mockito.times(2)).portfolio(any(), any());
+	}
+
+	@Test
+	void theDefaultIntervalIsTenMinutesAndAOneMinuteIntervalFetchesEveryTick() {
+		oneUserWithAutoFetch(0);
+		assertEquals(10, service.userStatus().getIntervalMinutes());
+		brokerShows("100");
+		service.syncDue(SERVICE_KEY);
+		moving.plusMinutes(9);
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(1);
+		brokerShows("101");
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+
+		var save = login("", "", "", "", "", true);
+		save.setIntervalMinutes(1);
+		service.userSave(save);
+		assertEquals(1, service.userStatus().getIntervalMinutes());
+		moving.plusMinutes(1);
+		brokerShows("102");
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(1);
+		brokerShows("103");
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+	}
+
+	@Test
+	void onlyTheListedIntervalsAreAcceptedAndZeroKeepsTheSavedOne() {
+		oneUserWithAutoFetch(15);
+		assertEquals(15, service.userStatus().getIntervalMinutes());
+		for (int bad : new int[] { -5, 2, 7, 61, 120 }) {
+			var save = login("", "", "", "", "", true);
+			save.setIntervalMinutes(bad);
+			assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.userSave(save)), "interval " + bad);
+		}
+		assertEquals(15, service.userStatus().getIntervalMinutes(), "a refused value changes nothing");
+		service.userSave(login("", "", "", "", "", true));
+		assertEquals(15, service.userStatus().getIntervalMinutes(), "0 keeps the saved interval");
+		for (int good : new int[] { 1, 5, 10, 15, 30, 60 }) {
+			var save = login("", "", "", "", "", true);
+			save.setIntervalMinutes(good);
+			assertEquals(good, service.userSave(save).getIntervalMinutes());
+		}
+	}
+
+	@Test
+	void identicalHoldingsOverHalfAnHourPauseTheUserForTheRestOfTheDayAndTheNextDayStartsAgain() {
+		oneUserWithAutoFetch(10);
+		brokerShows("100");
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "the fourth run, 30 minutes after the first, sees the same and pauses");
+
+		moving.plusMinutes(10);
+		assertEquals(0, service.syncDue(SERVICE_KEY), "paused for the day");
+		moving.plusMinutes(60);
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+		verify(angel, org.mockito.Mockito.times(4)).portfolio(any(), any());
+
+		moving.set("2026-12-02T09:20:00");
+		assertEquals(1, service.syncDue(SERVICE_KEY), "the next weekday fetches again");
+	}
+
+	@Test
+	void threeQuickRunsWithTheSameHoldingsDoNotPauseBecauseHalfAnHourHasNotPassed() {
+		oneUserWithAutoFetch(5);
+		brokerShows("100");
+		for (int run = 0; run < 6; run++) {
+			assertEquals(1, service.syncDue(SERVICE_KEY), "run at minute " + run * 5 + " (six runs, the same holdings, 25 minutes)");
+			moving.plusMinutes(5);
+		}
+		assertEquals(1, service.syncDue(SERVICE_KEY), "30 minutes after the first run: this one still runs and then pauses");
+		moving.plusMinutes(5);
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+	}
+
+	@Test
+	void aChangedPriceStartsTheHolidayCountAgain() {
+		oneUserWithAutoFetch(10);
+		brokerShows("100");
+		service.syncDue(SERVICE_KEY);
+		moving.plusMinutes(10);
+		service.syncDue(SERVICE_KEY);
+		moving.plusMinutes(10);
+		brokerShows("100.5");
+		service.syncDue(SERVICE_KEY);
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "10 minutes after the change");
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "20 minutes after the change: the same price again, but the count began at the change");
+		moving.plusMinutes(10);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "30 minutes after the change: this run still happens and then pauses");
+		moving.plusMinutes(10);
+		assertEquals(0, service.syncDue(SERVICE_KEY), "paused");
+	}
+
+	@Test
+	void aFailedFetchWaitsForTheNextIntervalInsteadOfRetryingEveryMinute() {
+		oneUserWithAutoFetch(10);
+		org.mockito.Mockito.doThrow(new IllegalStateException("Angel One could not be reached")).when(angel).portfolio(any(), any());
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(1);
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(9);
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		verify(angel, org.mockito.Mockito.times(2)).portfolio(any(), any());
+	}
+
+	@Test
+	void theCashIsSavedOnlyWhenItChangedSinceTheLatestBalance() {
+		oneUserWithAutoFetch(1);
+		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", "1")), new BigDecimal("1250.75"))).when(angel).portfolio(any(), any());
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		verify(balances, org.mockito.Mockito.times(1)).insert(any());
+
+		com.wealth.bss.common.model.entity.WealthAccountBalanceEntity latest = new com.wealth.bss.common.model.entity.WealthAccountBalanceEntity();
+		latest.setAccountId("demat-1");
+		latest.setBalance(new BigDecimal("1250.750"));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(latest));
+		moving.plusMinutes(1);
+		service.syncDue(SERVICE_KEY);
+		verify(balances, org.mockito.Mockito.times(1)).insert(any());
+
+		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", "1")), new BigDecimal("900"))).when(angel).portfolio(any(), any());
+		moving.plusMinutes(1);
+		service.syncDue(SERVICE_KEY);
+		verify(balances, org.mockito.Mockito.times(2)).insert(any());
+	}
+
+	private static com.wealth.bss.config.JobSettings.Values job(boolean enabled, int defaultMinutes, List<Integer> minutes, int runs, int holidayMinutes) {
+		return new com.wealth.bss.config.JobSettings.Values(enabled, defaultMinutes, minutes, runs, holidayMinutes);
+	}
+
+	@Test
+	void whenAnAdminSwitchesTheJobOffNothingIsFetchedAndTheLockIsNotTaken() {
+		oneUserWithAutoFetch(0);
+		brokerShows("100");
+		jobs.set(job(false, 10, List.of(1, 5, 10, 15, 30, 60), 3, 30));
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+		verify(angel, never()).portfolio(any(), any());
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+		assertEquals(false, service.userStatus().isJobOn());
+
+		jobs.set(job(true, 10, List.of(1, 5, 10, 15, 30, 60), 3, 30));
+		assertEquals(1, service.syncDue(SERVICE_KEY), "switched on again, the user is due");
+		assertTrue(service.userStatus().isJobOn());
+	}
+
+	@Test
+	void theDefaultIntervalAndTheIntervalsAUserMayPickComeFromTheAdminSettings() {
+		jobs.set(job(true, 15, List.of(5, 15), 3, 30));
+		oneUserWithAutoFetch(0);
+		var status = service.userStatus();
+		assertEquals(15, status.getIntervalMinutes(), "no interval saved: the admin's default");
+		assertEquals(List.of(5, 15), status.getIntervalOptions());
+
+		var refused = login("", "", "", "", "", true);
+		refused.setIntervalMinutes(30);
+		assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.userSave(refused)), "30 is not allowed now");
+		var picked = login("", "", "", "", "", true);
+		picked.setIntervalMinutes(5);
+		assertEquals(5, service.userSave(picked).getIntervalMinutes());
+
+		jobs.set(job(true, 15, List.of(10, 15), 3, 30));
+		assertEquals(15, service.userStatus().getIntervalMinutes(), "the saved 5 is no longer allowed: back to the default");
+	}
+
+	@Test
+	void theHolidayGuardUsesTheAdminsRunsAndMinutes() {
+		jobs.set(job(true, 5, List.of(5), 2, 10));
+		oneUserWithAutoFetch(0);
+		brokerShows("100");
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		moving.plusMinutes(5);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "second run, 5 minutes in");
+		moving.plusMinutes(5);
+		assertEquals(1, service.syncDue(SERVICE_KEY), "third run, 10 minutes in: this one still runs and then pauses");
+		moving.plusMinutes(5);
+		assertEquals(0, service.syncDue(SERVICE_KEY), "paused");
+	}
+
 	// ---- price history from Angel One: common market data, admin only, every stock anyone holds ----
 
 	private static final java.time.ZoneId IST = java.time.ZoneId.of("Asia/Kolkata");
 
 	private BrokerSyncServiceImple historyService(String isoIstTime) {
 		java.time.Clock clock = java.time.Clock.fixed(java.time.ZonedDateTime.parse(isoIstTime + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run);
+		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, jobs, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
 	}
 
 	private BrokerSyncServiceImple readyForHistory(String isoIstTime) {

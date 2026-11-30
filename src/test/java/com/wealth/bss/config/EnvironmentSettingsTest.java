@@ -28,6 +28,7 @@ class EnvironmentSettingsTest {
 	private RedisEndpoint redis;
 	private KafkaEndpoint kafka;
 	private EnvironmentSettings settings;
+	private JobSettings jobs;
 
 	@BeforeEach
 	void setUp() {
@@ -35,7 +36,8 @@ class EnvironmentSettingsTest {
 		cipher = new SettingsCipher(KEY);
 		redis = mock(RedisEndpoint.class);
 		kafka = mock(KafkaEndpoint.class);
-		settings = new EnvironmentSettings(dao, cipher, redis, kafka);
+		jobs = new JobSettings();
+		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs);
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(kafka.defaultServers()).thenReturn("");
@@ -77,6 +79,53 @@ class EnvironmentSettingsTest {
 		settings.pickAtBoot();
 		verify(redis, never()).set(any(), anyInt(), any(), any());
 		verify(kafka, never()).set(any(), any(), any());
+	}
+
+	private static final String SAVED_JOBS = "{\"enabled\":false,\"defaultMinutes\":5,\"minutes\":[5,15],\"holidayRuns\":4,\"holidayMinutes\":45,\"customised\":true}";
+
+	@Test
+	void atBootTheSavedJobSettingsAreUsedAndAMissingRowIsCreatedFromTheDefaults() {
+		when(dao.findAll()).thenReturn(List.of(row("job_broker_fetch", SAVED_JOBS, null, null)));
+		settings.pickAtBoot();
+		assertEquals(new JobSettings.Values(false, 5, List.of(5, 15), 4, 45), jobs.current());
+		verify(dao, never()).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
+
+		JobSettings fresh = new JobSettings();
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh);
+		when(dao.findAll()).thenReturn(List.of());
+		second.pickAtBoot();
+		assertEquals(JobSettings.defaults(), fresh.current());
+		verify(dao).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"minutes\":[1,5,10,15,30,60]") && "cron".equals(e.getActor())));
+	}
+
+	@Test
+	void aSavedJobRowThatIsNotValidKeepsTheDefaultsAndNeverStopsTheOtherSettings() {
+		when(dao.findAll()).thenReturn(List.of(row("redis", "other.example.com:6380", null, null), row("job_broker_fetch", "{\"enabled\":true,\"defaultMinutes\":7,\"minutes\":[7],\"holidayRuns\":3,\"holidayMinutes\":30}", null, null)));
+		settings.pickAtBoot();
+		assertEquals(JobSettings.defaults(), jobs.current());
+		verify(redis).set("other.example.com", 6380, null, null);
+
+		when(dao.findAll()).thenReturn(List.of(row("job_broker_fetch", "not json", null, null)));
+		settings.pickAtBoot();
+		assertEquals(JobSettings.defaults(), jobs.current());
+	}
+
+	@Test
+	void beforeTheMigrationTheJobRowCannotBeCreatedAndBootStillWorks() {
+		when(dao.findAll()).thenReturn(List.of(row("redis", "other.example.com:6380", null, null)));
+		doThrow(new IllegalStateException("violates check constraint")).when(dao).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
+		settings.pickAtBoot();
+		verify(redis).set("other.example.com", 6380, null, null);
+		assertEquals(JobSettings.defaults(), jobs.current());
+	}
+
+	@Test
+	void savingAndResettingTheJobSettingsWritesTheRowAsJson() {
+		settings.saveJobs(new JobSettings.Values(false, 15, List.of(15, 30), 3, 60));
+		verify(dao).upsert(argThat(e -> "job_broker_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":false") && e.getSettingValue().contains("\"minutes\":[15,30]")
+				&& e.getUsername() == null && e.getPasswordEnc() == null));
+		settings.resetJobs();
+		verify(dao).upsert(argThat(e -> "job_broker_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"enabled\":true") && e.getSettingValue().contains("\"defaultMinutes\":10")));
 	}
 
 	@Test

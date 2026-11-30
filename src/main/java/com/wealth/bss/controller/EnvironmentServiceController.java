@@ -12,6 +12,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 @RestController
 public class EnvironmentServiceController implements IfEnvironmentServiceContract {
@@ -24,6 +25,24 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public EnvironmentServiceController(IfEnvironmentService environmentService, ApiResponseTemplate responseTemplate) {
 		this.environmentService = environmentService;
 		this.responseTemplate = responseTemplate;
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsGet() throws KarthiException {
+		LOGGER.info("Entering jobsGet");
+		return responseTemplate.apires(environmentService.jobsGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsUpdate(JobSettingsDto request) throws KarthiException {
+		LOGGER.info("Entering jobsUpdate");
+		return responseTemplate.apires(environmentService.jobsUpdate(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<JobSettingsDto, Void>> jobsReset() throws KarthiException {
+		LOGGER.info("Entering jobsReset");
+		return responseTemplate.apires(environmentService.jobsReset(), BaseError.Success);
 	}
 
 	@Override

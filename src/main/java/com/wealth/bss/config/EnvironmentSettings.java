@@ -1,5 +1,6 @@
 package com.wealth.bss.config;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -9,10 +10,14 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthSettingDao;
 import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.JobSettingsDto;
 
 // The table wealth_settings is the source of truth for Redis, Kafka and the two service addresses. When the BSS boots it picks Redis and Kafka from
 // the table and holds them in memory (RedisEndpoint, KafkaEndpoint); a missing row is created from the deployed setting. Every change an admin
@@ -22,17 +27,20 @@ public class EnvironmentSettings {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(EnvironmentSettings.class);
 	private static final Pattern HOST_PORT = Pattern.compile("^([^:]+):(\\d{1,5})$");
+	private static final ObjectMapper JSON = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
 	private final IfWealthSettingDao dao;
 	private final SettingsCipher cipher;
 	private final RedisEndpoint redis;
 	private final KafkaEndpoint kafka;
+	private final JobSettings jobs;
 
-	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka) {
+	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs) {
 		this.dao = dao;
 		this.cipher = cipher;
 		this.redis = redis;
 		this.kafka = kafka;
+		this.jobs = jobs;
 	}
 
 	// Boot: read the table once and hold what it says. If the table cannot be read the deployed settings stay in use.
@@ -43,8 +51,52 @@ public class EnvironmentSettings {
 			pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
 			pickKafka(find(rows, WealthServiceConstants.SETTING_KAFKA));
 			LOGGER.info("Environment settings picked from wealth_settings");
+			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// The job settings are on their own: a table that cannot hold the row yet (migration not applied) or a row that is not valid leaves the deployed defaults in use.
+	private void pickJobs(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_BROKER, jobsJson(JobSettings.defaults()), null, null)));
+				return;
+			}
+			JobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), JobSettingsDto.class);
+			JobSettings.Values values = new JobSettings.Values(saved.isEnabled(), saved.getDefaultMinutes(), saved.getMinutes(), saved.getHolidayRuns(), saved.getHolidayMinutes());
+			if (JobSettings.valid(values)) {
+				jobs.set(values);
+			} else {
+				LOGGER.warn("The saved job settings are not valid; the deployed ones are used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// ---- the Angel One fetch job settings: saved before they are used ----
+
+	public void saveJobs(JobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_BROKER, jobsJson(values), null, null));
+	}
+
+	public void resetJobs() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_BROKER, jobsJson(JobSettings.defaults()), null, null));
+	}
+
+	private static String jobsJson(JobSettings.Values values) {
+		JobSettingsDto dto = new JobSettingsDto();
+		dto.setEnabled(values.enabled());
+		dto.setDefaultMinutes(values.defaultMinutes());
+		dto.setMinutes(values.minutes());
+		dto.setHolidayRuns(values.holidayRuns());
+		dto.setHolidayMinutes(values.holidayMinutes());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The job settings could not be written", e);
 		}
 	}
 
