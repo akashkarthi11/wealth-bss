@@ -294,6 +294,138 @@ public final class StatementReader {
 		}
 	}
 
+	// slice savings account layout: a summary line "Opening balance, Total credits, Interest earned, Total debits, Closing balance" (five rupee amounts), then rows "DD Mon 'YY details ref ±₹amount ₹balance"
+	// whose details can wrap onto the next lines. Reading stops at the atoms (their own tables); the savings side of a round up is already in the rows.
+	private static final Pattern SAVINGS_HEADER = Pattern.compile("^DATE DETAILS REF NO\\. AMOUNT BALANCE$");
+	private static final Pattern SAVINGS_ROW = Pattern.compile("^(\\d{1,2}) ([A-Za-z]{3}) '(\\d{2}) (.+?) (\\d{8,}(?:_\\d+)?) (-?)₹([\\d,]+(?:\\.\\d+)?) ₹([\\d,]+(?:\\.\\d+)?)$");
+	private static final Pattern SAVINGS_SUMMARY = Pattern.compile("^₹[\\d,]+(?:\\.\\d+)?(?: ₹[\\d,]+(?:\\.\\d+)?){4}$");
+	private static final Pattern SAVINGS_NOISE = Pattern.compile("^(Need help\\?.*|For grievance.*|\\d{1,2} [A-Za-z]{3} '\\d{2} - \\d{1,2} [A-Za-z]{3} '\\d{2}|\\d+/\\d+|Generated on.*)$");
+	private static final Pattern SAVINGS_ATOM = Pattern.compile("^.+ atom$");
+	private static final Pattern SAVINGS_HOLDER = Pattern.compile("^(?:Mr|Mrs|Ms|Mx|Dr)\\.? (.+)$");
+	private static final Pattern SAVINGS_UPI = Pattern.compile("^UPI-(Debit|Credit)-\\d+-(.+?)-[A-Za-z]{4}0[A-Za-z0-9]{6}-.*$");
+
+	private static List<BigDecimal> savingsSummary(String[] lines) {
+		for (int i = 0; i < lines.length; i++) {
+			if (lines[i].trim().startsWith("Opening balance Total credits Interest earned Total debits Closing balance")) {
+				for (int j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+					if (SAVINGS_SUMMARY.matcher(lines[j].trim()).matches()) {
+						List<BigDecimal> amounts = new ArrayList<>();
+						for (String part : lines[j].trim().split(" ")) {
+							amounts.add(number(part.replace("₹", "")));
+						}
+						return amounts.contains(null) ? null : amounts;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	private static String savingsDescription(String details) {
+		String joined = details.replace("​", "").trim();
+		Matcher upi = SAVINGS_UPI.matcher(joined);
+		if (upi.matches()) {
+			return (upi.group(1).equals("Debit") ? "UPI to " : "UPI from ") + upi.group(2).trim();
+		}
+		return joined;
+	}
+
+	// The rows of a slice savings statement, each checked against the balance printed after it: the opening balance plus the signed amounts must reach every printed balance and the closing balance.
+	// All rows are sure when that holds from the first row to the last; otherwise they are returned not sure. Account transfers (card payments) and round ups are transfers. Empty when the text is not this layout.
+	static List<Line> savingsLines(String text) {
+		String[] lines = text.split("\\R");
+		List<BigDecimal> summary = savingsSummary(lines);
+		List<Line> rows = new ArrayList<>();
+		if (summary == null) {
+			return rows;
+		}
+		String holder = savingsHolder(lines);
+		List<BigDecimal> balances = new ArrayList<>();
+		List<BigDecimal> signed = new ArrayList<>();
+		StringBuilder details = null;
+		String day = null;
+		boolean debit = false;
+		BigDecimal amount = null;
+		boolean inTable = false;
+		for (String raw : lines) {
+			String line = raw.trim();
+			if (SAVINGS_HEADER.matcher(line).matches()) {
+				inTable = true;
+				continue;
+			}
+			if (!inTable) {
+				continue;
+			}
+			if (SAVINGS_ATOM.matcher(line).matches()) {
+				break;
+			}
+			Matcher row = SAVINGS_ROW.matcher(line);
+			if (row.matches()) {
+				if (day != null) {
+					rows.add(savingsRow(day, details.toString(), amount, debit, holder));
+				}
+				day = sliceDay(row.group(1), row.group(2), row.group(3));
+				details = new StringBuilder(row.group(4));
+				debit = !row.group(6).isEmpty();
+				amount = number(row.group(7));
+				BigDecimal balance = number(row.group(8));
+				if (day == null || amount == null || balance == null) {
+					return new ArrayList<>();
+				}
+				signed.add(debit ? amount.negate() : amount);
+				balances.add(balance);
+			} else if (day != null && !line.isEmpty() && !SAVINGS_NOISE.matcher(line).matches()) {
+				details.append(line);
+			}
+		}
+		if (day != null) {
+			rows.add(savingsRow(day, details.toString(), amount, debit, holder));
+		}
+		BigDecimal running = summary.get(0);
+		boolean sure = !rows.isEmpty();
+		for (int i = 0; i < rows.size(); i++) {
+			running = running.add(signed.get(i));
+			sure = sure && running.compareTo(balances.get(i)) == 0;
+		}
+		sure = sure && running.compareTo(summary.get(4)) == 0;
+		if (!sure) {
+			return rows;
+		}
+		List<Line> checked = new ArrayList<>();
+		for (Line row : rows) {
+			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true, row.kind()));
+		}
+		return checked;
+	}
+
+	private static String savingsHolder(String[] lines) {
+		for (String line : lines) {
+			Matcher holder = SAVINGS_HOLDER.matcher(line.trim());
+			if (holder.matches()) {
+				return holder.group(1).replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
+			}
+			if (SAVINGS_HEADER.matcher(line.trim()).matches()) {
+				break;
+			}
+		}
+		return "";
+	}
+
+	// A UPI row whose other party is the account holder (the printed name can be cut short) moves money between the holder's own accounts.
+	private static boolean savingsOwnTransfer(String holder, String details) {
+		Matcher upi = SAVINGS_UPI.matcher(details.replace("​", "").trim());
+		if (holder.isEmpty() || !upi.matches()) {
+			return false;
+		}
+		String other = upi.group(2).replaceAll("\\s+", " ").trim().toUpperCase(Locale.ROOT);
+		return other.length() >= 8 && holder.startsWith(other);
+	}
+
+	private static Line savingsRow(String day, String details, BigDecimal amount, boolean debit, String holder) {
+		boolean transfer = details.startsWith("Account Transfer") || details.startsWith("Round ups") || savingsOwnTransfer(holder, details);
+		return new Line(day, null, savingsDescription(details), amount.setScale(2, RoundingMode.HALF_UP), debit, false, transfer ? "transfer" : null);
+	}
+
 	// Every transaction row of the statement, in order. The HDFC card layout is known (sure); the slice layout is read from its sections and checked against its printed totals; any other row that
 	// looks like a dated amount is read by the general rule (not sure).
 	public static List<Line> lines(String text) {
@@ -304,6 +436,10 @@ public final class StatementReader {
 		List<Line> slice = sliceLines(text);
 		if (!slice.isEmpty()) {
 			return slice;
+		}
+		List<Line> savings = savingsLines(text);
+		if (!savings.isEmpty()) {
+			return savings;
 		}
 		for (String raw : text.split("\\R")) {
 			Matcher card = HDFC_ROW.matcher(raw);
@@ -374,6 +510,12 @@ public final class StatementReader {
 	public static List<String> figures(String text) {
 		List<String> found = new ArrayList<>();
 		if (text == null) {
+			return found;
+		}
+		List<BigDecimal> savings = savingsSummary(text.split("\\R"));
+		if (savings != null) {
+			found.add(String.format(Locale.ENGLISH, "Closing Balance ₹%,.2f", savings.get(4)));
+			found.add(String.format(Locale.ENGLISH, "Opening Balance ₹%,.2f", savings.get(0)));
 			return found;
 		}
 		String body = text.replaceAll("\\s+", " ");

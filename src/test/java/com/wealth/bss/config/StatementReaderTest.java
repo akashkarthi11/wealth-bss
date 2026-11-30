@@ -272,4 +272,41 @@ public class StatementReaderTest {
 		org.junit.jupiter.api.Assertions.assertEquals(1, rows.size());
 		org.junit.jupiter.api.Assertions.assertFalse(rows.get(0).sure(), "the printed transfer total is not covered by any row");
 	}
+
+	private static String savingsText(String closing, String lastBalance) {
+		return String.join("\r\n", "Mr ASHA  KUMARAN", "Customer ID 1", "Savings account", "Opening balance Total credits Interest earned Total debits Closing balance", "+ + - =", "₹1,000 ₹5,000 ₹2.5 ₹2,800 ₹" + closing,
+				"DATE DETAILS REF NO. AMOUNT BALANCE",
+				"01 Oct '26 Interest Cr. for 30-Sep-2026 20261001229677401 ₹2.5 ₹1,002.5",
+				"01 Oct '26 Account Transfer-Debit-REF 627400039584 20261001303332401 -₹300 ₹702.5", "-Payment",
+				"02 Oct '26 UPI-Credit-217034030800-ASHA KUMAR-HDFC0001947-asha@ybl 20261002253676201 ₹5,000 ₹5,702.5",
+				"03 Oct '26 UPI-Debit-216971934903-UNITY SMALL FINA 20261003412198601 -₹2,500 ₹3,202.5", "NCE -UTIB0001920-unity@axis-topup",
+				"Need help? Contact our support team at help@slice.bank.in", "1 Oct '26 - 31 Oct '26", "7/8", "DATE DETAILS REF NO. AMOUNT BALANCE",
+				"04 Oct '26 Round ups 1606529270 -₹1 ₹" + lastBalance,
+				"Round ups atom", "Opening balance Total credits Interest earned Total debits Closing balance", "₹12 ₹1 ₹0 ₹0 ₹13", "DATE DETAILS REF NO. AMOUNT BALANCE", "04 Oct '26 Round ups 1606529270_1 ₹1 ₹13");
+	}
+
+	@Test
+	void aSliceSavingsStatementIsReadFromItsBalanceColumnAndEveryRowIsSure() {
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(savingsText("3,201.5", "3,201.5"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(5, rows.size(), "the atom table is not read");
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().allMatch(StatementReader.Line::sure));
+		org.junit.jupiter.api.Assertions.assertEquals("transfer", rows.get(1).kind(), "a card payment is not spending");
+		org.junit.jupiter.api.Assertions.assertTrue(rows.get(1).debit());
+		org.junit.jupiter.api.Assertions.assertEquals("UPI from ASHA KUMAR", rows.get(2).description());
+		org.junit.jupiter.api.Assertions.assertEquals("transfer", rows.get(2).kind(), "money from the holder to the holder is not income");
+		org.junit.jupiter.api.Assertions.assertFalse(rows.get(2).debit());
+		org.junit.jupiter.api.Assertions.assertEquals("UPI to UNITY SMALL FINANCE", rows.get(3).description(), "the wrapped details are joined");
+		org.junit.jupiter.api.Assertions.assertEquals("transfer", rows.get(4).kind(), "a round up goes to the user's own atom");
+		org.junit.jupiter.api.Assertions.assertNull(rows.get(0).kind());
+		org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("Closing Balance ₹3,201.50", "Opening Balance ₹1,000.00"), StatementReader.figures(savingsText("3,201.5", "3,201.5")));
+	}
+
+	@Test
+	void aSliceSavingsStatementWhoseBalancesDoNotAddUpIsNotSure() {
+		java.util.List<StatementReader.Line> rows = StatementReader.lines(savingsText("3,201.5", "3,205.5"));
+
+		org.junit.jupiter.api.Assertions.assertEquals(5, rows.size());
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().noneMatch(StatementReader.Line::sure));
+	}
 }
