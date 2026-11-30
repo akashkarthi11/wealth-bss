@@ -29,6 +29,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
+import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.config.NseFilingClient;
@@ -95,7 +96,7 @@ class StockEvidenceServiceImpleTest {
 
 		assertFalse(run.isRunning());
 		assertEquals(1, run.getStored());
-		assertEquals("1 stock: 1 statements stored", run.getNote());
+		assertEquals("1 stock: 1 statements stored; no technical figures for HAL (needs fresh price history)", run.getNote());
 		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
 		verify(sources).saveShared(eq("owner"), saved.capture());
 		WealthResearchSourceEntity row = saved.getValue();
@@ -126,7 +127,7 @@ class StockEvidenceServiceImpleTest {
 
 		assertEquals(1, run.getSkipped());
 		assertEquals(0, run.getStored());
-		assertEquals("1 stock: 0 statements stored, 1 already up to date", run.getNote());
+		assertEquals("1 stock: 0 statements stored, 1 already up to date; no technical figures for HAL (needs fresh price history)", run.getNote());
 		verify(nse, never()).xbrl(any());
 		verify(sources, never()).saveShared(any(), any());
 	}
@@ -150,7 +151,7 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(1, run.getStored(), "only HAL: OTHER's filing says it is HAL's, LATE's period differs from NSE's index");
 		assertEquals(1, run.getNone());
 		assertEquals(3, run.getFailed());
-		assertEquals("5 stocks: 1 statements stored; NSE lists no statement for TATAGOLD; failed: BAD, OTHER, LATE. Collect again to try them again", run.getNote());
+		assertEquals("5 stocks: 1 statements stored; NSE lists no statement for TATAGOLD; failed: BAD, OTHER, LATE. Collect again to try them again; no technical figures for TATAGOLD, BAD, OTHER, LATE, HAL (needs fresh price history)", run.getNote());
 		verify(sources, org.mockito.Mockito.times(1)).saveShared(any(), any());
 	}
 
@@ -175,7 +176,7 @@ class StockEvidenceServiceImpleTest {
 
 		assertEquals(3, run.getAnnouncements());
 		assertEquals(0, run.getAnnouncementsFailed());
-		assertEquals("1 stock: 0 statements stored; NSE lists no statement for HAL; 3 new announcements", run.getNote());
+		assertEquals("1 stock: 0 statements stored; NSE lists no statement for HAL; 3 new announcements; no technical figures for HAL (needs fresh price history)", run.getNote());
 		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
 		verify(sources, org.mockito.Mockito.times(3)).saveShared(eq("owner"), saved.capture());
 		WealthResearchSourceEntity first = saved.getAllValues().get(0);
@@ -220,7 +221,7 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(1, run.getStored());
 		assertEquals(1, run.getAnnouncements());
 		assertEquals(1, run.getAnnouncementsFailed());
-		assertTrue(run.getNote().endsWith("; 1 new announcements; announcements failed for BAD"), run.getNote());
+		assertTrue(run.getNote().contains("; 1 new announcements; announcements failed for BAD"), run.getNote());
 	}
 
 	@Test
@@ -255,6 +256,94 @@ class StockEvidenceServiceImpleTest {
 		assertTrue(StockEvidenceServiceImple.keep(announcement("General Updates", "Acquisition of a subsidiary", "u", "2026-11-30T10:08:00Z")));
 		assertEquals("news", StockEvidenceServiceImple.announcementType(announcement("Analysts/Institutional Investor Meet/Con. Call Updates", "x", "u", "2026-11-30T10:08:00Z")));
 		assertEquals("corporate_announcement", StockEvidenceServiceImple.announcementType(announcement("Dividend", "x", "u", "2026-11-30T10:08:00Z")));
+	}
+
+	private static List<WealthDailyCloseEntity> closes(int days, double first, double step, Instant last) {
+		List<WealthDailyCloseEntity> list = new java.util.ArrayList<>();
+		for (int i = 0; i < days; i++) {
+			WealthDailyCloseEntity close = new WealthDailyCloseEntity();
+			close.setAsOf(Timestamp.from(last.minus(days - 1 - i, java.time.temporal.ChronoUnit.DAYS)));
+			close.setPrice(BigDecimal.valueOf(first + step * i));
+			list.add(close);
+		}
+		return list;
+	}
+
+	@Test
+	void technicalFiguresAreCalculatedFromTheStoredClosesAndStoredAsVerifiedSharedEvidence() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		Instant last = Instant.now().minus(1, java.time.temporal.ChronoUnit.DAYS);
+		when(investments.findDailyCloses("id-HAL", "angel-one-eod")).thenReturn(closes(60, 100, 1, last));
+
+		var run = service.collect();
+
+		assertEquals(1, run.getTechnicals());
+		assertEquals(0, run.getTechnicalsSkipped());
+		assertTrue(run.getNote().endsWith("; 1 technical figures stored"), run.getNote());
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getValue();
+		assertEquals("technical_indicator", row.getSourceType());
+		assertEquals("verified", row.getVerificationStatus());
+		assertEquals("Angel One / Wealth", row.getPublisher());
+		assertEquals("https://smartapi.angelone.in/getCandleData/NSE/HAL#technical-indicators", row.getUrl());
+		assertEquals(Timestamp.from(last), row.getPublishedAt());
+		JsonNode figures = new ObjectMapper().readTree(row.getEvidence()).path("indicators");
+		assertEquals(60, figures.path("observations").asInt());
+		assertEquals(159.0, figures.path("close").asDouble(), 0.001);
+		assertEquals(149.5, figures.path("sma20").asDouble(), 0.001, "mean of 140..159");
+		assertEquals(134.5, figures.path("sma50").asDouble(), 0.001, "mean of 110..159");
+		assertTrue(figures.path("sma200").isNull(), "only 60 closes");
+		assertEquals(100.0, figures.path("rsi14").asDouble(), 0.001, "no loss at all");
+		assertTrue(figures.path("macd").asDouble() > 0, "a steady rise puts the fast average above the slow one");
+		assertTrue(row.getExcerpt().contains("SMA200 not available"), row.getExcerpt());
+		assertTrue(new ObjectMapper().readTree(row.getEvidence()).path("no_intraday_data").asBoolean());
+	}
+
+	@Test
+	void technicalFiguresNeedEnoughClosesAndANewOneAndAreLeftOutOtherwise() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("FEW"), stock("OLD"), stock("NONE")));
+		when(nse.latestFiling(any())).thenReturn(Optional.empty());
+		Instant yesterday = Instant.now().minus(1, java.time.temporal.ChronoUnit.DAYS);
+		when(investments.findDailyCloses("id-FEW", "angel-one-eod")).thenReturn(closes(49, 100, 1, yesterday));
+		when(investments.findDailyCloses("id-OLD", "angel-one-eod")).thenReturn(closes(120, 100, 1, Instant.now().minus(9, java.time.temporal.ChronoUnit.DAYS)));
+
+		var run = service.collect();
+
+		assertEquals(0, run.getTechnicals());
+		assertEquals(3, run.getTechnicalsSkipped());
+		assertTrue(run.getNote().contains("no technical figures for FEW, OLD, NONE (needs fresh price history)"), run.getNote());
+		verify(sources, never()).saveShared(any(), any());
+	}
+
+	@Test
+	void rsiIsTheSimpleAverageOfTheLastFourteenChanges() {
+		double[] values = new double[15];
+		values[0] = 100;
+		for (int i = 1; i < 15; i++) {
+			values[i] = values[i - 1] + (i % 2 == 1 ? 2 : -1);
+		}
+		assertEquals(66.67, Math.round(StockEvidenceServiceImple.rsi14(values) * 100) / 100.0, 0.001, "gains 14, losses 7");
+	}
+
+	@Test
+	void theListShowsTheNewestTechnicalFigures() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BEL")));
+		WealthResearchSourceEntity technical = new WealthResearchSourceEntity();
+		technical.setTicker("HAL");
+		technical.setPublishedAt(Timestamp.from(Instant.parse("2026-11-27T10:00:00Z")));
+		technical.setEvidence("{\"indicators\":{\"rsi14\":58.12,\"sma50\":441.2,\"sma200\":null,\"macd\":1.2345}}");
+		when(sources.findLatestTechnicals()).thenReturn(List.of(technical));
+
+		EvidenceDto list = service.list();
+
+		assertEquals(new BigDecimal("58.12"), list.getStatements().get(0).getRsi14());
+		assertEquals(new BigDecimal("441.2"), list.getStatements().get(0).getSma50());
+		assertNull(list.getStatements().get(0).getSma200());
+		assertEquals(new BigDecimal("1.2345"), list.getStatements().get(0).getMacd());
+		assertEquals(Timestamp.from(Instant.parse("2026-11-27T10:00:00Z")), list.getStatements().get(0).getTechnicalAsOf());
+		assertNull(list.getStatements().get(1).getTechnicalAsOf());
 	}
 
 	@Test

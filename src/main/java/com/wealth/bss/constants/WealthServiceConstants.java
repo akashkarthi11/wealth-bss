@@ -441,6 +441,9 @@ public final class WealthServiceConstants {
 	public static final String SOURCE_UNVERIFIED = "unverified";
 	public static final String SOURCE_TYPE_ANNOUNCEMENT = "corporate_announcement";
 	public static final String SOURCE_TYPE_NEWS = "news";
+	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
+	public static final int TECHNICAL_MIN_CLOSES = 50;
+	public static final int TECHNICAL_MAX_AGE_DAYS = 7;
 	public static final int ANNOUNCEMENT_FIRST_DAYS = 90;
 	public static final String BROKER_HISTORY = "/history";
 	public static final String BROKER_HISTORY_STATUS = "/history-status";

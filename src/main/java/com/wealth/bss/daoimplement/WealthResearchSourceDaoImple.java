@@ -49,6 +49,11 @@ public class WealthResearchSourceDaoImple extends WealthBaseDaoImple implements 
 	}
 
 	@Override
+	public List<WealthResearchSourceEntity> findLatestTechnicals() {
+		return jdbcTemplate.query(QueryConstants.FIND_LATEST_TECHNICALS, new BeanPropertyRowMapper<>(WealthResearchSourceEntity.class));
+	}
+
+	@Override
 	public Timestamp findLatestAnnouncementAt(String ticker) {
 		return jdbcTemplate.queryForObject(QueryConstants.FIND_LATEST_ANNOUNCEMENT_AT, Timestamp.class, ticker);
 	}

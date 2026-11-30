@@ -5,6 +5,7 @@ import java.sql.Timestamp;
 import java.util.List;
 
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
@@ -47,6 +48,9 @@ public interface IfWealthInvestmentDao {
 
 	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone (id, symbol and exchange filled in), by symbol.
 	List<WealthInstrumentEntity> findHeldInstruments();
+
+	// Every daily close stored under source for one instrument, oldest first (asOf and price).
+	List<WealthDailyCloseEntity> findDailyCloses(String instrumentId, String source);
 
 	// The daily closes stored under source for one instrument: days (how many), firstAsOf and lastAsOf (null when none).
 	WealthPriceHistorySummaryEntity findPriceHistoryByInstrument(String instrumentId, String source);

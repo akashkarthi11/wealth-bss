@@ -15,6 +15,7 @@ import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
+import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
@@ -151,6 +152,11 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	@Override
 	public List<WealthInstrumentEntity> findHeldInstruments() {
 		return jdbcTemplate.query(QueryConstants.FIND_HELD_INSTRUMENTS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
+	}
+
+	@Override
+	public List<WealthDailyCloseEntity> findDailyCloses(String instrumentId, String source) {
+		return jdbcTemplate.query(QueryConstants.FIND_DAILY_CLOSES, new BeanPropertyRowMapper<>(WealthDailyCloseEntity.class), instrumentId, source);
 	}
 
 	@Override

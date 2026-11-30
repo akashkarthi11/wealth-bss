@@ -20,6 +20,9 @@ public interface IfWealthResearchSourceDao {
 	// When the newest NSE announcement or news item stored for the ticker was filed; null when none is stored.
 	Timestamp findLatestAnnouncementAt(String ticker);
 
+	// The newest stored technical-indicator row of each ticker (the figures are in its evidence JSON).
+	List<WealthResearchSourceEntity> findLatestTechnicals();
+
 	// Per ticker: how many NSE announcements and news items are stored, and the newest one's time and category.
 	List<WealthAnnouncementSummaryEntity> findAnnouncementSummaries();
 }

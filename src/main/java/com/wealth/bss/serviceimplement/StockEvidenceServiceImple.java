@@ -1,9 +1,11 @@
 package com.wealth.bss.serviceimplement;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,6 +26,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
 import com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity;
+import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.config.NseFilingClient;
@@ -122,6 +125,10 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		for (WealthAnnouncementSummaryEntity summary : sourceDao.findAnnouncementSummaries()) {
 			announcements.put(summary.getTicker(), summary);
 		}
+		Map<String, WealthResearchSourceEntity> technicals = new HashMap<>();
+		for (WealthResearchSourceEntity source : sourceDao.findLatestTechnicals()) {
+			technicals.put(source.getTicker(), source);
+		}
 		List<EvidenceStatementDto> rows = new ArrayList<>();
 		for (WealthInstrumentEntity instrument : investmentDao.findHeldInstruments()) {
 			EvidenceStatementDto row = row(instrument.getSymbol(), latest.get(instrument.getSymbol()));
@@ -131,6 +138,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				row.setNewestAnnouncementAt(news.getNewestAt());
 				row.setNewestAnnouncementCategory(news.getNewestCategory());
 			}
+			technicalFigures(row, technicals.get(instrument.getSymbol()));
 			rows.add(row);
 		}
 		EvidenceDto result = new EvidenceDto();
@@ -163,6 +171,27 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("A stored statement's evidence could not be read (" + e.getClass().getSimpleName() + ")");
 		}
 		return dto;
+	}
+
+	private static void technicalFigures(EvidenceStatementDto dto, WealthResearchSourceEntity source) {
+		if (source == null) {
+			return;
+		}
+		try {
+			JsonNode figures = MAPPER.readTree(source.getEvidence() == null ? "{}" : source.getEvidence()).path("indicators");
+			dto.setTechnicalAsOf(source.getPublishedAt());
+			dto.setRsi14(number(figures, "rsi14"));
+			dto.setSma50(number(figures, "sma50"));
+			dto.setSma200(number(figures, "sma200"));
+			dto.setMacd(number(figures, "macd"));
+		} catch (Exception e) {
+			LOGGER.warn("A stored technical figure's evidence could not be read (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	private static BigDecimal number(JsonNode figures, String name) {
+		JsonNode value = figures.path(name);
+		return value.isMissingNode() || value.isNull() ? null : new BigDecimal(value.asText());
 	}
 
 	private static BigDecimal figure(JsonNode figures, String name) {
@@ -199,6 +228,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		List<String> failedNames = new ArrayList<>();
 		List<String> noneNames = new ArrayList<>();
 		List<String> announcementFailed = new ArrayList<>();
+		List<String> technicalSkipped = new ArrayList<>();
 		for (WealthInstrumentEntity instrument : todo) {
 			String outcome = one(instrument.getSymbol());
 			int news = announce(instrument.getSymbol());
@@ -207,6 +237,12 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				announcementFailed.add(instrument.getSymbol());
 			} else {
 				result.setAnnouncements(result.getAnnouncements() + news);
+			}
+			if (technical(instrument)) {
+				result.setTechnicals(result.getTechnicals() + 1);
+			} else {
+				result.setTechnicalsSkipped(result.getTechnicalsSkipped() + 1);
+				technicalSkipped.add(instrument.getSymbol());
 			}
 			switch (outcome) {
 			case "stored" -> result.setStored(result.getStored() + 1);
@@ -231,7 +267,9 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				+ (noneNames.isEmpty() ? "" : "; NSE lists no statement for " + names(noneNames))
 				+ (failedNames.isEmpty() ? "" : "; failed: " + names(failedNames) + ". Collect again to try them again")
 				+ (result.getAnnouncements() > 0 ? "; " + result.getAnnouncements() + " new announcements" : "")
-				+ (announcementFailed.isEmpty() ? "" : "; announcements failed for " + names(announcementFailed)));
+				+ (announcementFailed.isEmpty() ? "" : "; announcements failed for " + names(announcementFailed))
+				+ (result.getTechnicals() > 0 ? "; " + result.getTechnicals() + " technical figures stored" : "")
+				+ (technicalSkipped.isEmpty() ? "" : "; no technical figures for " + names(technicalSkipped) + " (needs fresh price history)"));
 		LOGGER.info("Stock evidence: " + result.getNote());
 		return result;
 	}
@@ -247,6 +285,8 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		copy.setFailed(result.getFailed());
 		copy.setAnnouncements(result.getAnnouncements());
 		copy.setAnnouncementsFailed(result.getAnnouncementsFailed());
+		copy.setTechnicals(result.getTechnicals());
+		copy.setTechnicalsSkipped(result.getTechnicalsSkipped());
 		progress.set(copy);
 	}
 
@@ -292,6 +332,112 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
 			return "failed";
 		}
+	}
+
+	// The technical figures of one stock from its stored daily closes (Angel One, no call to anyone): stored as one shared row per stock that is refreshed on every collection. false when fewer than 50 closes
+	// are stored or the newest close is over 7 days old (the price history needs fetching first).
+	private boolean technical(WealthInstrumentEntity instrument) {
+		try {
+			List<WealthDailyCloseEntity> closes = investmentDao.findDailyCloses(instrument.getId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+			if (closes.size() < WealthServiceConstants.TECHNICAL_MIN_CLOSES) {
+				return false;
+			}
+			Timestamp last = closes.get(closes.size() - 1).getAsOf();
+			if (last.toInstant().isBefore(Instant.now().minus(WealthServiceConstants.TECHNICAL_MAX_AGE_DAYS, ChronoUnit.DAYS))) {
+				return false;
+			}
+			double[] values = closes.stream().mapToDouble(close -> close.getPrice().doubleValue()).toArray();
+			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, technicalSource(instrument.getSymbol(), values, last));
+			return true;
+		} catch (IllegalStateException | IllegalArgumentException | NullPointerException e) {
+			LOGGER.warn("Technical figures could not be calculated for one stock (" + e.getClass().getSimpleName() + ")");
+			return false;
+		}
+	}
+
+	private static Double sma(double[] values, int period) {
+		if (values.length < period) {
+			return null;
+		}
+		double sum = 0;
+		for (int i = values.length - period; i < values.length; i++) {
+			sum += values[i];
+		}
+		return sum / period;
+	}
+
+	// Exponential moving average series: seeded with the plain average of the first period values, then smoothed.
+	private static double[] ema(double[] values, int period) {
+		if (values.length < period) {
+			return new double[0];
+		}
+		double k = 2.0 / (period + 1);
+		double[] out = new double[values.length - period + 1];
+		double seed = 0;
+		for (int i = 0; i < period; i++) {
+			seed += values[i];
+		}
+		out[0] = seed / period;
+		for (int i = period; i < values.length; i++) {
+			out[i - period + 1] = values[i] * k + out[i - period] * (1 - k);
+		}
+		return out;
+	}
+
+	// RSI over the last 14 changes as plain averages of gains and losses; 100 when there is no loss.
+	static double rsi14(double[] values) {
+		double gains = 0;
+		double losses = 0;
+		for (int i = values.length - 14; i < values.length; i++) {
+			double change = values[i] - values[i - 1];
+			gains += Math.max(0, change);
+			losses += Math.max(0, -change);
+		}
+		return losses == 0 ? 100 : 100 - 100 / (1 + (gains / 14) / (losses / 14));
+	}
+
+	private static BigDecimal round(Double value, int places) {
+		return value == null ? null : BigDecimal.valueOf(value).setScale(places, RoundingMode.HALF_UP);
+	}
+
+	private static WealthResearchSourceEntity technicalSource(String symbol, double[] values, Timestamp last) {
+		double[] fast = ema(values, 12);
+		double[] slow = ema(values, 26);
+		double[] line = new double[slow.length];
+		for (int i = 0; i < slow.length; i++) {
+			line[i] = fast[fast.length - slow.length + i] - slow[i];
+		}
+		double[] signal = ema(line, 9);
+		ObjectNode figures = MAPPER.createObjectNode();
+		figures.put("as_of", last.toInstant().atZone(IST).toLocalDate().toString());
+		figures.put("observations", values.length);
+		figures.put("close", round(values[values.length - 1], 2));
+		figures.put("sma20", round(sma(values, 20), 2));
+		figures.put("sma50", round(sma(values, 50), 2));
+		figures.put("sma200", round(sma(values, 200), 2));
+		figures.put("rsi14", round(rsi14(values), 2));
+		figures.put("macd", round(line.length == 0 ? null : line[line.length - 1], 4));
+		figures.put("macd_signal", round(signal.length == 0 ? null : signal[signal.length - 1], 4));
+		ObjectNode evidence = MAPPER.createObjectNode();
+		evidence.put("provider", "Angel One daily closes, calculated by Wealth");
+		evidence.put("methodology", "SMA20/50/200 of the daily close; RSI14 from simple 14-period average gains and losses; MACD from 12 and 26 EMA with a 9 EMA signal.");
+		evidence.set("indicators", figures);
+		evidence.put("source_observations", values.length);
+		evidence.put("source_as_of", figures.path("as_of").asText());
+		evidence.put("no_intraday_data", true);
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(WealthServiceConstants.SOURCE_TYPE_TECHNICAL);
+		row.setTitle("Technical indicators - " + symbol);
+		row.setUrl("https://smartapi.angelone.in/getCandleData/NSE/" + symbol + "#technical-indicators");
+		row.setPublisher("Angel One / Wealth");
+		row.setPublishedAt(last);
+		String sma200 = figures.path("sma200").isNull() ? "not available" : figures.path("sma200").asText();
+		row.setExcerpt("RSI14 " + figures.path("rsi14").asText() + "; SMA20 " + figures.path("sma20").asText() + "; SMA50 " + figures.path("sma50").asText() + "; SMA200 " + sma200 + "; MACD "
+				+ figures.path("macd").asText() + ".");
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_VERIFIED);
+		return row;
 	}
 
 	// One stock's announcements: asks NSE from the day of the newest stored one (a day earlier, to be safe), or the last 90 days the first time, and stores each kept item once. Returns the number
