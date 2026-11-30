@@ -17,6 +17,11 @@ import com.wealth.common.model.dto.sms.SmsDeviceCreateRequestDto;
 import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
+import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 
 @RestController
@@ -57,8 +62,32 @@ public class SmsServiceController implements IfSmsServiceContract {
 	}
 
 	@Override
-	public ResponseEntity<ApiResponse<List<String>, Void>> banks(SmsTokenRequestDto request) throws KarthiException {
+	public ResponseEntity<ApiResponse<List<SmsBankDto>, Void>> banks(SmsTokenRequestDto request) throws KarthiException {
 		LOGGER.info("Entering sms banks");
 		return responseTemplate.apires(smsService.banks(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SmsBankDto, Void>> suggest(SmsSuggestRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms suggest");
+		return responseTemplate.apires(smsService.suggest(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<List<SmsSenderDto>, Void>> listSenders() throws KarthiException {
+		LOGGER.info("Entering sms senders list");
+		return responseTemplate.apires(smsService.listSenders(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SmsSenderDto, Void>> decideSender(SmsSenderDecideRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms senders decide");
+		return responseTemplate.apires(smsService.decideSender(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SmsSenderDto, Void>> addSender(SmsSenderAddRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms senders add");
+		return responseTemplate.apires(smsService.addSender(request), BaseError.Success);
 	}
 }

@@ -14,6 +14,11 @@ import com.wealth.common.model.dto.sms.SmsDeviceCreateRequestDto;
 import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
+import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 
 // The device calls need a signed-in user. The push is public (the interceptor lets the /sms-ingest prefix through): the phone's secret token travels in the body and is checked first.
@@ -32,5 +37,17 @@ public interface IfSmsServiceContract {
 	ResponseEntity<ApiResponse<SmsPushResultDto, Void>> push(@RequestBody SmsPushRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.SMS_BANKS)
-	ResponseEntity<ApiResponse<List<String>, Void>> banks(@RequestBody SmsTokenRequestDto request) throws KarthiException;
+	ResponseEntity<ApiResponse<List<SmsBankDto>, Void>> banks(@RequestBody SmsTokenRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SUGGEST)
+	ResponseEntity<ApiResponse<SmsBankDto, Void>> suggest(@RequestBody SmsSuggestRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENDERS_LIST)
+	ResponseEntity<ApiResponse<List<SmsSenderDto>, Void>> listSenders() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENDERS_DECIDE)
+	ResponseEntity<ApiResponse<SmsSenderDto, Void>> decideSender(@RequestBody SmsSenderDecideRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENDERS_ADD)
+	ResponseEntity<ApiResponse<SmsSenderDto, Void>> addSender(@RequestBody SmsSenderAddRequestDto request) throws KarthiException;
 }

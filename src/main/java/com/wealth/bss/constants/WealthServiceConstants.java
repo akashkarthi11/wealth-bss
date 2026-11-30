@@ -223,6 +223,15 @@ public final class WealthServiceConstants {
 	public static final String SMS_DEVICE_REVOKE = SMS_BASE + "/device/revoke";
 	public static final String SMS_PUSH = "/wealth-service/api/v1/sms-ingest/push";
 	public static final String SMS_BANKS = "/wealth-service/api/v1/sms-ingest/banks";
+	public static final String SMS_SUGGEST = "/wealth-service/api/v1/sms-ingest/suggest";
+	public static final String SMS_SENDERS_LIST = SMS_BASE + "/senders/list";
+	public static final String SMS_SENDERS_DECIDE = SMS_BASE + "/senders/decide";
+	public static final String SMS_SENDERS_ADD = SMS_BASE + "/senders/add";
+	public static final String SMS_SENDER_PATTERN = "^[A-Z0-9-]{2,20}$";
+	public static final String SMS_SENDER_APPROVED = "approved";
+	public static final String SMS_SENDER_PENDING = "pending";
+	public static final String SMS_SENDER_REJECTED = "rejected";
+	public static final int SMS_BANK_WORD_MAX = 60;
 	public static final String ACTOR_SMS_DEVICE = "sms-device";
 	public static final String SMS_REF_PREFIX = "sms:";
 	public static final String SMS_CATEGORY = "Bank SMS";

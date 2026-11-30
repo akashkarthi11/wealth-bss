@@ -12,20 +12,24 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BankAlertParser;
 import com.wealth.bss.config.SmsAlertParser;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfBankImportService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfSmsService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -36,6 +40,11 @@ import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsMessageDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
+import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDto;
+import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 import com.wealth.common.model.dto.transaction.BankImportResultDto;
 import com.wealth.common.model.dto.transaction.BankLineDto;
@@ -51,19 +60,25 @@ public class SmsServiceImple implements IfSmsService {
 
 	private final IfWealthSmsDeviceDao deviceDao;
 	private final IfWealthAccountDao accountDao;
+	private final IfWealthBankSenderDao senderDao;
 	private final IfBankImportService importService;
+	private final IfRequestContextService requestContextService;
 	private final LoginRateLimiter rateLimiter;
 	private final Clock clock;
 
 	@Autowired
-	public SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfBankImportService importService, LoginRateLimiter rateLimiter) {
-		this(deviceDao, accountDao, importService, rateLimiter, Clock.system(ZONE));
+	public SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService,
+			IfRequestContextService requestContextService, LoginRateLimiter rateLimiter) {
+		this(deviceDao, accountDao, senderDao, importService, requestContextService, rateLimiter, Clock.system(ZONE));
 	}
 
-	SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfBankImportService importService, LoginRateLimiter rateLimiter, Clock clock) {
+	SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService,
+			IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, Clock clock) {
 		this.deviceDao = deviceDao;
 		this.accountDao = accountDao;
+		this.senderDao = senderDao;
 		this.importService = importService;
+		this.requestContextService = requestContextService;
 		this.rateLimiter = rateLimiter;
 		this.clock = clock;
 	}
@@ -153,18 +168,135 @@ public class SmsServiceImple implements IfSmsService {
 	}
 
 	@Override
-	public List<String> banks(SmsTokenRequestDto request) {
+	public List<SmsBankDto> banks(SmsTokenRequestDto request) {
 		String methodName = "banks";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
 		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
-		PaginationDto owner = new PaginationDto();
-		owner.setUserId(device.getUserId());
-		List<String> banks = accountDao.findByUser(owner).stream()
-				.filter(account -> WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus()) && account.getBankName() != null && !account.getBankName().isBlank())
-				.map(account -> account.getBankName().trim()).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+		List<SmsBankDto> banks = banksOf(device.getUserId(), ownerBanks(device.getUserId()));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | banks=" + banks.size());
 		return banks;
+	}
+
+	@Override
+	public SmsBankDto suggest(SmsSuggestRequestDto request) {
+		String methodName = "suggest";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
+		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
+		String asked = request.getBank() == null ? "" : request.getBank().trim();
+		String bank = ownerBanks(device.getUserId()).stream().filter(name -> name.equalsIgnoreCase(asked)).findFirst().orElse(null);
+		if (bank == null) {
+			throw new KarthiException(BaseError.SMS_BANK_UNKNOWN);
+		}
+		String sender = senderOf(request.getSender());
+		WealthBankSenderEntity known = senderDao.find(bank, sender);
+		if (known == null) {
+			senderDao.insert(bank, sender, WealthServiceConstants.SMS_SENDER_PENDING, device.getUserId());
+		} else if (WealthServiceConstants.SMS_SENDER_REJECTED.equals(known.getStatus())) {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		SmsBankDto dto = banksOf(device.getUserId(), List.of(bank)).get(0);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return dto;
+	}
+
+	@Override
+	public List<SmsSenderDto> listSenders() {
+		requestContextService.requireAdmin();
+		return senderDao.findAll().stream().map(SmsServiceImple::senderDto).toList();
+	}
+
+	@Override
+	public SmsSenderDto decideSender(SmsSenderDecideRequestDto request) {
+		String methodName = "decideSender";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()
+				|| !senderDao.decide(request.getId(), request.isApprove() ? WealthServiceConstants.SMS_SENDER_APPROVED : WealthServiceConstants.SMS_SENDER_REJECTED, RequestHeaderUtil.getUserId())) {
+			throw new KarthiException(BaseError.SMS_SENDER_NOT_FOUND);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return senderDto(senderDao.findById(request.getId()));
+	}
+
+	@Override
+	public SmsSenderDto addSender(SmsSenderAddRequestDto request) {
+		String methodName = "addSender";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		String bank = request == null || request.getBank() == null ? "" : request.getBank().trim();
+		if (bank.length() < 2 || bank.length() > WealthServiceConstants.SMS_BANK_WORD_MAX) {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		String sender = senderOf(request.getSender());
+		WealthBankSenderEntity known = senderDao.find(bank, sender);
+		String id;
+		if (known == null) {
+			id = senderDao.insert(bank, sender, WealthServiceConstants.SMS_SENDER_APPROVED, RequestHeaderUtil.getUserId());
+		} else if (WealthServiceConstants.SMS_SENDER_PENDING.equals(known.getStatus())) {
+			senderDao.decide(known.getId(), WealthServiceConstants.SMS_SENDER_APPROVED, RequestHeaderUtil.getUserId());
+			id = known.getId();
+		} else if (WealthServiceConstants.SMS_SENDER_APPROVED.equals(known.getStatus())) {
+			id = known.getId();
+		} else {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return senderDto(senderDao.findById(id));
+	}
+
+	// The bank names of the owner's active accounts, each once, A to Z.
+	private List<String> ownerBanks(String userId) {
+		PaginationDto owner = new PaginationDto();
+		owner.setUserId(userId);
+		return accountDao.findByUser(owner).stream()
+				.filter(account -> WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus()) && account.getBankName() != null && !account.getBankName().isBlank())
+				.map(account -> account.getBankName().trim()).distinct().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+	}
+
+	// Each bank with the shared sender names whose bank word is part of its name: approved ones for everyone, pending ones only for who suggested them.
+	private List<SmsBankDto> banksOf(String userId, List<String> banks) {
+		List<WealthBankSenderEntity> rows = senderDao.findUsable(userId);
+		List<SmsBankDto> out = new ArrayList<>();
+		for (String bank : banks) {
+			SmsBankDto dto = new SmsBankDto();
+			dto.setBank(bank);
+			String upper = bank.toUpperCase(Locale.ROOT);
+			for (WealthBankSenderEntity row : rows) {
+				if (row.getBankName() == null || !upper.contains(row.getBankName().trim().toUpperCase(Locale.ROOT)) || dto.getSenders().contains(row.getSenderName())) {
+					continue;
+				}
+				dto.getSenders().add(row.getSenderName());
+				if (WealthServiceConstants.SMS_SENDER_PENDING.equals(row.getStatus())) {
+					dto.getPending().add(row.getSenderName());
+				}
+			}
+			out.add(dto);
+		}
+		return out;
+	}
+
+	private static String senderOf(String raw) {
+		String sender = raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
+		if (!sender.matches(WealthServiceConstants.SMS_SENDER_PATTERN)) {
+			throw new KarthiException(BaseError.SMS_SENDER_INVALID);
+		}
+		return sender;
+	}
+
+	private static SmsSenderDto senderDto(WealthBankSenderEntity row) {
+		SmsSenderDto dto = new SmsSenderDto();
+		if (row == null) {
+			return dto;
+		}
+		dto.setId(row.getId());
+		dto.setBank(row.getBankName());
+		dto.setSender(row.getSenderName());
+		dto.setStatus(row.getStatus());
+		dto.setSuggestedBy(row.getSuggestedByEmail());
+		dto.setCreatedAt(row.getCreatedAt() == null ? null : row.getCreatedAt().toInstant().toString());
+		return dto;
 	}
 
 	// The phone a token belongs to. The token is checked for its shape first; a wrong, unknown or removed one gets one generic refusal, and repeated wrong ones from one address are stopped.

@@ -29,12 +29,15 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.serviceinterface.IfBankImportService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.IdRequestDto;
@@ -43,6 +46,10 @@ import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsMessageDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
+import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
+import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
+import com.wealth.common.model.dto.sms.SmsSuggestRequestDto;
 import com.wealth.common.model.dto.sms.SmsTokenRequestDto;
 import com.wealth.common.model.dto.transaction.BankImportResultDto;
 import com.wealth.common.model.dto.transaction.BankLineDto;
@@ -58,6 +65,8 @@ class SmsServiceTest {
 
 	private IfWealthSmsDeviceDao dao;
 	private IfWealthAccountDao accounts;
+	private IfWealthBankSenderDao senders;
+	private IfRequestContextService context;
 	private IfBankImportService importer;
 	private LoginRateLimiter limiter;
 	private SmsServiceImple service;
@@ -67,10 +76,12 @@ class SmsServiceTest {
 	void setUp() {
 		dao = mock(IfWealthSmsDeviceDao.class);
 		accounts = mock(IfWealthAccountDao.class);
+		senders = mock(IfWealthBankSenderDao.class);
+		context = mock(IfRequestContextService.class);
 		importer = mock(IfBankImportService.class);
 		limiter = mock(LoginRateLimiter.class);
 		when(limiter.attempt(anyString(), anyLong(), anyLong())).thenReturn(true);
-		service = new SmsServiceImple(dao, accounts, importer, limiter, Clock.fixed(now, ZoneId.of("Asia/Kolkata")));
+		service = new SmsServiceImple(dao, accounts, senders, importer, context, limiter, Clock.fixed(now, ZoneId.of("Asia/Kolkata")));
 		RequestHeaderUtil.setUserId(USER);
 		RequestHeaderUtil.setIp("10.0.0.9");
 	}
@@ -171,21 +182,90 @@ class SmsServiceTest {
 		return entity;
 	}
 
+	private static WealthBankSenderEntity sender(String bank, String name, String status) {
+		WealthBankSenderEntity entity = new WealthBankSenderEntity();
+		entity.setId("81111111-1111-4111-8111-111111111111");
+		entity.setBankName(bank);
+		entity.setSenderName(name);
+		entity.setStatus(status);
+		return entity;
+	}
+
 	@Test
-	void thePhoneGetsTheOwnersActiveBanksOnceEachAndNeverWithoutItsToken() {
+	void thePhoneGetsTheOwnersActiveBanksWithTheSharedSenderNamesAndNeverWithoutItsToken() {
 		RequestHeaderUtil.setUserId(null);
 		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
 		ArgumentCaptor<PaginationDto> asked = ArgumentCaptor.forClass(PaginationDto.class);
-		when(accounts.findByUser(asked.capture())).thenReturn(new ArrayList<>(List.of(account("ICICI", "active"), account("HDFC ", "active"), account("hdfc", "active"),
-				account("Axis", "closed"), account(" ", "active"))));
+		when(accounts.findByUser(asked.capture())).thenReturn(new ArrayList<>(List.of(account("ICICI Bank", "active"), account("HDFC Bank ", "active"),
+				account("hdfc bank", "active"), account("Axis", "closed"), account(" ", "active"), account("Slice", "active"))));
+		when(senders.findUsable(USER)).thenReturn(List.of(sender("HDFC", "HDFCBK", "approved"), sender("hdfc", "HDFCBN", "approved"), sender("ICICI", "ICICIB", "approved"),
+				sender("AXIS", "AXISBK", "approved"), sender("Slice", "SLICEIT", "pending")));
 		SmsTokenRequestDto request = new SmsTokenRequestDto();
 		request.setToken(TOKEN);
-		assertEquals(List.of("HDFC", "hdfc", "ICICI"), service.banks(request));
+		List<SmsBankDto> banks = service.banks(request);
 		assertEquals(USER, asked.getValue().getUserId());
+		assertEquals(List.of("HDFC Bank", "hdfc bank", "ICICI Bank", "Slice"), banks.stream().map(SmsBankDto::getBank).toList());
+		assertEquals(List.of("HDFCBK", "HDFCBN"), banks.get(0).getSenders());
+		assertEquals(List.of(), banks.get(0).getPending());
+		assertEquals(List.of("ICICIB"), banks.get(2).getSenders());
+		assertEquals(List.of("SLICEIT"), banks.get(3).getSenders());
+		assertEquals(List.of("SLICEIT"), banks.get(3).getPending(), "the owner's own suggestion is usable at once and marked pending");
 
 		request.setToken("short");
 		assertEquals(BaseError.SMS_TOKEN_INVALID, assertThrows(KarthiException.class, () -> service.banks(request)).getMessage());
 		assertEquals(BaseError.SMS_TOKEN_INVALID, assertThrows(KarthiException.class, () -> service.banks(null)).getMessage());
+	}
+
+	@Test
+	void aSuggestionIsPendingForTheOwnersBankOnlyAndARejectedNameIsRefused() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		when(accounts.findByUser(any())).thenReturn(new ArrayList<>(List.of(account("Slice", "active"))));
+		when(senders.findUsable(USER)).thenReturn(List.of(sender("Slice", "SLICEIT", "pending")));
+		SmsSuggestRequestDto request = new SmsSuggestRequestDto();
+		request.setToken(TOKEN);
+		request.setBank("slice");
+		request.setSender(" sliceit ");
+		SmsBankDto bank = service.suggest(request);
+		verify(senders).insert("Slice", "SLICEIT", "pending", USER);
+		assertEquals("Slice", bank.getBank());
+		assertEquals(List.of("SLICEIT"), bank.getPending());
+
+		request.setBank("HDFC");
+		assertEquals(BaseError.SMS_BANK_UNKNOWN, assertThrows(KarthiException.class, () -> service.suggest(request)).getMessage());
+		request.setBank("Slice");
+		request.setSender("bad name!");
+		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.suggest(request)).getMessage());
+		request.setSender("NOPE");
+		when(senders.find("Slice", "NOPE")).thenReturn(sender("Slice", "NOPE", "rejected"));
+		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.suggest(request)).getMessage());
+		verify(senders, never()).insert(eq("Slice"), eq("NOPE"), anyString(), anyString());
+	}
+
+	@Test
+	void theAdminDecidesPendingNamesAndAddsApprovedOnes() {
+		WealthBankSenderEntity pending = sender("Slice", "SLICEIT", "pending");
+		when(senders.findAll()).thenReturn(List.of(pending));
+		assertEquals("SLICEIT", service.listSenders().get(0).getSender());
+		verify(context).requireAdmin();
+
+		SmsSenderDecideRequestDto decide = new SmsSenderDecideRequestDto();
+		decide.setId(pending.getId());
+		decide.setApprove(true);
+		when(senders.decide(pending.getId(), "approved", USER)).thenReturn(true);
+		when(senders.findById(pending.getId())).thenReturn(sender("Slice", "SLICEIT", "approved"));
+		assertEquals("approved", service.decideSender(decide).getStatus());
+		when(senders.decide(pending.getId(), "approved", USER)).thenReturn(false);
+		assertEquals(BaseError.SMS_SENDER_NOT_FOUND, assertThrows(KarthiException.class, () -> service.decideSender(decide)).getMessage());
+
+		SmsSenderAddRequestDto add = new SmsSenderAddRequestDto();
+		add.setBank(" Kotak ");
+		add.setSender("kotakb");
+		when(senders.insert("Kotak", "KOTAKB", "approved", USER)).thenReturn("91111111-1111-4111-8111-111111111111");
+		when(senders.findById("91111111-1111-4111-8111-111111111111")).thenReturn(sender("Kotak", "KOTAKB", "approved"));
+		assertEquals("KOTAKB", service.addSender(add).getSender());
+		add.setBank("K");
+		assertEquals(BaseError.SMS_SENDER_INVALID, assertThrows(KarthiException.class, () -> service.addSender(add)).getMessage());
 	}
 
 	@Test
