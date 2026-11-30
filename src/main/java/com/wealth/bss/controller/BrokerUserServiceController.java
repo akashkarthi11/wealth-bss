@@ -54,13 +54,13 @@ public class BrokerUserServiceController implements IfBrokerUserServiceContract 
 	@Override
 	public ResponseEntity<ApiResponse<BrokerHistoryResultDto, Void>> historyStatus() throws KarthiException {
 		LOGGER.info("Entering broker history status");
-		return responseTemplate.apires(brokerService.userHistoryStatus(), BaseError.Success);
+		return responseTemplate.apires(brokerService.priceHistoryStatus(), BaseError.Success);
 	}
 
 	@Override
 	public ResponseEntity<ApiResponse<BrokerHistoryResultDto, Void>> history() throws KarthiException {
 		LOGGER.info("Entering broker history");
-		return responseTemplate.apires(brokerService.userHistory(), BaseError.Success);
+		return responseTemplate.apires(brokerService.priceHistoryStart(), BaseError.Success);
 	}
 
 	@Override

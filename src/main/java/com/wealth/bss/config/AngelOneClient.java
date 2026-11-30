@@ -39,6 +39,7 @@ public class AngelOneClient {
 	private static final String HOLDINGS = "/rest/secure/angelbroking/portfolio/v1/getAllHolding";
 	private static final String FUNDS = "/rest/secure/angelbroking/user/v1/getRMS";
 	private static final String CANDLES = "/rest/secure/angelbroking/historical/v1/getCandleData";
+	private static final String SEARCH = "/rest/secure/angelbroking/order/v1/searchScrip";
 	private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 	private static final int SECONDS = 15;
 	private static final int TOTP_STEP_SECONDS = 30;
@@ -173,6 +174,40 @@ public class AngelOneClient {
 				}
 			}
 			return result;
+		} catch (IOException e) {
+			throw new IllegalStateException("Angel One could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Angel One call was interrupted");
+		}
+	}
+
+	// The Angel One token of a share, from Angel One's search (the exchange and the share's symbol): the cash-segment line (RELIANCE-EQ) first, else the line named exactly like the symbol. null when
+	// Angel One lists none. It is for a share that is not in the signed-in login's own holdings, which give their tokens directly.
+	public String shareToken(String baseUrl, Credentials credentials, String accessToken, String exchange, String symbol) {
+		try {
+			String body = mapper.writeValueAsString(Map.of("exchange", exchange, "searchscrip", symbol));
+			JsonNode answer = send("search", request(baseUrl + SEARCH, credentials).header("Authorization", "Bearer " + accessToken).POST(HttpRequest.BodyPublishers.ofString(body)).build());
+			JsonNode rows = answer.path("data");
+			if (!rows.isArray()) {
+				return null;
+			}
+			String upper = symbol.toUpperCase(Locale.ROOT);
+			String exact = null;
+			for (JsonNode row : rows) {
+				String line = row.path("tradingsymbol").asText("").trim().toUpperCase(Locale.ROOT);
+				String token = row.path("symboltoken").asText("").trim();
+				if (token.isEmpty()) {
+					continue;
+				}
+				if (line.equals(upper + "-EQ")) {
+					return token;
+				}
+				if (line.equals(upper)) {
+					exact = token;
+				}
+			}
+			return exact;
 		} catch (IOException e) {
 			throw new IllegalStateException("Angel One could not be reached");
 		} catch (InterruptedException e) {

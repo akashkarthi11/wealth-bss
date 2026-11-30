@@ -28,6 +28,7 @@ import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
+import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Holding;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -419,7 +420,7 @@ class BrokerSyncServiceImpleTest {
 		verify(balances, never()).insert(any());
 	}
 
-	// ---- price history from Angel One ----
+	// ---- price history from Angel One: common market data, admin only, every stock anyone holds ----
 
 	private static final java.time.ZoneId IST = java.time.ZoneId.of("Asia/Kolkata");
 
@@ -440,177 +441,19 @@ class BrokerSyncServiceImpleTest {
 		return new AngelOneClient.Candle(java.time.LocalDate.parse(day), new BigDecimal(close));
 	}
 
-	@SuppressWarnings("unchecked")
-	@Test
-	void aPriceHistoryFetchStoresEachStocksClosesAtTheCloseTimeAndKeepsTodayOutWhileTheMarketIsOpen() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T12:00:00");
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1"), holding("OLD-EQ", "NSE", "0", "1", "1"))).when(angel).holdingsWith(any(), any(), eq("jwt"));
-		org.mockito.Mockito.doReturn(List.of(candle("2026-11-26", "100"), candle("2026-11-27", "101.5"), candle("2026-11-30", "102"), candle("2026-12-01", "103"))).when(angel)
-				.dailyCloses(any(), any(), eq("jwt"), any(), any(), any(), any());
-		when(investments.findInstrumentId("indian_equity", "HAL")).thenReturn("inst-hal");
-		when(investments.findInstrumentId("indian_equity", "BEL")).thenReturn("inst-bel");
-		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(2);
-		com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity summary = new com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity();
-		summary.setDays(285);
-		summary.setLastAsOf(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z")));
-		when(investments.findPriceHistorySummaryByUser(OWNER, "angel-one-eod")).thenReturn(summary);
-
-		var result = history.userHistory();
-
-		assertEquals(2, result.getStocks(), "a holding with no quantity is not asked for");
-		assertEquals(2, result.getFetched());
-		assertEquals(0, result.getFailed());
-		assertEquals(4, result.getStored());
-		assertEquals(285, result.getDays());
-		assertEquals("2 stocks: 4 daily closes stored", result.getNote());
-		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
-		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
-		verify(investments).saveInstrumentPrices(eq("owner"), eq("inst-hal"), eq("angel-one-eod"), asOf.capture(), prices.capture());
-		assertEquals(List.of(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-26T10:00:00Z")), java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z"))), asOf.getValue(),
-				"each close is stamped 15:30 Indian time; today (market open) and a future day are left out");
-		assertEquals(List.of(new BigDecimal("100"), new BigDecimal("101.5")), prices.getValue());
-		verify(angel, org.mockito.Mockito.times(2)).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("1"), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(420)), eq(java.time.LocalDate.of(2026, 11, 30)));
-		verify(nexusRead, org.mockito.Mockito.atLeastOnce()).evict(any(), eq(OWNER));
+	private static com.wealth.bss.common.model.entity.WealthInstrumentEntity instrument(String id, String symbol) {
+		com.wealth.bss.common.model.entity.WealthInstrumentEntity entity = new com.wealth.bss.common.model.entity.WealthInstrumentEntity();
+		entity.setId(id);
+		entity.setSymbol(symbol);
+		entity.setExchange("NSE");
+		return entity;
 	}
 
-	@SuppressWarnings("unchecked")
-	@Test
-	void afterTheMarketsFinalMinutesTodaysCloseIsKept() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
-		org.mockito.Mockito.doReturn(List.of(candle("2026-11-27", "101"), candle("2026-11-30", "102"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		when(investments.findInstrumentId(any(), eq("HAL"))).thenReturn("inst-hal");
-		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(2);
-
-		history.userHistory();
-
-		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
-		verify(investments).saveInstrumentPrices(any(), any(), any(), asOf.capture(), anyList());
-		assertEquals(2, asOf.getValue().size());
-		assertEquals(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-30T10:00:00Z")), asOf.getValue().get(1));
+	// the stocks anyone holds (what is fetched) and the stocks of the signed-in login itself (where the tokens come from)
+	private void stocksHeld(List<com.wealth.bss.common.model.entity.WealthInstrumentEntity> everyone, List<Holding> ownHoldings) {
+		when(investments.findHeldInstruments()).thenReturn(everyone);
+		org.mockito.Mockito.doReturn(ownHoldings).when(angel).holdingsWith(any(), any(), any());
 	}
-
-	@Test
-	void aStockWithNoHistoryAnUnknownStockOrARefusalIsCountedAndTheOthersGoOn() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1"), holding("NEW-EQ", "NSE", "1", "1", "1"),
-				holding("LT-EQ", "NSE", "1", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
-		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid Token")).doReturn(List.of(candle("2026-11-27", "101"))).doReturn(List.of()).when(angel)
-				.dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		when(investments.findInstrumentId(any(), eq("HAL"))).thenReturn("inst-hal");
-		when(investments.findInstrumentId(any(), eq("BEL"))).thenReturn("inst-bel");
-		when(investments.findInstrumentId(any(), eq("LT"))).thenReturn("inst-lt");
-		when(investments.saveInstrumentPrices(any(), eq("inst-bel"), any(), anyList(), anyList())).thenReturn(1);
-
-		var result = history.userHistory();
-
-		assertEquals(4, result.getStocks());
-		assertEquals(1, result.getFetched());
-		assertEquals(3, result.getFailed());
-		assertEquals(1, result.getStored());
-		assertEquals("4 stocks: 1 daily closes stored; no history for HAL, NEW, LT. Fetch again to try them again", result.getNote());
-		verify(investments, never()).saveInstrumentPrices(any(), eq("inst-hal"), any(), anyList(), anyList());
-	}
-
-	@Test
-	void aRateLimitIsTriedAgainAfterEachPauseAndGivesUpAfterTheLast() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
-		when(investments.findInstrumentId(any(), eq("HAL"))).thenReturn("inst-hal");
-		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
-		org.mockito.Mockito.doThrow(new IllegalStateException("Access denied because of exceeding access rate")).doThrow(new IllegalStateException("Angel One asked to slow down (HTTP 403)"))
-				.doReturn(List.of(candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-
-		assertEquals(1, history.userHistory().getFetched());
-		verify(angel, org.mockito.Mockito.times(3)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-
-		org.mockito.Mockito.clearInvocations(angel);
-		org.mockito.Mockito.doThrow(new IllegalStateException("exceeding access rate")).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		assertEquals(1, history.userHistory().getFailed());
-		verify(angel, org.mockito.Mockito.times(4)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-
-		org.mockito.Mockito.clearInvocations(angel);
-		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid Token")).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		assertEquals(1, history.userHistory().getFailed());
-		verify(angel, org.mockito.Mockito.times(1)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-	}
-
-	@Test
-	void aPriceHistoryFetchNeedsAnEnabledProviderACompleteLoginAndAWorkingSignIn() {
-		when(connections.findAll()).thenReturn(List.of());
-		BrokerSyncServiceImple history = historyService("2026-11-30T16:00:00");
-		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(history::userHistory));
-
-		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
-		history.userSave(login("k", "A1", "", "", "", false));
-		assertEquals(BaseError.CREDENTIALS_INCOMPLETE, codeOf(history::userHistory));
-
-		history.userSave(login("", "", "1234", "JBSWY3DP", "00:11", false));
-		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid totp")).when(angel).login(any(), any());
-		var failed = history.userHistory();
-		assertFalse(failed.isRunning());
-		assertEquals("Failed: Invalid totp", failed.getNote(), "a sign-in that fails is the end result, not an exception");
-		assertEquals("Failed: Invalid totp", history.userHistoryStatus().getNote());
-		verify(angel, never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
-	}
-
-	@Test
-	void aSecondPressWhileTheFirstIsRunningOnlyShowsItsProgressAndALaterPressStartsAgain() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
-		when(investments.findInstrumentId(any(), any())).thenReturn("inst");
-		java.util.List<String> seen = new java.util.ArrayList<>();
-		org.mockito.Mockito.doAnswer(i -> {
-			var progress = history.userHistory();
-			seen.add(progress.isRunning() + ":" + progress.getProcessed() + "/" + progress.getStocks());
-			if (seen.size() <= 2) {
-				assertEquals(seen.size() - 1, history.userHistoryStatus().getProcessed(), "the status shows how many stocks are done");
-			}
-			return List.of(candle("2026-11-27", "101"));
-		}).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
-
-		var result = history.userHistory();
-
-		assertEquals(List.of("true:0/2", "true:1/2"), seen.subList(0, 2), "a press while it runs starts nothing new and shows the progress");
-		assertFalse(result.isRunning());
-		assertEquals(2, result.getProcessed());
-		assertEquals(2, result.getFetched());
-		verify(angel, org.mockito.Mockito.times(1)).login(any(), any());
-		assertEquals(2, history.userHistory().getFetched(), "a press after it finished starts a new fetch");
-		verify(angel, org.mockito.Mockito.times(2)).login(any(), any());
-	}
-
-	@Test
-	void theHistoryStatusIsIdleWithTheStoredDaysBeforeAnyFetch() {
-		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
-		com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity summary = new com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity();
-		summary.setDays(285);
-		when(investments.findPriceHistorySummaryByUser(OWNER, "angel-one-eod")).thenReturn(summary);
-
-		var idle = history.userHistoryStatus();
-
-		assertFalse(idle.isRunning());
-		assertEquals(285, idle.getDays());
-		assertEquals(0, idle.getStocks());
-	}
-
-	@Test
-	void theStatusShowsHowManyDaysOfClosesAreStored() {
-		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
-		com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity summary = new com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity();
-		summary.setDays(285);
-		summary.setLastAsOf(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z")));
-		when(investments.findPriceHistorySummaryByUser(OWNER, "angel-one-eod")).thenReturn(summary);
-
-		var status = service.userStatus();
-
-		assertEquals(285, status.getHistoryDays());
-		assertEquals(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z")), status.getHistoryLast());
-	}
-
-	// ---- only the missing days ----
 
 	private static com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity stored(int days, String lastIstDay) {
 		com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity have = new com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity();
@@ -619,9 +462,186 @@ class BrokerSyncServiceImpleTest {
 		return have;
 	}
 
+	private static WealthPriceHistoryRowEntity summaryRow(int days, String lastUtc) {
+		WealthPriceHistoryRowEntity row = new WealthPriceHistoryRowEntity();
+		row.setSymbol("HAL");
+		row.setDays(days);
+		row.setLastAsOf(lastUtc == null ? null : java.sql.Timestamp.from(java.time.Instant.parse(lastUtc)));
+		return row;
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void aPriceHistoryFetchStoresEachStocksClosesAtTheCloseTimeAndKeepsTodayOutWhileTheMarketIsOpen() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T12:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-bel", "BEL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1")));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-26", "100"), candle("2026-11-27", "101.5"), candle("2026-11-30", "102"), candle("2026-12-01", "103"))).when(angel)
+				.dailyCloses(any(), any(), eq("jwt"), any(), any(), any(), any());
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(2);
+		when(investments.findPriceHistoryAll("angel-one-eod")).thenReturn(List.of(summaryRow(285, "2026-11-27T10:00:00Z")));
+
+		var result = history.priceHistoryStart();
+
+		assertEquals(2, result.getStocks());
+		assertEquals(2, result.getFetched());
+		assertEquals(0, result.getFailed());
+		assertEquals(4, result.getStored());
+		assertEquals(285, result.getDays());
+		assertEquals(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z")), result.getLast());
+		assertEquals("2 stocks: 4 daily closes stored", result.getNote());
+		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPrices(eq("owner"), eq("inst-hal"), eq("angel-one-eod"), asOf.capture(), prices.capture());
+		assertEquals(List.of(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-26T10:00:00Z")), java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z"))), asOf.getValue(),
+				"each close is stamped 15:30 Indian time; today (market open) and a future day are left out");
+		assertEquals(List.of(new BigDecimal("100"), new BigDecimal("101.5")), prices.getValue());
+		verify(angel, org.mockito.Mockito.times(2)).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("1"), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(420)), eq(java.time.LocalDate.of(2026, 11, 30)));
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void afterTheMarketsFinalMinutesTodaysCloseIsKept() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1")));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-27", "101"), candle("2026-11-30", "102"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(2);
+
+		history.priceHistoryStart();
+
+		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPrices(any(), any(), any(), asOf.capture(), anyList());
+		assertEquals(2, asOf.getValue().size());
+		assertEquals(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-30T10:00:00Z")), asOf.getValue().get(1));
+	}
+
+	@Test
+	void aStockNobodyOwnsInThisLoginGetsItsTokenFromAngelOnesSearchAndAStockWithNoTokenIsCounted() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-ongc", "ONGC"), instrument("inst-gone", "GONE")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1")));
+		org.mockito.Mockito.doReturn("9999").when(angel).shareToken(any(), any(), eq("jwt"), eq("NSE"), eq("ONGC"));
+		org.mockito.Mockito.doReturn(null).when(angel).shareToken(any(), any(), eq("jwt"), eq("NSE"), eq("GONE"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
+
+		var result = history.priceHistoryStart();
+
+		verify(angel, never()).shareToken(any(), any(), any(), any(), eq("HAL"));
+		verify(angel).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("1"), any(), any());
+		verify(angel).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("9999"), any(), any());
+		assertEquals(3, result.getStocks());
+		assertEquals(2, result.getFetched());
+		assertEquals(1, result.getFailed());
+		assertEquals("3 stocks: 2 daily closes stored; no history for GONE. Fetch again to try them again", result.getNote());
+	}
+
+	@Test
+	void aStockWithNoHistoryOrARefusalIsCountedAndTheOthersGoOn() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-bel", "BEL"), instrument("inst-lt", "LT")),
+				List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1"), holding("LT-EQ", "NSE", "1", "1", "1")));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid Token")).doReturn(List.of(candle("2026-11-27", "101"))).doReturn(List.of()).when(angel)
+				.dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		when(investments.saveInstrumentPrices(any(), eq("inst-bel"), any(), anyList(), anyList())).thenReturn(1);
+
+		var result = history.priceHistoryStart();
+
+		assertEquals(3, result.getStocks());
+		assertEquals(1, result.getFetched());
+		assertEquals(2, result.getFailed());
+		assertEquals(1, result.getStored());
+		assertEquals("3 stocks: 1 daily closes stored; no history for HAL, LT. Fetch again to try them again", result.getNote());
+		verify(investments, never()).saveInstrumentPrices(any(), eq("inst-hal"), any(), anyList(), anyList());
+	}
+
+	@Test
+	void aRateLimitIsTriedAgainAfterEachPauseAndGivesUpAfterTheLast() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1")));
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
+		org.mockito.Mockito.doThrow(new IllegalStateException("Access denied because of exceeding access rate")).doThrow(new IllegalStateException("Angel One asked to slow down (HTTP 403)"))
+				.doReturn(List.of(candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		assertEquals(1, history.priceHistoryStart().getFetched());
+		verify(angel, org.mockito.Mockito.times(3)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		org.mockito.Mockito.clearInvocations(angel);
+		org.mockito.Mockito.doThrow(new IllegalStateException("exceeding access rate")).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		assertEquals(1, history.priceHistoryStart().getFailed());
+		verify(angel, org.mockito.Mockito.times(4)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		org.mockito.Mockito.clearInvocations(angel);
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid Token")).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		assertEquals(1, history.priceHistoryStart().getFailed());
+		verify(angel, org.mockito.Mockito.times(1)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aPriceHistoryFetchIsForAnAdminNeedsTheProviderACompleteLoginAndAWorkingSignIn() {
+		when(connections.findAll()).thenReturn(List.of());
+		BrokerSyncServiceImple history = historyService("2026-11-30T16:00:00");
+		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(history::priceHistoryStart));
+
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		history.userSave(login("k", "A1", "", "", "", false));
+		assertEquals(BaseError.CREDENTIALS_INCOMPLETE, codeOf(history::priceHistoryStart));
+
+		history.userSave(login("", "", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid totp")).when(angel).login(any(), any());
+		var failed = history.priceHistoryStart();
+		assertFalse(failed.isRunning());
+		assertEquals("Failed: Invalid totp", failed.getNote(), "a sign-in that fails is the end result, not an exception");
+		assertEquals("Failed: Invalid totp", history.priceHistoryStatus().getNote());
+		verify(angel, never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		org.mockito.Mockito.doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		assertEquals(BaseError.PROVIDER_INVALID, codeOf(history::priceHistoryStart));
+		assertEquals(BaseError.PROVIDER_INVALID, codeOf(history::priceHistoryStatus));
+		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
+	}
+
+	@Test
+	void aSecondPressWhileTheFirstIsRunningOnlyShowsItsProgressAndALaterPressStartsAgain() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-bel", "BEL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1"), holding("BEL-EQ", "NSE", "3", "1", "1")));
+		java.util.List<String> seen = new java.util.ArrayList<>();
+		org.mockito.Mockito.doAnswer(i -> {
+			var progress = history.priceHistoryStart();
+			seen.add(progress.isRunning() + ":" + progress.getProcessed() + "/" + progress.getStocks());
+			if (seen.size() <= 2) {
+				assertEquals(seen.size() - 1, history.priceHistoryStatus().getProcessed(), "the status shows how many stocks are done");
+			}
+			return List.of(candle("2026-11-27", "101"));
+		}).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
+
+		var result = history.priceHistoryStart();
+
+		assertEquals(List.of("true:0/2", "true:1/2"), seen.subList(0, 2), "a press while it runs starts nothing new and shows the progress");
+		assertFalse(result.isRunning());
+		assertEquals(2, result.getProcessed());
+		assertEquals(2, result.getFetched());
+		verify(angel, org.mockito.Mockito.times(1)).login(any(), any());
+		assertEquals(2, history.priceHistoryStart().getFetched(), "a press after it finished starts a new fetch");
+		verify(angel, org.mockito.Mockito.times(2)).login(any(), any());
+	}
+
+	@Test
+	void theHistoryStatusIsIdleWithTheStoredDaysBeforeAnyFetch() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		when(investments.findPriceHistoryAll("angel-one-eod")).thenReturn(List.of(summaryRow(120, "2026-11-26T10:00:00Z"), summaryRow(285, "2026-11-27T10:00:00Z")));
+
+		var idle = history.priceHistoryStatus();
+
+		assertFalse(idle.isRunning());
+		assertEquals(285, idle.getDays(), "the most days any stock has");
+		assertEquals(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z")), idle.getLast());
+		assertEquals(0, idle.getStocks());
+	}
+
+	// ---- only the missing days ----
+
 	private void oneStockHeld(String instrumentId) {
-		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
-		when(investments.findInstrumentId(any(), eq("HAL"))).thenReturn(instrumentId);
+		stocksHeld(List.of(instrument(instrumentId, "HAL")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1")));
 		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenAnswer(i -> ((List<?>) i.getArgument(3)).size());
 	}
 
@@ -632,7 +652,7 @@ class BrokerSyncServiceImpleTest {
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-27"));
 		org.mockito.Mockito.doReturn(List.of(candle("2026-11-30", "102"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 
-		var result = history.userHistory();
+		var result = history.priceHistoryStart();
 
 		verify(angel).dailyCloses(any(), any(), any(), eq("NSE"), eq("1"), eq(java.time.LocalDate.of(2026, 11, 28)), eq(java.time.LocalDate.of(2026, 11, 30)));
 		assertEquals(1, result.getFetched());
@@ -647,9 +667,10 @@ class BrokerSyncServiceImpleTest {
 		oneStockHeld("inst-hal");
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-30"));
 
-		var result = history.userHistory();
+		var result = history.priceHistoryStart();
 
 		verify(angel, never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		verify(angel, never()).shareToken(any(), any(), any(), any(), any());
 		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
 		assertEquals(1, result.getSkipped());
 		assertEquals(0, result.getFetched());
@@ -663,16 +684,16 @@ class BrokerSyncServiceImpleTest {
 		BrokerSyncServiceImple saturday = readyForHistory("2026-11-28T12:00:00");
 		oneStockHeld("inst-hal");
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-27"));
-		assertEquals(1, saturday.userHistory().getSkipped());
+		assertEquals(1, saturday.priceHistoryStart().getSkipped());
 
 		// Monday at noon: the market is open, so Friday's close is still the newest
 		BrokerSyncServiceImple mondayNoon = historyService("2026-11-30T12:00:00");
-		assertEquals(1, mondayNoon.userHistory().getSkipped());
+		assertEquals(1, mondayNoon.priceHistoryStart().getSkipped());
 
 		// Monday after the close: Monday's close is missing
 		BrokerSyncServiceImple mondayEvening = historyService("2026-11-30T16:00:00");
 		org.mockito.Mockito.doReturn(List.of(candle("2026-11-30", "102"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
-		assertEquals(1, mondayEvening.userHistory().getFetched());
+		assertEquals(1, mondayEvening.priceHistoryStart().getFetched());
 		verify(angel, org.mockito.Mockito.times(1)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 	}
 
@@ -683,7 +704,7 @@ class BrokerSyncServiceImpleTest {
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(50, "2026-11-27"));
 		org.mockito.Mockito.doReturn(List.of(candle("2026-11-26", "100"), candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 
-		history.userHistory();
+		history.priceHistoryStart();
 
 		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(420)), eq(java.time.LocalDate.of(2026, 11, 30)));
 	}
@@ -695,11 +716,11 @@ class BrokerSyncServiceImpleTest {
 		org.mockito.Mockito.doReturn(List.of()).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-26"));
-		var topUp = history.userHistory();
+		var topUp = history.priceHistoryStart();
 		assertEquals(0, topUp.getFailed(), "a holiday has no new close");
 		assertEquals(1, topUp.getFetched());
 
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(null);
-		assertEquals(1, history.userHistory().getFailed(), "a stock that never had any history and gets none is reported");
+		assertEquals(1, history.priceHistoryStart().getFailed(), "a stock that never had any history and gets none is reported");
 	}
 }

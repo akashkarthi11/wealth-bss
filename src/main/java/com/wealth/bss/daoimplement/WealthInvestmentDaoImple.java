@@ -137,8 +137,20 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	public List<WealthPriceHistoryRowEntity> findPriceHistoryAll(String source) {
+		return jdbcTemplate.query(QueryConstants.FIND_PRICE_HISTORY_HEAD + QueryConstants.FIND_PRICE_HISTORY_HELD_BY_ANYONE + QueryConstants.FIND_PRICE_HISTORY_TAIL,
+				new BeanPropertyRowMapper<>(WealthPriceHistoryRowEntity.class), source, source, source, source, source);
+	}
+
+	@Override
 	public List<WealthPriceHistoryRowEntity> findPriceHistoryByUser(String userId, String source) {
-		return jdbcTemplate.query(QueryConstants.FIND_PRICE_HISTORY_BY_USER, new BeanPropertyRowMapper<>(WealthPriceHistoryRowEntity.class), source, source, source, source, source, userId);
+		return jdbcTemplate.query(QueryConstants.FIND_PRICE_HISTORY_HEAD + QueryConstants.FIND_PRICE_HISTORY_HELD_BY_USER + QueryConstants.FIND_PRICE_HISTORY_TAIL,
+				new BeanPropertyRowMapper<>(WealthPriceHistoryRowEntity.class), source, source, source, source, source, userId);
+	}
+
+	@Override
+	public List<WealthInstrumentEntity> findHeldInstruments() {
+		return jdbcTemplate.query(QueryConstants.FIND_HELD_INSTRUMENTS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
 	}
 
 	@Override
@@ -146,8 +158,4 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 		return jdbcTemplate.queryForObject(QueryConstants.FIND_PRICE_HISTORY_BY_INSTRUMENT, new BeanPropertyRowMapper<>(WealthPriceHistorySummaryEntity.class), instrumentId, source);
 	}
 
-	@Override
-	public WealthPriceHistorySummaryEntity findPriceHistorySummaryByUser(String userId, String source) {
-		return jdbcTemplate.queryForObject(QueryConstants.FIND_PRICE_HISTORY_SUMMARY_BY_USER, new BeanPropertyRowMapper<>(WealthPriceHistorySummaryEntity.class), source, userId);
-	}
 }

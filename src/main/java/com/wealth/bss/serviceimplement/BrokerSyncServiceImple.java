@@ -10,6 +10,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -35,6 +36,7 @@ import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
+import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Candle;
@@ -78,9 +80,10 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private final Clock clock;
 	private final long historyPauseMillis;
 	private final long[] historyRetryPausesMillis;
-	// Where each user's price history fetch is (running, or how the last one ended). Kept in memory: after a restart the screen shows nothing running and the stored days from the data.
+	// Where the price history fetch is (one for everyone: running, or how the last one ended). Kept in memory: after a restart the screen shows nothing running and the stored days from the data.
 	private final Map<String, BrokerHistoryResultDto> historyProgress = new ConcurrentHashMap<>();
 	private final Executor historyWorker;
+	private static final String HISTORY_KEY = "all";
 	private static final int STORE_FAILED = -1;
 	private static final int STORE_SKIPPED = -2;
 
@@ -381,11 +384,6 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		} catch (NumberFormatException e) {
 			dto.setFetchAt(null);
 		}
-		WealthPriceHistorySummaryEntity history = investmentDao.findPriceHistorySummaryByUser(userId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
-		if (history != null) {
-			dto.setHistoryDays(history.getDays());
-			dto.setHistoryLast(history.getLastAsOf());
-		}
 		return dto;
 	}
 
@@ -457,7 +455,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	@Override
-	public BrokerHistoryResultDto userHistory() {
+	public BrokerHistoryResultDto priceHistoryStart() {
+		requestContextService.requireAdmin();
 		String userId = currentUser();
 		Map<String, String> values = userValues(userId);
 		WealthConnectionEntity provider = providerRow();
@@ -469,9 +468,9 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			throw new KarthiException(BaseError.CREDENTIALS_INCOMPLETE);
 		}
 		String baseUrl = provider.getBaseUrl();
-		// A second press while one runs only shows the one that runs.
+		// One fetch for everyone: a second press while it runs only shows the one that runs.
 		boolean[] begun = { false };
-		historyProgress.compute(userId, (key, old) -> {
+		historyProgress.compute(HISTORY_KEY, (key, old) -> {
 			if (old != null && old.isRunning()) {
 				return old;
 			}
@@ -483,51 +482,53 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		if (begun[0]) {
 			historyWorker.execute(() -> runHistory(baseUrl, login, userId));
 		}
-		return historyProgress.get(userId);
+		return historyProgress.get(HISTORY_KEY);
 	}
 
 	@Override
-	public BrokerHistoryResultDto userHistoryStatus() {
-		String userId = currentUser();
-		BrokerHistoryResultDto known = historyProgress.get(userId);
+	public BrokerHistoryResultDto priceHistoryStatus() {
+		requestContextService.requireAdmin();
+		BrokerHistoryResultDto known = historyProgress.get(HISTORY_KEY);
 		if (known != null) {
 			return known;
 		}
 		BrokerHistoryResultDto idle = new BrokerHistoryResultDto();
-		fillSummary(idle, userId);
+		fillSummary(idle);
 		return idle;
 	}
 
-	// The work of one price history fetch on the worker thread, as the user who pressed. The progress is replaced after each stock; the end result (or why it stopped) stays until the next fetch.
+	// The work of one price history fetch on the worker thread, as the admin who pressed. The progress is replaced after each stock; the end result (or why it stopped) stays until the next fetch.
 	private void runHistory(String baseUrl, Credentials login, String userId) {
 		String previous = RequestHeaderUtil.getUserId();
 		RequestHeaderUtil.setUserId(userId);
 		try {
-			BrokerHistoryResultDto done = fetchHistory(baseUrl, login, userId);
+			BrokerHistoryResultDto done = fetchHistory(baseUrl, login);
 			done.setRunning(false);
-			historyProgress.put(userId, done);
+			historyProgress.put(HISTORY_KEY, done);
 		} catch (KarthiException e) {
-			historyProgress.put(userId, stopped("Failed: " + failureReason(e), userId));
+			historyProgress.put(HISTORY_KEY, stopped("Failed: " + failureReason(e)));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Angel One price history stopped (" + e.getClass().getSimpleName() + ")");
-			historyProgress.put(userId, stopped("The fetch could not finish. Try again.", userId));
+			historyProgress.put(HISTORY_KEY, stopped("The fetch could not finish. Try again."));
 		} finally {
 			RequestHeaderUtil.setUserId(previous);
 		}
 	}
 
-	private BrokerHistoryResultDto stopped(String note, String userId) {
+	private BrokerHistoryResultDto stopped(String note) {
 		BrokerHistoryResultDto result = new BrokerHistoryResultDto();
 		result.setNote(note);
-		fillSummary(result, userId);
+		fillSummary(result);
 		return result;
 	}
 
-	private void fillSummary(BrokerHistoryResultDto result, String userId) {
-		WealthPriceHistorySummaryEntity summary = investmentDao.findPriceHistorySummaryByUser(userId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
-		if (summary != null) {
-			result.setDays(summary.getDays());
-			result.setLast(summary.getLastAsOf());
+	// What is stored for every held stock: the most days any one has and the newest close.
+	private void fillSummary(BrokerHistoryResultDto result) {
+		for (WealthPriceHistoryRowEntity row : investmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)) {
+			result.setDays(Math.max(result.getDays(), row.getDays()));
+			if (row.getLastAsOf() != null && (result.getLast() == null || row.getLastAsOf().after(result.getLast()))) {
+				result.setLast(row.getLastAsOf());
+			}
 		}
 	}
 
@@ -546,14 +547,16 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		return copy;
 	}
 
-	// One sign-in, then one candle call per holding. A close dated today is kept only after the market's final minutes, so a half-finished day is never stored. Each stock is on its own:
-	// a failure is counted and the next one goes on. Nothing from Angel One's answer is logged beyond a count.
-	private BrokerHistoryResultDto fetchHistory(String baseUrl, Credentials login, String userId) {
+	// One sign-in (the admin's own login), then one candle call per stock that anyone holds. A close dated today is kept only after the market's final minutes, so a half-finished day is never
+	// stored. Each stock is on its own: a failure is counted and the next one goes on. Nothing from Angel One's answer is logged beyond a count.
+	private BrokerHistoryResultDto fetchHistory(String baseUrl, Credentials login) {
 		String token;
-		List<Holding> held;
+		Map<String, Holding> own = new HashMap<>();
 		try {
 			token = angelOne.login(baseUrl, login);
-			held = angelOne.holdingsWith(baseUrl, login, token);
+			for (Holding item : angelOne.holdingsWith(baseUrl, login, token)) {
+				own.put(shareSymbol(item.symbol()), item);
+			}
 		} catch (IllegalStateException e) {
 			LOGGER.warn("Angel One price history could not start: " + e.getMessage());
 			throw new KarthiException(BaseError.BROKER_FETCH_FAILED, e);
@@ -562,22 +565,19 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		LocalDate today = now.toLocalDate();
 		boolean todayIsFinal = !now.toLocalTime().isBefore(LocalTime.of(WealthServiceConstants.MARKET_FINAL_HOUR, WealthServiceConstants.MARKET_FINAL_MINUTE));
 		LocalDate from = today.minusDays(WealthServiceConstants.BROKER_HISTORY_DAYS);
-		List<Holding> todo = new ArrayList<>();
-		for (Holding item : held) {
-			if (item.quantity().signum() > 0 && todo.size() < WealthServiceConstants.BROKER_HISTORY_MAX_STOCKS) {
-				todo.add(item);
-			}
+		List<WealthInstrumentEntity> todo = new ArrayList<>(investmentDao.findHeldInstruments());
+		if (todo.size() > WealthServiceConstants.BROKER_HISTORY_MAX_STOCKS) {
+			todo = new ArrayList<>(todo.subList(0, WealthServiceConstants.BROKER_HISTORY_MAX_STOCKS));
 		}
 		BrokerHistoryResultDto result = new BrokerHistoryResultDto();
 		result.setStocks(todo.size());
-		historyProgress.put(userId, copyOf(result, true));
+		historyProgress.put(HISTORY_KEY, copyOf(result, true));
 		List<String> failedNames = new ArrayList<>();
-		for (Holding item : todo) {
-			String symbol = shareSymbol(item.symbol());
-			int stored = storeCloses(baseUrl, login, token, item, symbol, from, today, todayIsFinal);
+		for (WealthInstrumentEntity instrument : todo) {
+			int stored = storeCloses(baseUrl, login, token, instrument, own.get(instrument.getSymbol()), from, today, todayIsFinal);
 			if (stored == STORE_FAILED) {
 				result.setFailed(result.getFailed() + 1);
-				failedNames.add(symbol);
+				failedNames.add(instrument.getSymbol());
 			} else if (stored == STORE_SKIPPED) {
 				result.setSkipped(result.getSkipped() + 1);
 			} else {
@@ -585,16 +585,13 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				result.setStored(result.getStored() + stored);
 			}
 			result.setProcessed(result.getProcessed() + 1);
-			historyProgress.put(userId, copyOf(result, true));
+			historyProgress.put(HISTORY_KEY, copyOf(result, true));
 			// no call was made for a stock that is up to date, so there is nothing to space out
 			if (stored != STORE_SKIPPED && !pause(historyPauseMillis)) {
 				break;
 			}
 		}
-		fillSummary(result, userId);
-		if (result.getStored() > 0) {
-			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
-		}
+		fillSummary(result);
 		result.setNote(result.getStocks() + (result.getStocks() == 1 ? " stock: " : " stocks: ") + result.getStored() + " daily closes stored"
 				+ (result.getSkipped() > 0 ? ", " + result.getSkipped() + " already up to date" : "")
 				+ (failedNames.isEmpty() ? "" : "; no history for " + String.join(", ", failedNames.subList(0, Math.min(5, failedNames.size()))) + (failedNames.size() > 5 ? " and more" : "") + ". Fetch again to try them again"));
@@ -602,13 +599,12 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		return result;
 	}
 
-	// The closes of one share saved, only the days not stored yet: how many were new, STORE_SKIPPED when it is already up to date (no call to Angel One), or STORE_FAILED when the stock is
-	// unknown here, has no token, has no history at all or Angel One refused. A stock with enough days stored gets only the days after its newest close; one with few (or none) gets the full range.
-	private int storeCloses(String baseUrl, Credentials login, String token, Holding item, String symbol, LocalDate from, LocalDate today, boolean todayIsFinal) {
-		String instrumentId = investmentDao.findInstrumentId(WealthServiceConstants.INSTRUMENT_CLASS_INDIAN_EQUITY, symbol);
-		if (instrumentId == null || item.token() == null || item.token().isBlank()) {
-			return STORE_FAILED;
-		}
+	// The closes of one share saved, only the days not stored yet: how many were new, STORE_SKIPPED when it is already up to date (no call to Angel One), or STORE_FAILED when Angel One has no token
+	// for it, it has no history at all or Angel One refused. A stock with enough days stored gets only the days after its newest close; one with few (or none) gets the full range. The token comes
+	// from the signed-in login's own holdings (own) when the stock is there, else from Angel One's search.
+	private int storeCloses(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, LocalDate from, LocalDate today, boolean todayIsFinal) {
+		String instrumentId = instrument.getId();
+		String symbol = instrument.getSymbol();
 		WealthPriceHistorySummaryEntity have = investmentDao.findPriceHistoryByInstrument(instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
 		boolean enough = have != null && have.getLastAsOf() != null && have.getDays() >= WealthServiceConstants.BROKER_HISTORY_MIN_DAYS;
 		LocalDate start = from;
@@ -620,10 +616,19 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			start = last.plusDays(1);
 		}
 		LocalDate askFrom = start;
-		String exchange = item.exchange() == null || item.exchange().isBlank() ? WealthServiceConstants.EXCHANGE_NSE : item.exchange();
+		String exchange = own != null && own.exchange() != null && !own.exchange().isBlank() ? own.exchange()
+				: instrument.getExchange() == null || instrument.getExchange().isBlank() ? WealthServiceConstants.EXCHANGE_NSE : instrument.getExchange();
+		String symbolToken = own != null && own.token() != null && !own.token().isBlank() ? own.token() : null;
 		List<Candle> candles;
 		try {
-			candles = withRetries(() -> angelOne.dailyCloses(baseUrl, login, token, exchange, item.token(), askFrom, today), symbol);
+			if (symbolToken == null) {
+				symbolToken = angelOne.shareToken(baseUrl, login, token, exchange, symbol);
+				if (symbolToken == null) {
+					return STORE_FAILED;
+				}
+			}
+			String useToken = symbolToken;
+			candles = withRetries(() -> angelOne.dailyCloses(baseUrl, login, token, exchange, useToken, askFrom, today), symbol);
 		} catch (IllegalStateException e) {
 			LOGGER.warn("Angel One candles failed for one stock: " + e.getMessage());
 			return STORE_FAILED;

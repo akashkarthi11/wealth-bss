@@ -39,6 +39,8 @@ class AngelOneClientTest {
 	private final java.util.concurrent.atomic.AtomicInteger logins = new java.util.concurrent.atomic.AtomicInteger();
 	private final AtomicReference<String> fundsAuth = new AtomicReference<>();
 	private final AtomicReference<String> candleBody = new AtomicReference<>();
+	private final AtomicReference<String> searchBody = new AtomicReference<>();
+	private volatile String searchAnswer = "{\"status\":true,\"data\":[]}";
 	private final AtomicReference<String> candleAuth = new AtomicReference<>();
 	private volatile String candleAnswer = "{\"status\":true,\"data\":[]}";
 	private volatile int candleCode = 200;
@@ -64,6 +66,10 @@ class AngelOneClientTest {
 			candleBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 			candleAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
 			reply(exchange, candleCode, candleAnswer);
+		});
+		server.createContext("/rest/secure/angelbroking/order/v1/searchScrip", exchange -> {
+			searchBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			reply(exchange, 200, searchAnswer);
 		});
 		server.start();
 		base = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -264,5 +270,22 @@ class AngelOneClientTest {
 		candleCode = 403;
 		assertEquals("Invalid Token", assertThrows(IllegalStateException.class,
 				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+	}
+
+	@Test
+	void aSharesTokenIsFoundFromAngelOnesSearchPreferringTheCashSegmentLine() {
+		searchAnswer = "{\"status\":true,\"data\":[{\"exchange\":\"NSE\",\"tradingsymbol\":\"HAL-BE\",\"symboltoken\":\"111\"},{\"exchange\":\"NSE\",\"tradingsymbol\":\"HAL-EQ\",\"symboltoken\":\"2303\"},"
+				+ "{\"exchange\":\"NSE\",\"tradingsymbol\":\"HAL\",\"symboltoken\":\"222\"}]}";
+
+		assertEquals("2303", client.shareToken(base, credentials, "t", "NSE", "hal"));
+		assertTrue(searchBody.get().contains("\"exchange\":\"NSE\"") && searchBody.get().contains("\"searchscrip\":\"hal\""));
+
+		searchAnswer = "{\"status\":true,\"data\":[{\"exchange\":\"NSE\",\"tradingsymbol\":\"NIFTYBEES\",\"symboltoken\":\"333\"},{\"exchange\":\"NSE\",\"tradingsymbol\":\"HAL\",\"symboltoken\":\"222\"}]}";
+		assertEquals("222", client.shareToken(base, credentials, "t", "NSE", "HAL"), "the line named exactly like the symbol is the fallback");
+
+		searchAnswer = "{\"status\":true,\"data\":[{\"exchange\":\"NSE\",\"tradingsymbol\":\"HALDIRAM-EQ\",\"symboltoken\":\"444\"}]}";
+		assertNull(client.shareToken(base, credentials, "t", "NSE", "HAL"), "a similar name is not the share");
+		searchAnswer = "{\"status\":true,\"data\":null}";
+		assertNull(client.shareToken(base, credentials, "t", "NSE", "HAL"));
 	}
 }

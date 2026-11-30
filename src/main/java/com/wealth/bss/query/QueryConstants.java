@@ -580,24 +580,26 @@ public final class QueryConstants {
 	public static final String INSERT_INSTRUMENT_PRICES_ROW = "(CAST(? AS UUID), ?, ?, ?)";
 	public static final String INSERT_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
 
-	// The Price history screen: every active holding of a user (last parameter) with the daily closes stored under one source (the first five parameters, the same source each time): how many,
-	// the oldest and the newest, and the other prices stored (count and newest). A stock with no prices at all stays in the list with zeros.
-	public static final String FIND_PRICE_HISTORY_BY_USER = "SELECT I.SYMBOL, I.NAME, I.EXCHANGE, COUNT(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS DAYS, MIN(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS FIRST_AS_OF, "
+	// The Price history screen: the stocks that are an active holding (of anyone, or of one user) with the daily closes stored under one source (the first five parameters, the same source each time):
+	// how many, the oldest and the newest, and the other prices stored (count and newest). A stock with no prices at all stays in the list with zeros.
+	public static final String FIND_PRICE_HISTORY_HEAD = "SELECT I.SYMBOL, I.NAME, I.EXCHANGE, COUNT(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS DAYS, MIN(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS FIRST_AS_OF, "
 			+ "MAX(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS LAST_AS_OF, COUNT(P.AS_OF) FILTER (WHERE P.SOURCE <> ?) AS OTHER_ROWS, MAX(P.AS_OF) FILTER (WHERE P.SOURCE <> ?) AS OTHER_LAST_AS_OF "
-			+ "FROM WEALTH_HOLDINGS H JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID JOIN WEALTH_INSTRUMENTS I ON I.ID = H.INSTRUMENT_ID "
-			+ "LEFT JOIN WEALTH_INSTRUMENT_PRICES P ON P.INSTRUMENT_ID = I.ID AND P.REJECTED_AT IS NULL WHERE A.USER_ID = CAST(? AS UUID) AND H.STATUS = 'active' "
-			+ "GROUP BY I.ID, I.SYMBOL, I.NAME, I.EXCHANGE ORDER BY I.SYMBOL";
+			+ "FROM WEALTH_INSTRUMENTS I LEFT JOIN WEALTH_INSTRUMENT_PRICES P ON P.INSTRUMENT_ID = I.ID AND P.REJECTED_AT IS NULL WHERE I.ASSET_CLASS = 'indian_equity' AND ";
+	public static final String FIND_PRICE_HISTORY_HELD_BY_ANYONE = "EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H WHERE H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active') ";
+	// the last parameter is the user
+	public static final String FIND_PRICE_HISTORY_HELD_BY_USER = "EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID WHERE H.INSTRUMENT_ID = I.ID "
+			+ "AND H.STATUS = 'active' AND A.USER_ID = CAST(? AS UUID)) ";
+	public static final String FIND_PRICE_HISTORY_TAIL = "GROUP BY I.ID, I.SYMBOL, I.NAME, I.EXCHANGE ORDER BY I.SYMBOL";
+
+	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone.
+	public static final String FIND_HELD_INSTRUMENTS = "SELECT DISTINCT I.ID, I.SYMBOL, I.EXCHANGE FROM WEALTH_INSTRUMENTS I WHERE I.ASSET_CLASS = 'indian_equity' AND "
+			+ "EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H WHERE H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active') ORDER BY I.SYMBOL";
 
 	// The daily closes stored under one source (second parameter) for one instrument (first parameter): how many, the oldest and the newest.
 	public static final String FIND_PRICE_HISTORY_BY_INSTRUMENT = "SELECT COUNT(*) AS DAYS, MIN(AS_OF) AS FIRST_AS_OF, MAX(AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES "
 			+ "WHERE INSTRUMENT_ID = CAST(? AS UUID) AND SOURCE = ? AND REJECTED_AT IS NULL";
 
 	public static final String FIND_INSTRUMENT_ID = "SELECT ID FROM WEALTH_INSTRUMENTS WHERE ASSET_CLASS = ? AND SYMBOL = ?";
-
-	// The daily closes stored under one source (first parameter) for the active holdings of a user (second parameter): the most closes any one stock has and the newest close.
-	public static final String FIND_PRICE_HISTORY_SUMMARY_BY_USER = "SELECT COALESCE(MAX(X.N), 0) AS DAYS, MAX(X.LAST_AS_OF) AS LAST_AS_OF FROM (SELECT P.INSTRUMENT_ID, COUNT(*) AS N, "
-			+ "MAX(P.AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES P WHERE P.SOURCE = ? AND P.REJECTED_AT IS NULL AND P.INSTRUMENT_ID IN (SELECT H.INSTRUMENT_ID FROM WEALTH_HOLDINGS H "
-			+ "JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND H.STATUS = 'active') GROUP BY P.INSTRUMENT_ID) X";
 
 	// The caller's active holdings with account, instrument and latest price (a missing price stays null); largest value first, then by symbol.
 	public static final String FIND_HOLDING_DETAILS_BY_USER = "SELECT H.ACCOUNT_ID, A.BANK_NAME, A.ACCOUNT_NAME, TRIM(A.CURRENCY) AS ACCOUNT_CURRENCY, I.ID AS INSTRUMENT_ID, "

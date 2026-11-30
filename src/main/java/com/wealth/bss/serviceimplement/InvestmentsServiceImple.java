@@ -61,7 +61,16 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 	@Override
 	public PriceHistoryDto priceHistory() {
 		List<PriceHistoryRowDto> stocks = new ArrayList<>();
-		for (WealthPriceHistoryRowEntity row : wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)) {
+		// The prices are common market data, so an admin sees every stock anyone holds; another user sees only the stocks they hold themselves (other users' holdings are not theirs to see).
+		boolean everyone = true;
+		try {
+			requestContextService.requireAdmin();
+		} catch (KarthiException e) {
+			everyone = false;
+		}
+		List<WealthPriceHistoryRowEntity> rows = everyone ? wealthInvestmentDao.findPriceHistoryAll(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)
+				: wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+		for (WealthPriceHistoryRowEntity row : rows) {
 			PriceHistoryRowDto dto = new PriceHistoryRowDto();
 			dto.setSymbol(row.getSymbol());
 			dto.setName(row.getName());
@@ -76,6 +85,7 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		PriceHistoryDto result = new PriceHistoryDto();
 		result.setSource(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
 		result.setMinDays(WealthServiceConstants.BROKER_HISTORY_MIN_DAYS);
+		result.setEveryone(everyone);
 		result.setStocks(stocks);
 		return result;
 	}

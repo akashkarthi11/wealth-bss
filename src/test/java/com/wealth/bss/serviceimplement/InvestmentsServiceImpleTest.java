@@ -272,11 +272,12 @@ class InvestmentsServiceImpleTest {
 		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity bel = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
 		bel.setSymbol("BEL");
 		bel.setName("BEL");
-		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(hal, bel));
+		when(dao.findPriceHistoryAll("angel-one-eod")).thenReturn(java.util.List.of(hal, bel));
 
 		com.wealth.common.model.dto.invest.PriceHistoryDto result = service.priceHistory();
 
 		org.junit.jupiter.api.Assertions.assertEquals("angel-one-eod", result.getSource());
+		org.junit.jupiter.api.Assertions.assertTrue(result.isEveryone(), "an admin sees every stock anyone holds");
 		org.junit.jupiter.api.Assertions.assertEquals(200, result.getMinDays());
 		org.junit.jupiter.api.Assertions.assertEquals(2, result.getStocks().size());
 		org.junit.jupiter.api.Assertions.assertEquals("HAL", result.getStocks().get(0).getSymbol());
@@ -287,5 +288,21 @@ class InvestmentsServiceImpleTest {
 		org.junit.jupiter.api.Assertions.assertEquals(0, result.getStocks().get(1).getDays(), "a stock with no closes stays in the list");
 		org.junit.jupiter.api.Assertions.assertNull(result.getStocks().get(1).getFirstDay());
 		org.junit.jupiter.api.Assertions.assertNull(result.getStocks().get(1).getLastDay());
+	}
+
+	@Test
+	void aUserWhoIsNotAnAdminSeesOnlyTheStocksTheyHoldThemselves() {
+		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity own = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
+		own.setSymbol("ITC");
+		own.setDays(10);
+		org.mockito.Mockito.doThrow(new com.wealth.common.generic.KarthiException(com.wealth.common.generic.BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(own));
+
+		com.wealth.common.model.dto.invest.PriceHistoryDto result = service.priceHistory();
+
+		org.junit.jupiter.api.Assertions.assertFalse(result.isEveryone());
+		org.junit.jupiter.api.Assertions.assertEquals(1, result.getStocks().size());
+		org.junit.jupiter.api.Assertions.assertEquals("ITC", result.getStocks().get(0).getSymbol());
+		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).findPriceHistoryAll(org.mockito.ArgumentMatchers.any());
 	}
 }
