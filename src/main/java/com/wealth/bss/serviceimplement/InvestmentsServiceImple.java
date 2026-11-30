@@ -16,6 +16,7 @@ import com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
+import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfInvestmentsService;
@@ -28,6 +29,8 @@ import com.wealth.common.model.dto.CachedValueDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.invest.PriceHistoryDto;
+import com.wealth.common.model.dto.invest.PriceHistoryRowDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 @Service
@@ -53,6 +56,28 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 	@Override
 	public InvestmentsDto list() {
 		return stamp(nexusReadService.read(WealthServiceConstants.NEXUS_READ_INVESTMENTS, InvestmentsDto.class, this::buildList));
+	}
+
+	@Override
+	public PriceHistoryDto priceHistory() {
+		List<PriceHistoryRowDto> stocks = new ArrayList<>();
+		for (WealthPriceHistoryRowEntity row : wealthInvestmentDao.findPriceHistoryByUser(RequestHeaderUtil.getUserId(), WealthServiceConstants.BROKER_PRICE_SOURCE_EOD)) {
+			PriceHistoryRowDto dto = new PriceHistoryRowDto();
+			dto.setSymbol(row.getSymbol());
+			dto.setName(row.getName());
+			dto.setExchange(row.getExchange());
+			dto.setDays(row.getDays());
+			dto.setFirstDay(row.getFirstAsOf());
+			dto.setLastDay(row.getLastAsOf());
+			dto.setOtherRows(row.getOtherRows());
+			dto.setOtherLast(row.getOtherLastAsOf());
+			stocks.add(dto);
+		}
+		PriceHistoryDto result = new PriceHistoryDto();
+		result.setSource(WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
+		result.setMinDays(WealthServiceConstants.BROKER_HISTORY_MIN_DAYS);
+		result.setStocks(stocks);
+		return result;
 	}
 
 	@Override

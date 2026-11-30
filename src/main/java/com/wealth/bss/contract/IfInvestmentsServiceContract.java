@@ -11,6 +11,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.invest.PriceHistoryDto;
 
 // Signed-in users. Not public: the interceptor needs a valid token and the query filters by the user in it.
 @RequestMapping(WealthServiceConstants.INVESTMENTS_BASE)
@@ -21,6 +22,9 @@ public interface IfInvestmentsServiceContract {
 
 	@PostMapping(WealthServiceConstants.INVESTMENTS_HOLDING_SAVE)
 	ResponseEntity<ApiResponse<HoldingDto, Void>> saveHolding(@RequestBody HoldingSaveRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.INVESTMENTS_PRICE_HISTORY)
+	ResponseEntity<ApiResponse<PriceHistoryDto, Void>> priceHistory() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.INVESTMENTS_REFRESH)
 	ResponseEntity<ApiResponse<InvestmentsDto, Void>> refresh() throws KarthiException;

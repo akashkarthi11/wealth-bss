@@ -13,6 +13,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.invest.PriceHistoryDto;
 
 @RestController
 public class InvestmentsServiceController implements IfInvestmentsServiceContract {
@@ -37,6 +38,12 @@ public class InvestmentsServiceController implements IfInvestmentsServiceContrac
 	public ResponseEntity<ApiResponse<HoldingDto, Void>> saveHolding(HoldingSaveRequestDto request) throws KarthiException {
 		LOGGER.info("Entering saveHolding");
 		return responseTemplate.apires(investmentsService.saveHolding(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<PriceHistoryDto, Void>> priceHistory() throws KarthiException {
+		LOGGER.info("Entering priceHistory");
+		return responseTemplate.apires(investmentsService.priceHistory(), BaseError.Success);
 	}
 
 	@Override

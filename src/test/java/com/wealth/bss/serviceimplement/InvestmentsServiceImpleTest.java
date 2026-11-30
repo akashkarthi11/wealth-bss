@@ -257,4 +257,35 @@ class InvestmentsServiceImpleTest {
 		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).saveHolding(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any());
 	}
+
+	@Test
+	void thePriceHistoryListsEveryHeldStockWithItsStoredClosesTheSourceAndTheMinimum() {
+		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity hal = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
+		hal.setSymbol("HAL");
+		hal.setName("HAL");
+		hal.setExchange("NSE");
+		hal.setDays(285);
+		hal.setFirstAsOf(java.sql.Timestamp.valueOf("2025-10-07 15:30:00"));
+		hal.setLastAsOf(java.sql.Timestamp.valueOf("2026-11-27 15:30:00"));
+		hal.setOtherRows(11);
+		hal.setOtherLastAsOf(java.sql.Timestamp.valueOf("2026-11-30 10:27:00"));
+		com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity bel = new com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity();
+		bel.setSymbol("BEL");
+		bel.setName("BEL");
+		when(dao.findPriceHistoryByUser("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c", "angel-one-eod")).thenReturn(java.util.List.of(hal, bel));
+
+		com.wealth.common.model.dto.invest.PriceHistoryDto result = service.priceHistory();
+
+		org.junit.jupiter.api.Assertions.assertEquals("angel-one-eod", result.getSource());
+		org.junit.jupiter.api.Assertions.assertEquals(200, result.getMinDays());
+		org.junit.jupiter.api.Assertions.assertEquals(2, result.getStocks().size());
+		org.junit.jupiter.api.Assertions.assertEquals("HAL", result.getStocks().get(0).getSymbol());
+		org.junit.jupiter.api.Assertions.assertEquals(285, result.getStocks().get(0).getDays());
+		org.junit.jupiter.api.Assertions.assertEquals(java.sql.Timestamp.valueOf("2025-10-07 15:30:00"), result.getStocks().get(0).getFirstDay());
+		org.junit.jupiter.api.Assertions.assertEquals(java.sql.Timestamp.valueOf("2026-11-27 15:30:00"), result.getStocks().get(0).getLastDay());
+		org.junit.jupiter.api.Assertions.assertEquals(11, result.getStocks().get(0).getOtherRows());
+		org.junit.jupiter.api.Assertions.assertEquals(0, result.getStocks().get(1).getDays(), "a stock with no closes stays in the list");
+		org.junit.jupiter.api.Assertions.assertNull(result.getStocks().get(1).getFirstDay());
+		org.junit.jupiter.api.Assertions.assertNull(result.getStocks().get(1).getLastDay());
+	}
 }

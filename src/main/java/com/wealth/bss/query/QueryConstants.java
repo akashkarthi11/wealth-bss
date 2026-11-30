@@ -578,6 +578,14 @@ public final class QueryConstants {
 	public static final String INSERT_INSTRUMENT_PRICES_ROW = "(CAST(? AS UUID), ?, ?, ?)";
 	public static final String INSERT_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
 
+	// The Price history screen: every active holding of a user (last parameter) with the daily closes stored under one source (the first five parameters, the same source each time): how many,
+	// the oldest and the newest, and the other prices stored (count and newest). A stock with no prices at all stays in the list with zeros.
+	public static final String FIND_PRICE_HISTORY_BY_USER = "SELECT I.SYMBOL, I.NAME, I.EXCHANGE, COUNT(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS DAYS, MIN(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS FIRST_AS_OF, "
+			+ "MAX(P.AS_OF) FILTER (WHERE P.SOURCE = ?) AS LAST_AS_OF, COUNT(P.AS_OF) FILTER (WHERE P.SOURCE <> ?) AS OTHER_ROWS, MAX(P.AS_OF) FILTER (WHERE P.SOURCE <> ?) AS OTHER_LAST_AS_OF "
+			+ "FROM WEALTH_HOLDINGS H JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID JOIN WEALTH_INSTRUMENTS I ON I.ID = H.INSTRUMENT_ID "
+			+ "LEFT JOIN WEALTH_INSTRUMENT_PRICES P ON P.INSTRUMENT_ID = I.ID AND P.REJECTED_AT IS NULL WHERE A.USER_ID = CAST(? AS UUID) AND H.STATUS = 'active' "
+			+ "GROUP BY I.ID, I.SYMBOL, I.NAME, I.EXCHANGE ORDER BY I.SYMBOL";
+
 	// The daily closes stored under one source (second parameter) for one instrument (first parameter): how many, the oldest and the newest.
 	public static final String FIND_PRICE_HISTORY_BY_INSTRUMENT = "SELECT COUNT(*) AS DAYS, MIN(AS_OF) AS FIRST_AS_OF, MAX(AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES "
 			+ "WHERE INSTRUMENT_ID = CAST(? AS UUID) AND SOURCE = ? AND REJECTED_AT IS NULL";

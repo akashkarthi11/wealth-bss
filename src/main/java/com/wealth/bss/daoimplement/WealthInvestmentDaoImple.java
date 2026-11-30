@@ -16,6 +16,7 @@ import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
+import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.QueryConstants;
@@ -133,6 +134,11 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + stored);
 		return stored;
+	}
+
+	@Override
+	public List<WealthPriceHistoryRowEntity> findPriceHistoryByUser(String userId, String source) {
+		return jdbcTemplate.query(QueryConstants.FIND_PRICE_HISTORY_BY_USER, new BeanPropertyRowMapper<>(WealthPriceHistoryRowEntity.class), source, source, source, source, source, userId);
 	}
 
 	@Override

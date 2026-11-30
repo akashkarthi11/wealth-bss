@@ -3,6 +3,7 @@ package com.wealth.bss.serviceinterface;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.invest.PriceHistoryDto;
 
 // Reads only the signed-in user's holdings (user id from the token context).
 public interface IfInvestmentsService {
@@ -12,6 +13,10 @@ public interface IfInvestmentsService {
 
 	// The Refresh button: asks for a fresh read at once (at most every few seconds per user) and returns what is cached now; fetchedAt tells when it was read.
 	InvestmentsDto refresh();
+
+	// Every active holding of the caller with the daily closes stored for it (how many, the oldest and the newest day) and the other prices stored. Read straight from the database, not cached: it is what the
+	// Price history screen shows right after a price history fetch.
+	PriceHistoryDto priceHistory();
 
 	// Admin only. Adds or corrects one holding of the caller's investment account (valued by holdings) by hand: a mutual fund, digital gold or silver, a broker account that cannot be
 	// fetched. HOLDING_ACCOUNT_INVALID when the account is not the caller's, not active, not valued by holdings or the asset class does not fit its type; HOLDING_INVALID for a bad
