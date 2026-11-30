@@ -96,6 +96,8 @@ public class GmailServiceImple implements IfGmailService {
 	private static final String KEY_LOCKED = "lastLocked";
 	private static final int KEPT_LINES_MAX = 40;
 	private static final int KEPT_LINE_LENGTH = 200;
+	// The name a credit card gives a payment received from a bank account, so the card's own statement finds the same row.
+	private static final String CARD_REPAYMENT = "Repayment";
 	private static final Pattern ID_SHAPE =Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 	private static final String OK = "ok";
 	private static final String FAILED = "failed";
@@ -349,6 +351,9 @@ public class GmailServiceImple implements IfGmailService {
 			if (row.kind() != null) {
 				one.put("kind", row.kind());
 			}
+			if (row.pair() != null) {
+				one.put("pair", row.pair());
+			}
 			list.add(one);
 		}
 		try {
@@ -381,6 +386,10 @@ public class GmailServiceImple implements IfGmailService {
 		if (accountId != null && (!ID_SHAPE.matcher(accountId).matches() || !transactionDao.accountBelongsTo(userId, accountId))) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
+		String cardAccountId = request.getCardAccountId() == null || request.getCardAccountId().isBlank() ? null : request.getCardAccountId().trim();
+		if (cardAccountId != null && (!ID_SHAPE.matcher(cardAccountId).matches() || !transactionDao.accountBelongsTo(userId, cardAccountId))) {
+			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
+		}
 		// Each row is checked on its own by the import: a new one is stored as a transaction, one already there is skipped, one with a problem goes to the Data quality review as its own item.
 		// Rows go in by date and time, oldest first, so the list shows them in the order they happened. The reference is made from the statement and the row, so accepting again repeats nothing.
 		List<BankLineDto> lines = new ArrayList<>();
@@ -406,6 +415,22 @@ public class GmailServiceImple implements IfGmailService {
 			lines.add(line);
 			order.add(day + " " + time + " " + String.format("%06d", index));
 			index++;
+			// A payment to the credit card also reaches the card account, as the repayment it is there; the card's own statement later finds it already saved.
+			if (cardAccountId != null && "card".equals(row.get("pair"))) {
+				BankLineDto repayment = new BankLineDto();
+				repayment.setRef(WealthServiceConstants.STATEMENT_REF_PREFIX + digest(line.getRef() + "|card"));
+				repayment.setDay(day);
+				repayment.setDescription(CARD_REPAYMENT);
+				repayment.setAmount(amount);
+				repayment.setDebit(false);
+				repayment.setSure(line.isSure());
+				repayment.setKind("transfer");
+				repayment.setAccountId(cardAccountId);
+				repayment.setSuspicious(line.isSuspicious());
+				lines.add(repayment);
+				order.add(day + " " + time + " " + String.format("%06d", index));
+				index++;
+			}
 		}
 		List<Integer> sorted = new ArrayList<>();
 		for (int i = 0; i < lines.size(); i++) {

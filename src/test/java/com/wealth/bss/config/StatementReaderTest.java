@@ -299,7 +299,9 @@ public class StatementReaderTest {
 		org.junit.jupiter.api.Assertions.assertEquals("UPI to UNITY SMALL FINANCE", rows.get(3).description(), "the wrapped details are joined");
 		org.junit.jupiter.api.Assertions.assertEquals("transfer", rows.get(4).kind(), "a round up goes to the user's own atom");
 		org.junit.jupiter.api.Assertions.assertNull(rows.get(0).kind());
-		org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("Closing Balance ₹3,201.50", "Opening Balance ₹1,000.00"), StatementReader.figures(savingsText("3,201.5", "3,201.5")));
+		org.junit.jupiter.api.Assertions.assertEquals("card", rows.get(1).pair(), "a payment to the credit card");
+		org.junit.jupiter.api.Assertions.assertTrue(rows.stream().filter(r -> r != rows.get(1)).allMatch(r -> r.pair() == null));
+		org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("Closing Balance ₹3,201.50", "Opening Balance ₹1,000.00", "Card payments ₹300.00"), StatementReader.figures(savingsText("3,201.5", "3,201.5")));
 	}
 
 	@Test

@@ -1690,4 +1690,35 @@ class GmailServiceImpleTest {
 		assertEquals("expense", kinds.get("Zepto"));
 		assertEquals("expense", kinds.get("Odd"), "an unknown kind is ignored");
 	}
+
+	@Test
+	void aPaymentToTheCardAlsoGivesTheChosenCardAccountTheMatchingRepayment() throws java.io.IOException {
+		var row = readCardStatement(java.util.List.of("25/10/2026| 11:00 SHOP B C 12.50 l"));
+		row.setLines("[{\"day\":\"2026-10-15\",\"time\":null,\"description\":\"Account Transfer-Debit-REF 1-Payment\",\"amount\":\"9792.00\",\"debit\":true,\"sure\":true,\"kind\":\"transfer\",\"pair\":\"card\"},"
+				+ "{\"day\":\"2026-10-16\",\"time\":null,\"description\":\"UPI to Shop\",\"amount\":\"90.00\",\"debit\":true,\"sure\":true}]");
+		String bank = "33333333-3333-3333-3333-333333333333";
+		String card = "44444444-4444-4444-4444-444444444444";
+		when(transactions.accountBelongsTo("user-1", bank)).thenReturn(true);
+		when(transactions.accountBelongsTo("user-1", card)).thenReturn(true);
+		java.util.List<String> saved = new java.util.ArrayList<>();
+		when(transactions.insert(any())).thenAnswer(i -> {
+			com.wealth.bss.common.model.entity.WealthTransactionEntity entity = i.getArgument(0);
+			saved.add(entity.getAccountId() + "|" + entity.getDescription() + "|" + entity.getKind() + "|" + entity.getAmount());
+			return entity;
+		});
+		var accept = new com.wealth.common.model.dto.admin.StatementAcceptRequestDto();
+		accept.setId("11111111-1111-1111-1111-111111111111");
+		accept.setAccountId(bank);
+		accept.setCardAccountId(card);
+
+		service.statementAccept(accept);
+
+		assertEquals(3, saved.size());
+		org.junit.jupiter.api.Assertions.assertTrue(saved.contains(bank + "|Account Transfer-Debit-REF 1-Payment|transfer|9792.00"));
+		org.junit.jupiter.api.Assertions.assertTrue(saved.contains(card + "|Repayment|transfer|9792.00"));
+		org.junit.jupiter.api.Assertions.assertTrue(saved.contains(bank + "|UPI to Shop|expense|90.00"));
+
+		accept.setCardAccountId("not-an-id");
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.statementAccept(accept)));
+	}
 }

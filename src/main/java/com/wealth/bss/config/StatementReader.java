@@ -177,10 +177,19 @@ public final class StatementReader {
 
 	// One transaction row of a statement. day is yyyy-MM-dd; debit is money out; sure is false when the row was read by the general rule (a bank layout that is not known).
 	// kind is null for an ordinary row (income or expense follows from the direction) and "transfer" for a bank transfer made from a credit card's cash limit, which is neither income nor spending.
-	public record Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure, String kind) {
+	// pair is "card" for a payment made from a bank account to the holder's credit card: the card account gets the matching repayment.
+	public record Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure, String kind, String pair) {
+
+		public Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure, String kind) {
+			this(day, time, description, amount, debit, sure, kind, null);
+		}
 
 		public Line(String day, String time, String description, BigDecimal amount, boolean debit, boolean sure) {
-			this(day, time, description, amount, debit, sure, null);
+			this(day, time, description, amount, debit, sure, null, null);
+		}
+
+		Line sureCopy() {
+			return new Line(day, time, description, amount, debit, true, kind, pair);
 		}
 	}
 
@@ -283,7 +292,7 @@ public final class StatementReader {
 		}
 		List<Line> checked = new ArrayList<>();
 		for (Line row : rows) {
-			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true, row.kind()));
+			checked.add(row.sureCopy());
 		}
 		return checked;
 	}
@@ -395,7 +404,7 @@ public final class StatementReader {
 		}
 		List<Line> checked = new ArrayList<>();
 		for (Line row : rows) {
-			checked.add(new Line(row.day(), row.time(), row.description(), row.amount(), row.debit(), true, row.kind()));
+			checked.add(row.sureCopy());
 		}
 		return checked;
 	}
@@ -425,7 +434,8 @@ public final class StatementReader {
 
 	private static Line savingsRow(String day, String details, BigDecimal amount, boolean debit, String holder) {
 		boolean transfer = details.startsWith("Account Transfer") || details.startsWith("Round ups") || savingsOwnTransfer(holder, details);
-		return new Line(day, null, savingsDescription(details), amount.setScale(2, RoundingMode.HALF_UP), debit, false, transfer ? "transfer" : null);
+		boolean cardPayment = debit && details.startsWith("Account Transfer-Debit") && details.trim().endsWith("-Payment");
+		return new Line(day, null, savingsDescription(details), amount.setScale(2, RoundingMode.HALF_UP), debit, false, transfer ? "transfer" : null, cardPayment ? "card" : null);
 	}
 
 	// Every transaction row of the statement, in order. The HDFC card layout is known (sure); the slice layout is read from its sections and checked against its printed totals; any other row that
@@ -518,6 +528,10 @@ public final class StatementReader {
 		if (savings != null) {
 			found.add(String.format(Locale.ENGLISH, "Closing Balance ₹%,.2f", savings.get(4)));
 			found.add(String.format(Locale.ENGLISH, "Opening Balance ₹%,.2f", savings.get(0)));
+			BigDecimal paid = savingsLines(text).stream().filter(row -> "card".equals(row.pair())).map(Line::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+			if (paid.signum() > 0) {
+				found.add(String.format(Locale.ENGLISH, "Card payments ₹%,.2f", paid));
+			}
 			return found;
 		}
 		String body = text.replaceAll("\\s+", " ");
