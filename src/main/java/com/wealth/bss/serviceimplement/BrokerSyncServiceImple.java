@@ -597,7 +597,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		result.setNote(result.getStocks() + (result.getStocks() == 1 ? " stock: " : " stocks: ") + result.getStored() + " daily closes stored"
 				+ (result.getSkipped() > 0 ? ", " + result.getSkipped() + " already up to date" : "")
-				+ (failedNames.isEmpty() ? "" : "; no history for " + String.join(", ", failedNames.subList(0, Math.min(5, failedNames.size()))) + (failedNames.size() > 5 ? " and more" : "")));
+				+ (failedNames.isEmpty() ? "" : "; no history for " + String.join(", ", failedNames.subList(0, Math.min(5, failedNames.size()))) + (failedNames.size() > 5 ? " and more" : "") + ". Fetch again to try them again"));
 		LOGGER.info("Angel One price history: " + result.getNote());
 		return result;
 	}
@@ -661,7 +661,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				return call.get();
 			} catch (IllegalStateException e) {
 				String reason = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
-				boolean limited = reason.contains("rate") || reason.contains("too many") || reason.contains("exceed");
+				boolean limited = reason.contains("rate") || reason.contains("too many") || reason.contains("exceed") || reason.contains("slow down");
 				if (!limited || attempt >= historyRetryPausesMillis.length || !pause(historyRetryPausesMillis[attempt])) {
 					throw e;
 				}

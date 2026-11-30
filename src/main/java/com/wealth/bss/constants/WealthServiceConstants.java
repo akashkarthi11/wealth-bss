@@ -425,8 +425,8 @@ public final class WealthServiceConstants {
 	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
 	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
 	public static final int BROKER_HISTORY_MIN_DAYS = 200;
-	public static final long BROKER_HISTORY_PAUSE_MILLIS = 400L;
-	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 2_000L, 5_000L, 10_000L };
+	public static final long BROKER_HISTORY_PAUSE_MILLIS = 1_000L;
+	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 3_000L, 6_000L, 12_000L, 20_000L };
 	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
 	public static final int MARKET_CLOSE_STAMP_MINUTE = 30;
 	public static final int MARKET_FINAL_HOUR = 15;

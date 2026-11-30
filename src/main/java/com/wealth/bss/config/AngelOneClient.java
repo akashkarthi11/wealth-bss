@@ -253,7 +253,10 @@ public class AngelOneClient {
 		if (refused) {
 			String message = body.path("message").asText("");
 			LOGGER.warn("Angel One refused a request: HTTP " + response.statusCode());
-			throw new IllegalStateException(message.isEmpty() ? "Angel One refused the request (HTTP " + response.statusCode() + ")" : shorten(message));
+			// Angel One answers a request made too fast with a bare 403 (or 429) and no readable message: that is "slow down", which the price history retries after a pause.
+			boolean slowDown = message.isEmpty() && (response.statusCode() == 403 || response.statusCode() == 429);
+			throw new IllegalStateException(slowDown ? "Angel One asked to slow down (HTTP " + response.statusCode() + ")"
+					: message.isEmpty() ? "Angel One refused the request (HTTP " + response.statusCode() + ")" : shorten(message));
 		}
 		return body;
 	}

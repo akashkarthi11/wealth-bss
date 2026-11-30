@@ -508,7 +508,7 @@ class BrokerSyncServiceImpleTest {
 		assertEquals(1, result.getFetched());
 		assertEquals(3, result.getFailed());
 		assertEquals(1, result.getStored());
-		assertEquals("4 stocks: 1 daily closes stored; no history for HAL, NEW, LT", result.getNote());
+		assertEquals("4 stocks: 1 daily closes stored; no history for HAL, NEW, LT. Fetch again to try them again", result.getNote());
 		verify(investments, never()).saveInstrumentPrices(any(), eq("inst-hal"), any(), anyList(), anyList());
 	}
 
@@ -518,7 +518,7 @@ class BrokerSyncServiceImpleTest {
 		org.mockito.Mockito.doReturn(List.of(holding("HAL-EQ", "NSE", "5", "1", "1"))).when(angel).holdingsWith(any(), any(), any());
 		when(investments.findInstrumentId(any(), eq("HAL"))).thenReturn("inst-hal");
 		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
-		org.mockito.Mockito.doThrow(new IllegalStateException("Access denied because of exceeding access rate")).doThrow(new IllegalStateException("Too many requests"))
+		org.mockito.Mockito.doThrow(new IllegalStateException("Access denied because of exceeding access rate")).doThrow(new IllegalStateException("Angel One asked to slow down (HTTP 403)"))
 				.doReturn(List.of(candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 
 		assertEquals(1, history.userHistory().getFetched());

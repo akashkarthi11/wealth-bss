@@ -250,4 +250,19 @@ class AngelOneClientTest {
 		assertEquals("2303", holdings.get(0).token());
 		assertEquals(0, logins.get());
 	}
+
+	@Test
+	void aBare403Or429MeansSlowDownAndAnythingElseKeepsItsOwnWording() {
+		candleAnswer = "Access denied because of exceeding access rate";
+		candleCode = 403;
+		assertEquals("Angel One asked to slow down (HTTP 403)", assertThrows(IllegalStateException.class,
+				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+		candleCode = 429;
+		assertEquals("Angel One asked to slow down (HTTP 429)", assertThrows(IllegalStateException.class,
+				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+		candleAnswer = "{\"status\":false,\"message\":\"Invalid Token\"}";
+		candleCode = 403;
+		assertEquals("Invalid Token", assertThrows(IllegalStateException.class,
+				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+	}
 }
