@@ -56,6 +56,8 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private final LongConsumer sleeper;
 	// The runs this server is advancing now (kept in memory; after a restart a press on Run continues the run from its saved step).
 	private final Set<String> driving = ConcurrentHashMap.newKeySet();
+	// The symbols queued by Run all that have not finished yet.
+	private final Set<String> waiting = ConcurrentHashMap.newKeySet();
 
 	@Autowired
 	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
@@ -121,6 +123,46 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		AdvisorRunDto dto = toRun(advisorDao.findRun(runId, userId), symbol);
 		dto.setRunning(driving.contains(runId));
 		return dto;
+	}
+
+	@Override
+	public AdvisorListDto runAll() {
+		requestContextService.requireAdmin();
+		String userId = RequestHeaderUtil.getUserId();
+		Optional<String[]> connection = agentConnection();
+		if (connection.isPresent()) {
+			String base = connection.get()[0];
+			String key = connection.get()[1];
+			for (WealthAdvisorStockEntity row : advisorDao.findStocks(userId)) {
+				boolean going = row.getRunId() != null && driving.contains(row.getRunId());
+				boolean doneToday = "completed".equals(row.getStatus()) && row.getRunAt() != null && sameDay(row.getRunAt());
+				if (!going && !doneToday && waiting.add(row.getSymbol())) {
+					String symbol = row.getSymbol();
+					worker.execute(() -> runQueued(userId, symbol, base, key));
+				}
+			}
+		}
+		return list();
+	}
+
+	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.
+	private void runQueued(String userId, String symbol, String base, String key) {
+		try {
+			JsonNode started = agent.run(base, key, userId, symbol);
+			String runId = started.path("runId").asText("");
+			if (UUID.matcher(runId).matches() && !TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
+				drive(runId, base, key);
+			}
+		} catch (AgentFailure failure) {
+			LOGGER.warn("A queued Stock Advisor run could not start: " + failure.getCode());
+		} finally {
+			waiting.remove(symbol);
+		}
+	}
+
+	private static boolean sameDay(java.sql.Timestamp at) {
+		java.time.ZoneId zone = java.time.ZoneId.of(WealthServiceConstants.BROKER_ZONE);
+		return at.toInstant().atZone(zone).toLocalDate().equals(java.time.LocalDate.now(zone));
 	}
 
 	@Override
@@ -221,7 +263,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		dto.setDecision(row.getDecision());
 		dto.setSummary(row.getSummary());
 		dto.setLastError(row.getLastError());
-		dto.setRunning(row.getRunId() != null && driving.contains(row.getRunId()));
+		dto.setRunning(row.getRunId() != null && driving.contains(row.getRunId()) || waiting.contains(row.getSymbol()));
 		return dto;
 	}
 

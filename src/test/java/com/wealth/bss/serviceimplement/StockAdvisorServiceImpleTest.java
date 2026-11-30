@@ -213,6 +213,42 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
+	void runAllQueuesEveryStockNotAlreadyRunningOrDoneTodayAndEachIsStartedAndDrivenOnTheWorker() {
+		agentOn();
+		WealthAdvisorStockEntity today = row("BEL", RUN, "completed", 9, "HOLD");
+		today.setRunAt(Timestamp.from(Instant.now()));
+		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", null, null, null, null), today, row("ITC", "33333333-3333-3333-3333-333333333333", "failed", 4, null), row("LT", null, null, null, null)));
+		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenReturn(json("{\"ok\":true,\"runId\":\"44444444-4444-4444-4444-444444444444\",\"status\":\"running\"}"));
+		when(agent.run(anyString(), anyString(), anyString(), eq("ITC"))).thenReturn(json("{\"ok\":true,\"runId\":\"33333333-3333-3333-3333-333333333333\",\"status\":\"running\"}"));
+		when(agent.run(anyString(), anyString(), anyString(), eq("LT"))).thenThrow(new AgentFailure("NOT_HELD", 0));
+		when(agent.advance(anyString(), anyString(), anyString())).thenReturn(json("{\"ok\":true,\"status\":\"completed\",\"done\":true}"));
+
+		AdvisorListDto list = service.runAll();
+
+		assertEquals(3, queued.size(), "BEL was run to the end today and is left alone");
+		assertTrue(list.getStocks().get(0).isRunning(), "a queued stock shows as running");
+		assertFalse(list.getStocks().get(1).isRunning());
+		queued.forEach(Runnable::run);
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"));
+		verify(agent).advance("https://ai-agent.test", "agent-secret", "44444444-4444-4444-4444-444444444444");
+		verify(agent).advance("https://ai-agent.test", "agent-secret", "33333333-3333-3333-3333-333333333333");
+		queued.clear();
+		service.runAll();
+		assertEquals(3, queued.size(), "after they finished a new press queues them again");
+	}
+
+	@Test
+	void runAllDoesNothingWithoutTheAgentAndIsForAnAdminOnly() {
+		when(advisor.findStocks(USER)).thenReturn(List.of(row("HAL", null, null, null, null)));
+
+		assertFalse(service.runAll().isAgentReady());
+		assertTrue(queued.isEmpty());
+
+		doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		assertThrows(KarthiException.class, () -> service.runAll());
+	}
+
+	@Test
 	void theDetailGivesTheRunWithItsMessagesAndTheReadableText() {
 		when(advisor.findRun(RUN, USER)).thenReturn(row("HAL", RUN, "completed", 9, "BUY"));
 		WealthAdvisorMessageEntity json = new WealthAdvisorMessageEntity();

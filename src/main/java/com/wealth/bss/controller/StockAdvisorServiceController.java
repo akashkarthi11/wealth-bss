@@ -40,6 +40,12 @@ public class StockAdvisorServiceController implements IfStockAdvisorServiceContr
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<AdvisorListDto, Void>> runAll() throws KarthiException {
+		LOGGER.info("Entering stock advisor run all");
+		return responseTemplate.apires(advisorService.runAll(), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<AdvisorRunDto, Void>> detail(AdvisorRequestDto request) throws KarthiException {
 		LOGGER.info("Entering stock advisor detail");
 		return responseTemplate.apires(advisorService.detail(request), BaseError.Success);

@@ -22,6 +22,9 @@ public interface IfStockAdvisorServiceContract {
 	@PostMapping(WealthServiceConstants.ADVISOR_RUN)
 	ResponseEntity<ApiResponse<AdvisorRunDto, Void>> run(@RequestBody AdvisorRequestDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.ADVISOR_RUN_ALL)
+	ResponseEntity<ApiResponse<AdvisorListDto, Void>> runAll() throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.ADVISOR_DETAIL)
 	ResponseEntity<ApiResponse<AdvisorRunDto, Void>> detail(@RequestBody AdvisorRequestDto request) throws KarthiException;
 }

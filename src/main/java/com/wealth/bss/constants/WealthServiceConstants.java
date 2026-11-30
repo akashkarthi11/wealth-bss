@@ -484,6 +484,7 @@ public final class WealthServiceConstants {
 	public static final String ADVISOR_BASE = "/wealth-service/api/v1/advisor/stocks";
 	public static final String ADVISOR_LIST = "/list";
 	public static final String ADVISOR_RUN = "/run";
+	public static final String ADVISOR_RUN_ALL = "/run-all";
 	public static final String ADVISOR_DETAIL = "/detail";
 	public static final String AI_AGENT_PROVIDER = "ai-agent";
 	public static final int ADVISOR_STEPS = 9;
