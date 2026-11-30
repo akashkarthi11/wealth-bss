@@ -637,8 +637,8 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_INTEREST_RUN_DUE = "/run-due";
 	public static final String INTEREST_JOB_LOCK_PREFIX = "wealth:interest-job:";
 	public static final int INTEREST_JOB_LOCK_HOURS = 20;
-	// 01:30 IST, the old nightly time: the accrual runs through yesterday.
-	public static final int INTEREST_JOB_START_MINUTE = 90;
+	// 02:00 IST: the accrual runs through yesterday.
+	public static final int INTEREST_JOB_START_MINUTE = 120;
 	public static final String USAGE_JOB_INTEREST = "interest-accrual";
 	public static final String INTEREST_REF_MONTH = "interest-month:";
 	public static final String INTEREST_REF_DAY = "interest-day:";

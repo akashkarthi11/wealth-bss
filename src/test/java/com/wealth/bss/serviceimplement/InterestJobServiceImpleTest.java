@@ -58,7 +58,7 @@ class InterestJobServiceImpleTest {
 		when(accrual.accrue(anyString())).thenReturn(List.of(new Outcome("a", "calculated", 1, 1, 0, BigDecimal.ONE)));
 	}
 
-	// India time: 01:00 is before the start, 02:00 is after it.
+	// India time: 01:59 is before the start (02:00), 02:00 is the start.
 	private InterestJobServiceImple job(String istTime, String key) {
 		Clock clock = Clock.fixed(Instant.parse("2026-12-01T" + istTime + ":00Z").minusSeconds(19800), InterestEngine.IST);
 		return new InterestJobServiceImple(accrual, lock, read, usage, key, clock, Runnable::run);
@@ -73,15 +73,16 @@ class InterestJobServiceImpleTest {
 	}
 
 	@Test
-	void nothingRunsBeforeHalfPastOne() {
-		assertEquals(0, job("01:29", KEY).runDue(KEY));
+	void nothingRunsBeforeTwo() {
+		assertEquals(0, job("01:59", KEY).runDue(KEY));
+		assertEquals(0, job("01:30", KEY).runDue(KEY));
 		verify(lock, never()).tryLock(anyString(), any(Duration.class));
 		verify(accrual, never()).accrue(anyString());
 	}
 
 	@Test
 	void theRunTakesTheDaysLockAndAccruesEveryUser() {
-		assertEquals(1, job("01:30", KEY).runDue(KEY));
+		assertEquals(1, job("02:00", KEY).runDue(KEY));
 		verify(lock).tryLock(eq("wealth:interest-job:2026-12-01"), any(Duration.class));
 		verify(accrual).accrue(ONE);
 		verify(accrual).accrue(TWO);
