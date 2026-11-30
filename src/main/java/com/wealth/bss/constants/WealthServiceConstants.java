@@ -459,6 +459,14 @@ public final class WealthServiceConstants {
 	public static final String SOURCE_UNVERIFIED = "unverified";
 	public static final String SOURCE_TYPE_ANNOUNCEMENT = "corporate_announcement";
 	public static final String SOURCE_TYPE_NEWS = "news";
+	public static final String ADVISOR_BASE = "/wealth-service/api/v1/advisor/stocks";
+	public static final String ADVISOR_LIST = "/list";
+	public static final String ADVISOR_RUN = "/run";
+	public static final String ADVISOR_DETAIL = "/detail";
+	public static final String AI_AGENT_PROVIDER = "ai-agent";
+	public static final int ADVISOR_STEPS = 9;
+	public static final int ADVISOR_MAX_FAILURES = 8;
+	public static final long ADVISOR_MAX_MILLIS = 30L * 60L * 1000L;
 	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
 	public static final int TECHNICAL_MIN_CLOSES = 50;
 	public static final int TECHNICAL_MAX_AGE_DAYS = 7;

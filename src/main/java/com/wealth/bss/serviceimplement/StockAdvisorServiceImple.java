@@ -1,0 +1,267 @@
+package com.wealth.bss.serviceimplement;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.LongConsumer;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthAdvisorDao;
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.entity.WealthAdvisorMessageEntity;
+import com.wealth.bss.common.model.entity.WealthAdvisorStockEntity;
+import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.config.AiAgentClient;
+import com.wealth.bss.config.AiAgentClient.AgentFailure;
+import com.wealth.bss.config.SettingsCipher;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.bss.serviceinterface.IfStockAdvisorService;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.advisor.AdvisorListDto;
+import com.wealth.common.model.dto.advisor.AdvisorMessageDto;
+import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
+import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorStockDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+@Service
+public class StockAdvisorServiceImple implements IfStockAdvisorService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(StockAdvisorServiceImple.class);
+	private static final ObjectMapper MAPPER = new ObjectMapper();
+	private static final Pattern SYMBOL = Pattern.compile("^[A-Za-z0-9&-]{1,30}$");
+	private static final Pattern UUID = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+	private static final Set<String> TERMINAL = Set.of("completed", "failed", "partially_completed");
+	private static final Set<String> GIVE_UP = Set.of("RUN_NOT_FOUND", "UNAUTHORIZED", "BAD_REQUEST", "NOT_HELD", "NOT_FOUND");
+	private static final long DEFAULT_WAIT_MILLIS = 5000L;
+	private static final long MAX_WAIT_MILLIS = 60000L;
+
+	private final IfRequestContextService requestContextService;
+	private final IfWealthAdvisorDao advisorDao;
+	private final IfWealthConnectionDao connectionDao;
+	private final SettingsCipher cipher;
+	private final AiAgentClient agent;
+	private final Executor worker;
+	private final LongConsumer sleeper;
+	// The runs this server is advancing now (kept in memory; after a restart a press on Run continues the run from its saved step).
+	private final Set<String> driving = ConcurrentHashMap.newKeySet();
+
+	@Autowired
+	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
+		this(requestContextService, advisorDao, connectionDao, cipher, agent, Executors.newSingleThreadExecutor(runnable -> {
+			Thread thread = new Thread(runnable, "stock-advisor");
+			thread.setDaemon(true);
+			return thread;
+		}), StockAdvisorServiceImple::sleep);
+	}
+
+	StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
+			Executor worker, LongConsumer sleeper) {
+		this.requestContextService = requestContextService;
+		this.advisorDao = advisorDao;
+		this.connectionDao = connectionDao;
+		this.cipher = cipher;
+		this.agent = agent;
+		this.worker = worker;
+		this.sleeper = sleeper;
+	}
+
+	@Override
+	public AdvisorListDto list() {
+		requestContextService.requireAdmin();
+		String userId = RequestHeaderUtil.getUserId();
+		AdvisorListDto result = new AdvisorListDto();
+		result.setAgentReady(agentConnection().isPresent());
+		List<AdvisorStockDto> stocks = new ArrayList<>();
+		for (WealthAdvisorStockEntity row : advisorDao.findStocks(userId)) {
+			stocks.add(stock(row));
+		}
+		result.setStocks(stocks);
+		return result;
+	}
+
+	@Override
+	public AdvisorRunDto run(AdvisorRequestDto request) {
+		requestContextService.requireAdmin();
+		String userId = RequestHeaderUtil.getUserId();
+		String symbol = request == null || request.getSymbol() == null ? "" : request.getSymbol().trim().toUpperCase(Locale.ROOT);
+		if (!SYMBOL.matcher(symbol).matches()) {
+			return note(symbol, "Choose one of your held stocks.");
+		}
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return note(symbol, "The AI agent is not set up. Add it in Connections (provider ai-agent) and turn it on.");
+		}
+		String base = connection.get()[0];
+		String key = connection.get()[1];
+		JsonNode started;
+		try {
+			started = agent.run(base, key, userId, symbol);
+		} catch (AgentFailure failure) {
+			return note(symbol, refusal(failure));
+		}
+		String runId = started.path("runId").asText("");
+		if (!UUID.matcher(runId).matches()) {
+			return note(symbol, "The AI agent did not start a run.");
+		}
+		if (!TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
+			worker.execute(() -> drive(runId, base, key));
+		}
+		AdvisorRunDto dto = toRun(advisorDao.findRun(runId, userId), symbol);
+		dto.setRunning(driving.contains(runId));
+		return dto;
+	}
+
+	@Override
+	public AdvisorRunDto detail(AdvisorRequestDto request) {
+		requestContextService.requireAdmin();
+		String runId = request == null || request.getRunId() == null ? "" : request.getRunId().trim();
+		if (!UUID.matcher(runId).matches()) {
+			return note("", "Choose a run.");
+		}
+		WealthAdvisorStockEntity row = advisorDao.findRun(runId, RequestHeaderUtil.getUserId());
+		if (row == null) {
+			return note("", "That run was not found.");
+		}
+		AdvisorRunDto dto = toRun(row, row.getSymbol());
+		dto.setRunning(driving.contains(runId));
+		List<AdvisorMessageDto> messages = new ArrayList<>();
+		for (WealthAdvisorMessageEntity message : advisorDao.findMessages(runId)) {
+			messages.add(message(message));
+		}
+		dto.setMessages(messages);
+		return dto;
+	}
+
+	// Asks the agent for the next step again and again until the run ends. A step the agent says to wait for is waited for; a run it reports failed ends it; repeated trouble reaching it, or 30 minutes,
+	// ends this pass (the saved steps stay, and a press on Run continues from them).
+	private void drive(String runId, String base, String key) {
+		long started = System.currentTimeMillis();
+		int failures = 0;
+		try {
+			while (System.currentTimeMillis() - started < WealthServiceConstants.ADVISOR_MAX_MILLIS) {
+				try {
+					JsonNode out = agent.advance(base, key, runId);
+					failures = 0;
+					if (out.path("done").asBoolean(false) || TERMINAL.contains(out.path("status").asText(""))) {
+						return;
+					}
+					sleeper.accept(pause(out.path("retryAfterMs").asLong(DEFAULT_WAIT_MILLIS)));
+				} catch (AgentFailure failure) {
+					if (TERMINAL.contains(failure.getStatus()) || GIVE_UP.contains(failure.getCode()) || ++failures >= WealthServiceConstants.ADVISOR_MAX_FAILURES) {
+						LOGGER.warn("The Stock Advisor run stopped: " + failure.getCode());
+						return;
+					}
+					sleeper.accept(pause(failure.getRetryAfterMillis()));
+				}
+			}
+			LOGGER.warn("The Stock Advisor run was still going after 30 minutes; this pass ended");
+		} finally {
+			driving.remove(runId);
+		}
+	}
+
+	private static long pause(long wanted) {
+		return Math.min(MAX_WAIT_MILLIS, Math.max(1000L, wanted <= 0 ? DEFAULT_WAIT_MILLIS : wanted));
+	}
+
+	private static void sleep(long millis) {
+		try {
+			Thread.sleep(millis);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("The Stock Advisor run was interrupted");
+		}
+	}
+
+	// {address, secret} of the ai-agent connection when it is on and has a key.
+	private Optional<String[]> agentConnection() {
+		return connectionDao.findAll().stream().filter(row -> WealthServiceConstants.AI_AGENT_PROVIDER.equals(row.getProvider()) && row.isEnabled() && row.getCredentialEnc() != null)
+				.findFirst().map((WealthConnectionEntity row) -> new String[] { row.getBaseUrl(), cipher.decrypt(row.getCredentialEnc()) });
+	}
+
+	private static String refusal(AgentFailure failure) {
+		return switch (failure.getCode()) {
+		case "NOT_HELD" -> "That stock is not an active holding of yours.";
+		case "UNAUTHORIZED" -> "The AI agent refused the key. Check the ai-agent key in Connections.";
+		case "UNREACHABLE" -> "The AI agent could not be reached. Try again in a minute.";
+		case "BAD_REQUEST" -> "The request was not valid.";
+		default -> "The AI agent could not start the run (" + failure.getCode() + ").";
+		};
+	}
+
+	private static AdvisorRunDto note(String symbol, String text) {
+		AdvisorRunDto dto = new AdvisorRunDto();
+		dto.setSymbol(symbol);
+		dto.setTotalSteps(WealthServiceConstants.ADVISOR_STEPS);
+		dto.setNote(text);
+		return dto;
+	}
+
+	private AdvisorStockDto stock(WealthAdvisorStockEntity row) {
+		AdvisorStockDto dto = new AdvisorStockDto();
+		dto.setSymbol(row.getSymbol());
+		dto.setCompany(row.getCompany());
+		dto.setRunId(row.getRunId());
+		dto.setStatus(row.getStatus());
+		dto.setStep(row.getStep() == null ? 0 : row.getStep());
+		dto.setTotalSteps(WealthServiceConstants.ADVISOR_STEPS);
+		dto.setRunAt(row.getRunAt());
+		dto.setDecision(row.getDecision());
+		dto.setSummary(row.getSummary());
+		dto.setLastError(row.getLastError());
+		dto.setRunning(row.getRunId() != null && driving.contains(row.getRunId()));
+		return dto;
+	}
+
+	private AdvisorRunDto toRun(WealthAdvisorStockEntity row, String symbol) {
+		AdvisorRunDto dto = new AdvisorRunDto();
+		dto.setSymbol(row == null ? symbol : row.getSymbol());
+		dto.setTotalSteps(WealthServiceConstants.ADVISOR_STEPS);
+		if (row != null) {
+			dto.setCompany(row.getCompany());
+			dto.setRunId(row.getRunId());
+			dto.setStatus(row.getStatus());
+			dto.setStep(row.getStep() == null ? 0 : row.getStep());
+			dto.setDecision(row.getDecision());
+			dto.setSummary(row.getSummary());
+			dto.setLastError(row.getLastError());
+		}
+		return dto;
+	}
+
+	// The saved content is the whole answer of the agent as JSON text; the readable part is its "message".
+	private static AdvisorMessageDto message(WealthAdvisorMessageEntity row) {
+		AdvisorMessageDto dto = new AdvisorMessageDto();
+		dto.setSequenceNo(row.getSequenceNo());
+		dto.setRoundNo(row.getRoundNo());
+		dto.setSpeaker(row.getSpeaker());
+		dto.setMessageType(row.getMessageType());
+		dto.setSummary(row.getSummary());
+		dto.setPosition(row.getPosition());
+		dto.setModel(row.getModel());
+		dto.setCreatedAt(row.getCreatedAt());
+		String content = row.getContent() == null ? "" : row.getContent();
+		String text = content;
+		if (content.startsWith("{")) {
+			try {
+				text = MAPPER.readTree(content).path("message").asText(content);
+			} catch (Exception e) {
+				text = content;
+			}
+		}
+		dto.setText(text);
+		return dto;
+	}
+}

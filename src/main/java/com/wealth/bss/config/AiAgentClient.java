@@ -35,11 +35,22 @@ public class AiAgentClient {
 
 		private final String code;
 		private final long retryAfterMillis;
+		private final String status;
 
 		public AgentFailure(String code, long retryAfterMillis) {
+			this(code, retryAfterMillis, "");
+		}
+
+		// status = the run status the agent reported with the refusal (retrying, queued, failed, partially_completed), or empty.
+		public AgentFailure(String code, long retryAfterMillis, String status) {
 			super("The AI agent answered " + code);
 			this.code = code;
 			this.retryAfterMillis = retryAfterMillis;
+			this.status = status == null ? "" : status;
+		}
+
+		public String getStatus() {
+			return status;
 		}
 
 		public String getCode() {
@@ -83,6 +94,23 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "step", STEP_SECONDS);
 	}
 
+	// Starts (or finds) the run of a stock the user holds; the agent answers its run id, status and next step.
+	public JsonNode run(String baseUrl, String secret, String userId, String ticker) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "run");
+		body.put("userId", userId);
+		body.put("ticker", ticker);
+		return call(baseUrl, secret, body, "run", HEALTH_SECONDS);
+	}
+
+	// Advances a run by one step (the agent reads the evidence from the database and saves the result itself); the answer says whether it is completed and how long to wait before the next call.
+	public JsonNode advance(String baseUrl, String secret, String runId) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "advance");
+		body.put("runId", runId);
+		return call(baseUrl, secret, body, "advance", STEP_SECONDS);
+	}
+
 	// One step on the agent's own made-up company: proves the whole path to the model without any stored evidence.
 	public JsonNode selftest(String baseUrl, String secret, int step) {
 		ObjectNode body = mapper.createObjectNode();
@@ -116,7 +144,7 @@ public class AiAgentClient {
 			if (response.statusCode() < 200 || response.statusCode() >= 300 || !answer.path("ok").asBoolean(false)) {
 				String code = answer.path("code").asText("");
 				LOGGER.warn("The AI agent refused a request: HTTP " + response.statusCode() + " " + code);
-				throw new AgentFailure(code.isBlank() ? "HTTP_" + response.statusCode() : code, Math.max(0, answer.path("retryAfterMs").asLong(0)));
+				throw new AgentFailure(code.isBlank() ? "HTTP_" + response.statusCode() : code, Math.max(0, answer.path("retryAfterMs").asLong(0)), answer.path("status").asText(""));
 			}
 			worked = true;
 			return answer;
