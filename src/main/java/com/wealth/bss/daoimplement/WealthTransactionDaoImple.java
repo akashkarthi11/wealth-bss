@@ -68,7 +68,7 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(entity);
 		List<WealthTransactionEntity> rows = jdbcTemplate.query(QueryConstants.INSERT_TRANSACTION, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), entity.getUserId(),
-				entity.getKind(), entity.getCategory(), entity.getDescription(), entity.getAmount(), entity.getAccountId(), entity.getOccurredOn(), entity.getExternalRef(), entity.getReviewStatus());
+				entity.getKind(), entity.getCategory(), entity.getDescription(), entity.getAmount(), entity.getAccountId(), entity.getOccurredOn(), entity.getOccurredAt(), entity.getExternalRef(), entity.getReviewStatus());
 		if (!rows.isEmpty() && rows.get(0).getAccountId() != null) {
 			writeBalance(entity.getUserId(), rows.get(0).getId(), false);
 		}
@@ -79,6 +79,30 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	@Override
 	public List<WealthTransactionEntity> findStatementMatches(String userId, String accountId, java.math.BigDecimal amount, String direction, String day) {
 		return jdbcTemplate.query(QueryConstants.FIND_STATEMENT_MATCHES, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, accountId, accountId, amount, day, day, direction);
+	}
+
+	@Override
+	public List<WealthTransactionEntity> findSameSecond(String userId, String accountId, java.math.BigDecimal amount, String direction, java.sql.Timestamp at) {
+		return jdbcTemplate.query(QueryConstants.FIND_SAME_SECOND_TRANSACTION, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, accountId, accountId, amount, at, direction);
+	}
+
+	@Override
+	@Transactional
+	public int fillMissing(String userId, WealthTransactionEntity stored, String accountId, java.sql.Timestamp at, String description) {
+		setActor(new WealthTransactionEntity());
+		int filled = 0;
+		if (accountId != null && stored.getAccountId() == null && jdbcTemplate.update(QueryConstants.ASSIGN_TRANSACTION_ACCOUNT_BY_ID, accountId, userId, stored.getId()) > 0) {
+			writeBalance(userId, stored.getId(), false);
+			filled++;
+		}
+		if (at != null && stored.getOccurredAt() == null && jdbcTemplate.update(QueryConstants.FILL_TRANSACTION_TIME, at, userId, stored.getId()) > 0) {
+			filled++;
+		}
+		if (description != null && !description.isBlank() && (stored.getDescription() == null || stored.getDescription().isBlank())
+				&& jdbcTemplate.update(QueryConstants.FILL_TRANSACTION_DESCRIPTION, description, userId, stored.getId()) > 0) {
+			filled++;
+		}
+		return filled;
 	}
 
 	@Override

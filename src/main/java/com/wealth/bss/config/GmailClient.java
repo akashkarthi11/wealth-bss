@@ -117,7 +117,12 @@ public class GmailClient {
 	}
 
 	// One mail as the parser needs it: who sent it and its text (plain text parts, or the HTML parts with the tags removed).
-	public record Message(String from, String text) {
+	// receivedAt: when the mail arrived (milliseconds since 1970, from Gmail), 0 when unknown.
+	public record Message(String from, String text, long receivedAt) {
+
+		public Message(String from, String text) {
+			this(from, text, 0L);
+		}
 	}
 
 	// The ids of the mails that match a Gmail search, newest first, at most max.
@@ -152,7 +157,7 @@ public class GmailClient {
 		StringBuilder html = new StringBuilder();
 		collect(mail.path("payload"), plain, html);
 		String text = plain.length() > 0 ? plain.toString() : html.toString().replaceAll("(?s)<(style|script).*?</\\1>", " ").replaceAll("<[^>]+>", " ");
-		return new Message(from, text.replace("&nbsp;", " ").replace("&amp;", "&").replaceAll("\\s+", " ").trim());
+		return new Message(from, text.replace("&nbsp;", " ").replace("&amp;", "&").replaceAll("\\s+", " ").trim(), mail.path("internalDate").asLong(0));
 	}
 
 	// A PDF attached to a mail: its file name and the id to download it with.

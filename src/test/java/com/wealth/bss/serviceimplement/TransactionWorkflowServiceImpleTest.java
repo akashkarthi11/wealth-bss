@@ -129,6 +129,72 @@ class TransactionWorkflowServiceImpleTest {
 		verify(workflow, never()).insert(any());
 	}
 
+
+	@Test
+	void aPaymentThatIsAlreadyThereGivesTheStoredOneTheDetailsItLacksAndNothingElseIsChanged() {
+		WealthTransactionEntity stored = existing(CANDIDATE, "ORACLE SINGAPORE");
+		when(transactions.findStatementMatches(eq(USER), eq(ACCOUNT), any(), eq("debit"), eq("2026-11-20"))).thenReturn(List.of(stored));
+		when(transactions.fillMissing(eq(USER), eq(stored), eq(ACCOUNT), eq(null), eq("ORACLE SINGAPORE SG"))).thenReturn(1);
+
+		BankImportResultDto result = service.importLines("statement", List.of(line("stmt:3", "ORACLE SINGAPORE SG", "99.65", true)));
+
+		assertEquals(1, result.getSame());
+		assertEquals(1, result.getFilled());
+		assertEquals(0, result.getStored());
+		verify(transactions, never()).insert(any());
+		verify(transactions, never()).findSameSecond(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void theSameAmountInTheSameSecondIsOneTransactionWhateverTheTextSaysEvenForAnUnsureLine() {
+		WealthTransactionEntity stored = existing(CANDIDATE, "UPI to Zomato");
+		BankLineDto alert = line("sms:9", "ZOMATO ORDER 5521", "99.65", true);
+		alert.setOccurredAt("2026-11-20T10:15:30.987Z");
+		alert.setSure(false);
+		java.sql.Timestamp second = java.sql.Timestamp.from(java.time.Instant.parse("2026-11-20T10:15:30Z"));
+		when(transactions.findSameSecond(USER, ACCOUNT, new BigDecimal("99.65"), "debit", second)).thenReturn(List.of(stored));
+		when(transactions.fillMissing(USER, stored, ACCOUNT, second, "ZOMATO ORDER 5521")).thenReturn(2);
+
+		BankImportResultDto result = service.importLines("alert", List.of(alert));
+
+		assertEquals(1, result.getSame());
+		assertEquals(1, result.getFilled(), "one line, counted once however many details it filled");
+		verify(transactions, never()).insert(any());
+		verify(workflow, never()).insert(any());
+		verify(transactions, never()).findStatementMatches(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aLineWithATimeButNothingAtThatSecondIsStoredWithItsTimeInSeconds() {
+		BankLineDto alert = line("sms:10", "ORACLE SINGAPORE", "99.65", true);
+		alert.setOccurredAt("2026-11-20T10:15:30.987Z");
+
+		BankImportResultDto result = service.importLines("alert", List.of(alert));
+
+		assertEquals(1, result.getStored());
+		verify(transactions).insert(argThat(e -> java.sql.Timestamp.from(java.time.Instant.parse("2026-11-20T10:15:30Z")).equals(e.getOccurredAt())));
+	}
+
+	@Test
+	void aTimeThatIsNotATimeIsIgnoredAndTwoLinesOfOneImportAtTheSameSecondAreOne() {
+		BankLineDto bad = line("sms:11", "A", "10", true);
+		bad.setOccurredAt("yesterday");
+		service.importLines("alert", List.of(bad));
+		verify(transactions, never()).findSameSecond(any(), any(), any(), any(), any());
+		verify(transactions).insert(argThat(e -> e.getOccurredAt() == null));
+
+		BankLineDto first = line("sms:12", "B", "20", true);
+		first.setOccurredAt("2026-11-20T10:15:30Z");
+		BankLineDto second = line("sms:13", "B again", "20", true);
+		second.setOccurredAt("2026-11-20T10:15:30Z");
+		java.sql.Timestamp at = java.sql.Timestamp.from(java.time.Instant.parse("2026-11-20T10:15:30Z"));
+		when(transactions.findSameSecond(USER, ACCOUNT, new BigDecimal("20.00"), "debit", at)).thenReturn(List.of()).thenReturn(List.of(existing(CANDIDATE, "B")));
+
+		BankImportResultDto result = service.importLines("alert", List.of(first, second));
+
+		assertEquals(1, result.getStored());
+		assertEquals(1, result.getSame());
+	}
 	@Test
 	void aLineThatLooksLikeADuplicateGoesToReviewWithItsCandidatesAndIsNotStored() {
 		when(transactions.findStatementMatches(any(), any(), any(), any(), any())).thenReturn(List.of(existing(CANDIDATE, "GROCERY MART")));

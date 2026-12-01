@@ -422,6 +422,7 @@ public class SmsServiceImple implements IfSmsService {
 		}
 		BankLineDto line = new BankLineDto();
 		line.setRef(WealthServiceConstants.SMS_REF_PREFIX + digest(message.getSender() + "|" + message.getAt() + "|" + message.getBody()));
+		line.setOccurredAt(message.getAt() > 0 ? Instant.ofEpochMilli(message.getAt()).toString() : null);
 		line.setBank(alert.bank());
 		line.setAccountDigits(alert.lastDigits());
 		line.setDay(alert.date());

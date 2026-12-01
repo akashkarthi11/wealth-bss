@@ -20,6 +20,13 @@ public interface IfWealthTransactionDao {
 	// The caller's transactions on that account with that amount and direction (debit or credit) on the day or a day either side, that are not copies or dismissed: what a statement line may be.
 	List<WealthTransactionEntity> findStatementMatches(String userId, String accountId, java.math.BigDecimal amount, String direction, String day);
 
+	// The caller's transaction with that amount and direction at that very second, on that account (or on none): the same amount at the same time is one transaction. Empty when none.
+	List<WealthTransactionEntity> findSameSecond(String userId, String accountId, java.math.BigDecimal amount, String direction, java.sql.Timestamp at);
+
+	// Gives a stored transaction the details a statement or alert line has and it lacks: the account, the exact time and the description, each only where the stored value is empty (nothing already
+	// saved is changed). Returns how many details were filled; a new account also writes the balance row.
+	int fillMissing(String userId, WealthTransactionEntity stored, String accountId, java.sql.Timestamp at, String description);
+
 	// The caller's transactions with those ids.
 	List<WealthTransactionEntity> findByIds(String userId, List<String> ids);
 

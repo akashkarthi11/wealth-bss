@@ -482,8 +482,8 @@ public final class QueryConstants {
 	public static final String SUMMARY_BY_MONTH = "SELECT TO_CHAR(T.OCCURRED_ON, 'YYYY-MM') AS LABEL, " + SUMMARY_SUMS + SUMMARY_FROM + " GROUP BY 1 ORDER BY 1 DESC LIMIT 12";
 
 	// a reference already recorded for the user is not stored again (no row returned)
-	public static final String INSERT_TRANSACTION = "INSERT INTO WEALTH_TRANSACTIONS (USER_ID, KIND, CATEGORY, DESCRIPTION, AMOUNT, ACCOUNT, ACCOUNT_ID, OCCURRED_ON, EXTERNAL_REF, REVIEW_STATUS) "
-			+ "VALUES (CAST(? AS UUID), ?, ?, ?, ?, '', CAST(? AS UUID), CAST(? AS DATE), ?, COALESCE(CAST(? AS TEXT), 'pending')) ON CONFLICT (USER_ID, EXTERNAL_REF) WHERE EXTERNAL_REF IS NOT NULL DO NOTHING "
+	public static final String INSERT_TRANSACTION = "INSERT INTO WEALTH_TRANSACTIONS (USER_ID, KIND, CATEGORY, DESCRIPTION, AMOUNT, ACCOUNT, ACCOUNT_ID, OCCURRED_ON, OCCURRED_AT, EXTERNAL_REF, REVIEW_STATUS) "
+			+ "VALUES (CAST(? AS UUID), ?, ?, ?, ?, '', CAST(? AS UUID), CAST(? AS DATE), CAST(? AS TIMESTAMPTZ), ?, COALESCE(CAST(? AS TEXT), 'pending')) ON CONFLICT (USER_ID, EXTERNAL_REF) WHERE EXTERNAL_REF IS NOT NULL DO NOTHING "
 			+ "RETURNING ID, KIND, CATEGORY, DESCRIPTION, AMOUNT, ACCOUNT_ID, TO_CHAR(OCCURRED_ON, 'YYYY-MM-DD') AS OCCURRED_ON, EXTERNAL_REF, REVIEW_STATUS, DUPLICATE_OF";
 
 	public static final String FIND_ACCOUNT_ID_BY_NAME = "SELECT ID FROM " + WEALTH_ACCOUNTS + " WHERE USER_ID = CAST(? AS UUID) AND (LOWER(ACCOUNT_NAME) = LOWER(?) "
@@ -548,7 +548,7 @@ public final class QueryConstants {
 
 	// ---- statement lines: matching, and the workflow table for the doubtful ones (table wealth_transaction_workflow) ----
 	// the caller's transactions on one account with the same amount and direction within a day of the statement line (a dismissed alert and a copy are not candidates)
-	public static final String FIND_STATEMENT_MATCHES = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
+	public static final String FIND_STATEMENT_MATCHES = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? AND T.DUPLICATE_OF IS NULL "
 			+ "AND T.REVIEW_STATUS <> 'dismissed' AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) - 1 AND CAST(? AS DATE) + 1 "
 			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.OCCURRED_ON, T.CREATED_AT";
@@ -559,6 +559,16 @@ public final class QueryConstants {
 	public static final String COUNT_USER_ACCOUNT = "SELECT COUNT(*) FROM " + WEALTH_ACCOUNTS + " WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID)";
 
 	public static final String ASSIGN_TRANSACTION_ACCOUNT = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND ACCOUNT_ID IS NULL";
+
+	// The caller's transaction with that amount and direction at that very second (a bank SMS or mail time): the same amount at the same time on one account is one transaction. Not copies or dismissed.
+	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
+			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? "
+			+ "AND T.DUPLICATE_OF IS NULL AND T.REVIEW_STATUS <> 'dismissed' AND DATE_TRUNC('second', T.OCCURRED_AT) = DATE_TRUNC('second', CAST(? AS TIMESTAMPTZ)) "
+			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.CREATED_AT";
+	// the details a statement or alert line may give a transaction that is already stored: each is written only where the stored value is empty
+	public static final String ASSIGN_TRANSACTION_ACCOUNT_BY_ID = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND ACCOUNT_ID IS NULL";
+	public static final String FILL_TRANSACTION_TIME = "UPDATE WEALTH_TRANSACTIONS SET OCCURRED_AT = CAST(? AS TIMESTAMPTZ) WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND OCCURRED_AT IS NULL";
+	public static final String FILL_TRANSACTION_DESCRIPTION = "UPDATE WEALTH_TRANSACTIONS SET DESCRIPTION = ? WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND (DESCRIPTION IS NULL OR BTRIM(DESCRIPTION) = '')";
 
 	public static final String FIND_TRANSACTION_ID_BY_REFERENCE = "SELECT CAST(ID AS TEXT) FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ?";
 

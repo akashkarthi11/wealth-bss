@@ -23,6 +23,8 @@ public class WealthTransactionEntity extends GenericEntity {
 	// the account's label: name and last digits, or Unassigned
 	private String account;
 	private String occurredOn;
+	// The exact time (with seconds) when the source knew it (a bank SMS or mail); null for a statement row and for every transaction saved before the column existed.
+	private java.sql.Timestamp occurredAt;
 	private String externalRef;
 	private String reviewStatus;
 	private String duplicateOf;

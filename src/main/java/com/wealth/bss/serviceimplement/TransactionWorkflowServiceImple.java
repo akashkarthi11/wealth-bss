@@ -1,6 +1,9 @@
 package com.wealth.bss.serviceimplement;
 
+import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -71,11 +74,23 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				continue;
 			}
 			String direction = line.isDebit() ? WealthServiceConstants.DIRECTION_DEBIT : WealthServiceConstants.DIRECTION_CREDIT;
-			List<WealthTransactionEntity> matches = transactionDao.findStatementMatches(userId, accountId, line.getAmount().setScale(2, RoundingMode.HALF_UP), direction, line.getDay());
+			BigDecimal amount = line.getAmount().setScale(2, RoundingMode.HALF_UP);
+			Timestamp at = timeOf(line.getOccurredAt());
+			// The same amount on the same account in the same second is one transaction, whatever the text says: it is not stored again, and it gives the stored one what it lacks.
+			if (at != null) {
+				List<WealthTransactionEntity> sameSecond = transactionDao.findSameSecond(userId, accountId, amount, direction, at);
+				if (!sameSecond.isEmpty()) {
+					result.setSame(result.getSame() + 1);
+					fill(result, userId, sameSecond.get(0), accountId, at, line);
+					continue;
+				}
+			}
+			List<WealthTransactionEntity> matches = transactionDao.findStatementMatches(userId, accountId, amount, direction, line.getDay());
 			String reason = !line.isSure() ? WealthServiceConstants.WORKFLOW_PARSE_UNSURE : line.isSuspicious() ? WealthServiceConstants.WORKFLOW_SUSPICIOUS : null;
 			if (reason == null && !matches.isEmpty()) {
 				if (matches.size() == 1 && similar(matches.get(0).getDescription(), line.getDescription())) {
 					result.setSame(result.getSame() + 1);
+					fill(result, userId, matches.get(0), accountId, at, line);
 					continue;
 				}
 				reason = WealthServiceConstants.WORKFLOW_POSSIBLE_DUPLICATE;
@@ -97,6 +112,25 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + result.getStored() + " same=" + result.getSame() + " review=" + result.getReview() + " repeated=" + result.getRepeated());
 		return result;
+	}
+
+	// The exact time of a line (an ISO instant), cut to the second; null when the source had none or it is not a time.
+	private static Timestamp timeOf(String text) {
+		if (blank(text)) {
+			return null;
+		}
+		try {
+			return Timestamp.from(Instant.parse(text.trim()).truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
+
+	// A line that is the same payment as a stored transaction gives it the details it lacks (account, exact time, description), never replacing one that is there. The line is counted once.
+	private void fill(BankImportResultDto result, String userId, WealthTransactionEntity stored, String accountId, Timestamp at, BankLineDto line) {
+		if (transactionDao.fillMissing(userId, stored, accountId, at, cut(line.getDescription(), WealthServiceConstants.TRANSACTION_DESCRIPTION_MAX_LENGTH)) > 0) {
+			result.setFilled(result.getFilled() + 1);
+		}
 	}
 
 	// The account the user chose (it must be theirs), else the one account of that bank whose last digits match; none when there is no single match.
@@ -171,6 +205,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		entity.setAmount(line.getAmount().setScale(2, RoundingMode.HALF_UP));
 		entity.setAccountId(accountId);
 		entity.setOccurredOn(line.getDay());
+		entity.setOccurredAt(timeOf(line.getOccurredAt()));
 		entity.setExternalRef(line.getRef());
 		entity.setReviewStatus(WealthServiceConstants.REVIEW_ACCEPTED);
 		return entity;

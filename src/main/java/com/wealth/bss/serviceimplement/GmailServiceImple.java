@@ -940,7 +940,7 @@ public class GmailServiceImple implements IfGmailService {
 						result.setSkipped(result.getSkipped() + 1);
 						continue;
 					}
-					lines.add(lineOf(refOf(box.slot(), id), alert));
+					lines.add(lineOf(refOf(box.slot(), id), alert, mail.receivedAt()));
 					if (alert.balance() != null && !balances.containsKey(alert.bank() + alert.lastDigits())) {
 						balances.put(alert.bank() + alert.lastDigits(), alert.bank() + " ••" + alert.lastDigits() + ": ₹" + alert.balance().toPlainString() + " on " + alert.date());
 					}
@@ -1002,9 +1002,10 @@ public class GmailServiceImple implements IfGmailService {
 
 	// One alert as a bank line for the import: the mail id is its reference. An alert dated more than a day ahead looks fake, and one without the last digits cannot be trusted; the import decides
 	// the rest (a repeat, a duplicate of a transaction that is already there, or no doubt at all).
-	private BankLineDto lineOf(String messageId, BankAlertParser.Alert alert) {
+	private BankLineDto lineOf(String messageId, BankAlertParser.Alert alert, long receivedAt) {
 		BankLineDto line = new BankLineDto();
 		line.setRef(WealthServiceConstants.GMAIL_REF_PREFIX + messageId);
+		line.setOccurredAt(receivedAt > 0 ? java.time.Instant.ofEpochMilli(receivedAt).toString() : null);
 		line.setBank(alert.bank());
 		line.setAccountDigits(alert.lastDigits());
 		line.setDay(alert.date());
