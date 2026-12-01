@@ -1,6 +1,11 @@
 package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.people.AliasLinkRequestDto;
+import com.wealth.common.model.dto.people.AliasLinkResultDto;
+import com.wealth.common.model.dto.people.AliasOptionsDto;
+import com.wealth.common.model.dto.people.RepaymentDecideRequestDto;
+import com.wealth.common.model.dto.people.RepaymentDecideResultDto;
 import com.wealth.common.model.dto.people.BillSplitDto;
 import com.wealth.common.model.dto.people.PeopleOverviewDto;
 import com.wealth.common.model.dto.people.CommentCreateRequestDto;
@@ -93,4 +98,15 @@ public interface IfPeopleService {
 	// Accepts or declines a waiting "I've paid" message. Accepting adds the paid-back line in cash (the amount and the day may be changed) and settles the person when it covers what is owed;
 	// it never touches a bank account. A message that was decided already is refused.
 	RequestDecideResultDto decideRequest(RequestDecideRequestDto request);
+
+	// Yes or No to "is this money a repayment from this person?". Yes (repayment true): the transaction must be open incoming money that names this person (by name, alias or UPI id) who owes something; a paid-back
+	// line is stored, linked to it, and the transaction becomes a repayment (not counted as income). No: it is remembered and never asked again. REPAYMENT_INVALID, PERSON_NOT_FOUND. Answering twice stores nothing.
+	RepaymentDecideResultDto decideRepayment(RepaymentDecideRequestDto request);
+
+	// What a transaction offers to remember about its sender: the name in its description and the UPI id when it has one, and the Lend person it already points to. ALIAS_INVALID for a transaction that is not the caller's.
+	AliasOptionsDto aliasOptions(IdRequestDto request);
+
+	// Links the sender to a Lend person: each chosen alias (it must be the name or the UPI id the transaction offers) is remembered, so the next money from the same sender is recognised.
+	// ALIAS_INVALID, ALIAS_TAKEN (the alias belongs to another person), PERSON_NOT_FOUND.
+	AliasLinkResultDto linkAlias(AliasLinkRequestDto request);
 }

@@ -454,7 +454,7 @@ public final class QueryConstants {
 			+ "WHERE T.USER_ID = CAST(? AS UUID) AND (? = '' OR T.KIND = ?) AND (? = '' OR T.ACCOUNT_ID = CAST(NULLIF(?, '') AS UUID)) "
 			+ "AND (? = '' OR T.OCCURRED_ON >= CAST(NULLIF(?, '') AS DATE)) AND (? = '' OR T.OCCURRED_ON <= CAST(NULLIF(?, '') AS DATE)) "
 			+ "AND (? = '' OR LOWER(T.DESCRIPTION || ' ' || T.CATEGORY || ' ' || COALESCE(A.ACCOUNT_NAME, '') || ' ' || COALESCE(T.ACCOUNT, '')) LIKE ? ESCAPE '\\') "
-			+ "AND T.KIND <> 'transfer' AND T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed'";
+			+ "AND T.KIND <> 'transfer' AND T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Lend repayment'";
 
 	private static final String SUMMARY_SUMS = "SUM(CASE WHEN T.KIND = 'income' THEN T.AMOUNT ELSE 0 END) AS INCOMING, SUM(CASE WHEN T.KIND <> 'income' THEN T.AMOUNT ELSE 0 END) AS OUTGOING, "
 			+ "COUNT(*) AS COUNT";

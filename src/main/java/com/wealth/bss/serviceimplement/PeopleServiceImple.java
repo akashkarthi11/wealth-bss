@@ -90,6 +90,13 @@ import com.wealth.common.model.dto.people.SharePaidResultDto;
 import com.wealth.common.model.dto.people.SplitCreateRequestDto;
 import com.wealth.common.model.dto.people.SplitPersonRequestDto;
 import com.wealth.common.model.dto.people.SplitShareDto;
+import com.wealth.common.model.dto.people.AliasLinkRequestDto;
+import com.wealth.common.model.dto.people.AliasLinkResultDto;
+import com.wealth.common.model.dto.people.AliasOptionsDto;
+import com.wealth.common.model.dto.people.PossibleRepaymentDto;
+import com.wealth.common.model.dto.people.RepaymentDecideRequestDto;
+import com.wealth.common.model.dto.people.RepaymentDecideResultDto;
+import com.wealth.bss.config.PersonMatcher;
 import com.wealth.common.model.dto.people.SuggestionDto;
 import com.wealth.common.model.dto.people.UnlinkedDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
@@ -1220,6 +1227,7 @@ public class PeopleServiceImple implements IfPeopleService {
 			}
 		}
 		dto.setSuggestions(suggestions(unmatched));
+		dto.setPossibleRepayments(possibleRepayments(userId, today, people, aliases, out));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | people=" + out.size());
 		return dto;
 	}
@@ -1470,5 +1478,204 @@ public class PeopleServiceImple implements IfPeopleService {
 		}
 		result.sort(Comparator.comparingDouble((SuggestionDto s) -> s.getSent().doubleValue() - s.getReceived().doubleValue()).reversed());
 		return new ArrayList<>(result.subList(0, Math.min(result.size(), WealthServiceConstants.PEOPLE_SUGGESTION_MAX)));
+	}
+
+	// ---- is this money a repayment? and linking a sender to a person ----
+
+	private static final Pattern SENDER_TAIL = Pattern.compile("\\s*(\\(|\\bvia\\b|\\bupi\\b|\\bref\\b|[;—–|/]).*$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern LEAD_RECEIVED = Pattern.compile("^(upi\\s+)?(transfer|payment|money)\\s+(received|sent)\\s+(from|to)\\s+", Pattern.CASE_INSENSITIVE);
+	private static final Pattern GENERIC_SENDER = Pattern.compile("(?i)upi|neft|imps|rtgs|ach|nach|paytm|phonepe|gpay");
+
+	// Every name and alias of the live people, for matching a transaction description.
+	private static PersonMatcher matcherOf(List<WealthPersonEntity> people, List<WealthPersonAliasEntity> aliases) {
+		PersonMatcher matcher = new PersonMatcher();
+		Set<String> live = new HashSet<>();
+		for (WealthPersonEntity person : people) {
+			if (!WealthServiceConstants.PEOPLE_STATUS_REMOVED.equals(person.getStatus())) {
+				live.add(person.getId());
+				matcher.add(nameKey(person.getName()), person.getId());
+			}
+		}
+		for (WealthPersonAliasEntity alias : aliases) {
+			if (live.contains(alias.getPersonId()) && alias.getAlias() != null) {
+				matcher.add(alias.getAlias().contains("@") ? alias.getAlias() : nameKey(alias.getAlias()), alias.getPersonId());
+			}
+		}
+		return matcher;
+	}
+
+	// The sender name in a description: "Received from Lavanya (UPI ref 1)" gives "Lavanya"; null when only a channel word or numbers are left.
+	static String senderName(String description) {
+		String text = SENDER_TAIL.matcher(personOf(description == null ? null : LEAD_RECEIVED.matcher(description).replaceFirst(""))).replaceFirst("").replaceAll("\\s+", " ").trim();
+		if (text.length() < 3 || text.length() > WealthServiceConstants.PEOPLE_ALIAS_MAX_LENGTH || GENERIC_SENDER.matcher(text).matches() || text.replaceAll("\\D", "").length() > 3) {
+			return null;
+		}
+		return text;
+	}
+
+	// Money that came in from someone who owes the user, waiting for Yes or No.
+	private List<PossibleRepaymentDto> possibleRepayments(String userId, String today, List<WealthPersonEntity> people, List<WealthPersonAliasEntity> aliases, List<PersonDto> persons) {
+		Map<String, PersonDto> byId = new HashMap<>();
+		for (PersonDto person : persons) {
+			byId.put(person.getId(), person);
+		}
+		PersonMatcher matcher = matcherOf(people, aliases);
+		String since = LocalDate.parse(today).minusDays(WealthServiceConstants.PEOPLE_REPAYMENT_DAYS).toString();
+		List<PossibleRepaymentDto> out = new ArrayList<>();
+		for (WealthTransactionEntity transaction : peopleDao.findPossibleRepayments(userId, since)) {
+			String personId = matcher.find(transaction.getDescription());
+			PersonDto person = personId == null ? null : byId.get(personId);
+			if (person == null || person.isHidden() || !WealthServiceConstants.PEOPLE_STATUS_OPEN.equals(person.getStatus()) || person.getOwed() == null || person.getOwed().signum() <= 0) {
+				continue;
+			}
+			PossibleRepaymentDto dto = new PossibleRepaymentDto();
+			dto.setTransactionId(transaction.getId());
+			dto.setPersonId(person.getId());
+			dto.setPersonName(person.getName());
+			dto.setAmount(transaction.getAmount());
+			dto.setDay(transaction.getDay());
+			dto.setDescription(transaction.getDescription());
+			dto.setOwed(person.getOwed());
+			out.add(dto);
+			if (out.size() >= WealthServiceConstants.PEOPLE_REPAYMENT_MAX) {
+				break;
+			}
+		}
+		return out;
+	}
+
+	@Override
+	public RepaymentDecideResultDto decideRepayment(RepaymentDecideRequestDto request) {
+		String methodName = "decideRepayment";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getRepayment() == null || request.getTransactionId() == null || request.getPersonId() == null || !ID_SHAPE.matcher(request.getTransactionId()).matches()
+				|| !ID_SHAPE.matcher(request.getPersonId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthPersonEntity person = peopleDao.findPerson(userId, request.getPersonId());
+		if (person == null || WealthServiceConstants.PEOPLE_STATUS_REMOVED.equals(person.getStatus())) {
+			throw new KarthiException(BaseError.PERSON_NOT_FOUND);
+		}
+		WealthTransactionEntity transaction = peopleDao.findTransactionOf(userId, request.getTransactionId());
+		if (transaction == null || !WealthServiceConstants.PEOPLE_KIND_INCOME.equals(transaction.getKind())) {
+			throw new KarthiException(BaseError.REPAYMENT_INVALID);
+		}
+		boolean yes = Boolean.TRUE.equals(request.getRepayment());
+		RepaymentDecideResultDto result = new RepaymentDecideResultDto();
+		result.setPerson(person.getName());
+		result.setRepayment(yes);
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setUserId(userId);
+		BigDecimal owed = buildOverview(userId).getPeople().stream().filter(p -> person.getId().equals(p.getId())).map(PersonDto::getOwed).findFirst().orElse(BigDecimal.ZERO);
+		result.setOwed(owed);
+		// already answered (a line is linked to it, or a No was kept): nothing to store
+		WealthTransactionEntity open = peopleDao.findRepaymentCandidate(userId, request.getTransactionId());
+		if (open == null) {
+			return result;
+		}
+		if (!person.getId().equals(matcherOf(peopleDao.findPeople(paginationDto), peopleDao.findAliases(paginationDto)).find(open.getDescription()))) {
+			throw new KarthiException(BaseError.REPAYMENT_INVALID);
+		}
+		WealthPersonEntryEntity entry = new WealthPersonEntryEntity();
+		entry.setDirection(WealthServiceConstants.PEOPLE_DIRECTION_IN);
+		entry.setAmount(open.getAmount());
+		entry.setOn(open.getDay());
+		entry.setTransactionId(open.getId());
+		entry.setNote(WealthServiceConstants.PEOPLE_REPAYMENT_NOTE);
+		if (yes) {
+			if (owed.signum() <= 0) {
+				throw new KarthiException(BaseError.REPAYMENT_INVALID);
+			}
+			result.setStored(peopleDao.acceptRepayment(userId, person.getId(), entry));
+			result.setOwed(owed.subtract(open.getAmount()).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
+		} else {
+			result.setStored(peopleDao.declineRepayment(userId, person.getId(), entry));
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, userId);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | repayment=" + yes + " stored=" + result.isStored());
+		return result;
+	}
+
+	@Override
+	public AliasOptionsDto aliasOptions(IdRequestDto request) {
+		String methodName = "aliasOptions";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthTransactionEntity transaction = peopleDao.findTransactionOf(userId, request.getId());
+		if (transaction == null) {
+			throw new KarthiException(BaseError.ALIAS_INVALID);
+		}
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setUserId(userId);
+		List<WealthPersonEntity> people = peopleDao.findPeople(paginationDto);
+		AliasOptionsDto dto = new AliasOptionsDto();
+		dto.setDescription(transaction.getDescription());
+		dto.setName(senderName(transaction.getDescription()));
+		dto.setUpi(PersonMatcher.upiIn(transaction.getDescription()));
+		String personId = matcherOf(people, peopleDao.findAliases(paginationDto)).find(transaction.getDescription());
+		if (personId != null) {
+			dto.setPersonId(personId);
+			people.stream().filter(p -> personId.equals(p.getId())).findFirst().ifPresent(p -> dto.setPersonName(p.getName()));
+		}
+		return dto;
+	}
+
+	@Override
+	public AliasLinkResultDto linkAlias(AliasLinkRequestDto request) {
+		String methodName = "linkAlias";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		List<String> chosen = request == null || request.getAliases() == null ? List.of() : request.getAliases();
+		if (request == null || request.getTransactionId() == null || request.getPersonId() == null || !ID_SHAPE.matcher(request.getTransactionId()).matches()
+				|| !ID_SHAPE.matcher(request.getPersonId()).matches() || chosen.isEmpty() || chosen.size() > WealthServiceConstants.PEOPLE_ALIAS_MAX
+				|| chosen.stream().anyMatch(a -> a == null || a.isBlank() || a.trim().length() > WealthServiceConstants.PEOPLE_ALIAS_MAX_LENGTH)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthPersonEntity person = peopleDao.findPerson(userId, request.getPersonId());
+		if (person == null || WealthServiceConstants.PEOPLE_STATUS_REMOVED.equals(person.getStatus())) {
+			throw new KarthiException(BaseError.PERSON_NOT_FOUND);
+		}
+		WealthTransactionEntity transaction = peopleDao.findTransactionOf(userId, request.getTransactionId());
+		if (transaction == null) {
+			throw new KarthiException(BaseError.ALIAS_INVALID);
+		}
+		String name = senderName(transaction.getDescription());
+		String upi = PersonMatcher.upiIn(transaction.getDescription());
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setUserId(userId);
+		List<WealthPersonEntity> people = peopleDao.findPeople(paginationDto);
+		List<String> toSave = new ArrayList<>();
+		for (String raw : chosen) {
+			String alias = raw.trim();
+			boolean isUpi = upi != null && alias.equalsIgnoreCase(upi);
+			if (!isUpi && !(name != null && alias.equalsIgnoreCase(name))) {
+				throw new KarthiException(BaseError.ALIAS_INVALID);
+			}
+			String owner = peopleDao.findAliasOwner(userId, alias.toLowerCase());
+			boolean otherName = !isUpi && people.stream().anyMatch(p -> !WealthServiceConstants.PEOPLE_STATUS_REMOVED.equals(p.getStatus()) && !person.getId().equals(p.getId()) && nameKey(p.getName()).equals(nameKey(alias)));
+			if ((owner != null && !person.getId().equals(owner)) || otherName) {
+				throw new KarthiException(BaseError.ALIAS_TAKEN);
+			}
+			if (owner == null && !(!isUpi && nameKey(person.getName()).equals(nameKey(alias)))) {
+				toSave.add(isUpi ? alias.toLowerCase() : alias);
+			}
+		}
+		if (!toSave.isEmpty()) {
+			peopleDao.addAliases(userId, person.getId(), toSave);
+			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, userId);
+		}
+		AliasLinkResultDto result = new AliasLinkResultDto();
+		result.setPerson(person.getName());
+		for (WealthPersonAliasEntity alias : peopleDao.findAliases(paginationDto)) {
+			if (person.getId().equals(alias.getPersonId())) {
+				result.getAliases().add(alias.getAlias());
+			}
+		}
+		return result;
 	}
 }

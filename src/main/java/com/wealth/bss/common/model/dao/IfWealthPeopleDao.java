@@ -64,6 +64,27 @@ public interface IfWealthPeopleDao {
 	// One of the caller's people by id, or null when it is not theirs.
 	WealthPersonEntity findPerson(String userId, String personId);
 
+	// Money that came in (an income row, not interest or an earlier repayment) from a day on that no line is linked to and nobody answered No for, newest first.
+	List<WealthTransactionEntity> findPossibleRepayments(String userId, String sinceDay);
+
+	// One such transaction of the user, or null when it is not open for the question any more.
+	WealthTransactionEntity findRepaymentCandidate(String userId, String transactionId);
+
+	// Any transaction of the user (id, description, category, amount, day, kind), or null.
+	WealthTransactionEntity findTransactionOf(String userId, String transactionId);
+
+	// Yes: stores the paid-back line linked to the transaction and marks the transaction as a repayment, together. False when the transaction was taken meanwhile.
+	boolean acceptRepayment(String userId, String personId, WealthPersonEntryEntity entry);
+
+	// No: remembers that the transaction is not a repayment (a removed line, never counted). False when it was answered meanwhile.
+	boolean declineRepayment(String userId, String personId, WealthPersonEntryEntity entry);
+
+	// The id of the person an alias already belongs to (the alias in lower case), or null.
+	String findAliasOwner(String userId, String aliasKey);
+
+	// Remembers aliases for a person; one that exists already is left as it is.
+	void addAliases(String userId, String personId, List<String> aliases);
+
 	// In one transaction: finds or adds the person (a removed one comes back), stores the entries, re-opens a settled person who is lent to again and keeps each alias as another name.
 	// Throws when an entry's transaction is already linked. Returns the person's id.
 	String addEntries(String userId, WealthPersonEntity person, List<WealthPersonEntryEntity> entries, List<String> aliases);

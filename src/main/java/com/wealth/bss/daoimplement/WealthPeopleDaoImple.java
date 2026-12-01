@@ -24,6 +24,7 @@ import com.wealth.bss.common.model.entity.WealthPersonRollupEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.QueryConstants;
+import com.wealth.bss.query.RepaymentQueryConstants;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
@@ -156,6 +157,62 @@ public class WealthPeopleDaoImple extends WealthBaseDaoImple implements IfWealth
 	public WealthPersonEntity findPerson(String userId, String personId) {
 		List<WealthPersonEntity> rows = jdbcTemplate.query(QueryConstants.FIND_PERSON_BY_ID, new BeanPropertyRowMapper<>(WealthPersonEntity.class), userId, personId);
 		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	public List<WealthTransactionEntity> findPossibleRepayments(String userId, String sinceDay) {
+		return jdbcTemplate.query(RepaymentQueryConstants.FIND_POSSIBLE_REPAYMENTS, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, sinceDay);
+	}
+
+	@Override
+	public WealthTransactionEntity findRepaymentCandidate(String userId, String transactionId) {
+		List<WealthTransactionEntity> rows = jdbcTemplate.query(RepaymentQueryConstants.FIND_REPAYMENT_CANDIDATE, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, transactionId);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	public WealthTransactionEntity findTransactionOf(String userId, String transactionId) {
+		List<WealthTransactionEntity> rows = jdbcTemplate.query(RepaymentQueryConstants.FIND_TRANSACTION, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, transactionId);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public boolean acceptRepayment(String userId, String personId, WealthPersonEntryEntity entry) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "acceptRepayment");
+		setActor(new WealthPersonEntryEntity());
+		int stored = jdbcTemplate.update(QueryConstants.INSERT_PERSON_ENTRY, personId, entry.getDirection(), entry.getAmount(), entry.getOn(), entry.getTransactionId(), entry.getNote());
+		if (stored != 1) {
+			return false;
+		}
+		if (jdbcTemplate.queryForList(RepaymentQueryConstants.MARK_REPAYMENT_CATEGORY, String.class, entry.getTransactionId(), userId).isEmpty()) {
+			// not an income row any more: the line just stored is rolled back with this transaction
+			throw new KarthiException(BaseError.REPAYMENT_INVALID);
+		}
+		return true;
+	}
+
+	@Override
+	@Transactional
+	public boolean declineRepayment(String userId, String personId, WealthPersonEntryEntity entry) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "declineRepayment");
+		setActor(new WealthPersonEntryEntity());
+		return jdbcTemplate.update(RepaymentQueryConstants.INSERT_DECLINED_ENTRY, personId, entry.getAmount(), entry.getOn(), entry.getTransactionId()) == 1;
+	}
+
+	@Override
+	public String findAliasOwner(String userId, String aliasKey) {
+		List<String> rows = jdbcTemplate.queryForList(RepaymentQueryConstants.FIND_ALIAS_OWNER, String.class, userId, aliasKey);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public void addAliases(String userId, String personId, List<String> aliases) {
+		setActor(new WealthPersonEntryEntity());
+		for (String alias : aliases) {
+			jdbcTemplate.update(QueryConstants.INSERT_PERSON_ALIAS, userId, personId, alias, alias.toLowerCase());
+		}
 	}
 
 	@Override

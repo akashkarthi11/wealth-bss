@@ -239,6 +239,15 @@ public final class WealthServiceConstants {
 	public static final String PEOPLE_FIELD_HIDDEN = "hidden";
 	public static final String PEOPLE_SHARE_UPDATE = "/share/update";
 	public static final String PEOPLE_MERGE = "/persons/merge";
+	public static final String PEOPLE_REPAYMENT_DECIDE = "/repayments/decide";
+	public static final String PEOPLE_ALIAS_OPTIONS = "/aliases/options";
+	public static final String PEOPLE_ALIAS_LINK = "/aliases/link";
+	public static final int PEOPLE_REPAYMENT_DAYS = 90;
+	public static final int PEOPLE_ALIAS_MAX = 3;
+	public static final int PEOPLE_REPAYMENT_MAX = 20;
+	public static final String PEOPLE_KIND_INCOME = "income";
+	public static final int PEOPLE_ALIAS_MAX_LENGTH = 60;
+	public static final String PEOPLE_REPAYMENT_NOTE = "Repayment received";
 	public static final String PEOPLE_COMMENT_CREATE = "/comments/create";
 	public static final String PEOPLE_ENTRY_NOTE = "/entries/note";
 	public static final String PEOPLE_REQUEST_DECIDE = "/requests/decide";

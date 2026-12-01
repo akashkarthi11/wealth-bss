@@ -19,6 +19,11 @@ import com.wealth.common.model.dto.people.EntryNoteRequestDto;
 import com.wealth.common.model.dto.people.EntryNoteResultDto;
 import com.wealth.common.model.dto.people.RequestDecideRequestDto;
 import com.wealth.common.model.dto.people.RequestDecideResultDto;
+import com.wealth.common.model.dto.people.AliasLinkRequestDto;
+import com.wealth.common.model.dto.people.AliasLinkResultDto;
+import com.wealth.common.model.dto.people.AliasOptionsDto;
+import com.wealth.common.model.dto.people.RepaymentDecideRequestDto;
+import com.wealth.common.model.dto.people.RepaymentDecideResultDto;
 import com.wealth.common.model.dto.people.PersonMergeRequestDto;
 import com.wealth.common.model.dto.people.PersonMergeResultDto;
 import com.wealth.common.model.dto.people.ShareUpdateRequestDto;
@@ -112,6 +117,24 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 	public ResponseEntity<ApiResponse<PersonMergeResultDto, Void>> mergePeople(PersonMergeRequestDto request) throws KarthiException {
 		LOGGER.info("Entering mergePeople");
 		return responseTemplate.apires(peopleService.mergePeople(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<RepaymentDecideResultDto, Void>> decideRepayment(RepaymentDecideRequestDto request) throws KarthiException {
+		LOGGER.info("Entering decideRepayment");
+		return responseTemplate.apires(peopleService.decideRepayment(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AliasOptionsDto, Void>> aliasOptions(com.wealth.common.model.dto.IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering aliasOptions");
+		return responseTemplate.apires(peopleService.aliasOptions(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AliasLinkResultDto, Void>> linkAlias(AliasLinkRequestDto request) throws KarthiException {
+		LOGGER.info("Entering linkAlias");
+		return responseTemplate.apires(peopleService.linkAlias(request), BaseError.Success);
 	}
 
 	@Override

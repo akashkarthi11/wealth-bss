@@ -17,6 +17,11 @@ import com.wealth.common.model.dto.people.EntryNoteRequestDto;
 import com.wealth.common.model.dto.people.EntryNoteResultDto;
 import com.wealth.common.model.dto.people.RequestDecideRequestDto;
 import com.wealth.common.model.dto.people.RequestDecideResultDto;
+import com.wealth.common.model.dto.people.AliasLinkRequestDto;
+import com.wealth.common.model.dto.people.AliasLinkResultDto;
+import com.wealth.common.model.dto.people.AliasOptionsDto;
+import com.wealth.common.model.dto.people.RepaymentDecideRequestDto;
+import com.wealth.common.model.dto.people.RepaymentDecideResultDto;
 import com.wealth.common.model.dto.people.PersonMergeRequestDto;
 import com.wealth.common.model.dto.people.PersonMergeResultDto;
 import com.wealth.common.model.dto.people.ShareUpdateRequestDto;
@@ -69,6 +74,15 @@ public interface IfPeopleServiceContract {
 
 	@PostMapping(WealthServiceConstants.PEOPLE_MERGE)
 	ResponseEntity<ApiResponse<PersonMergeResultDto, Void>> mergePeople(@RequestBody PersonMergeRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_REPAYMENT_DECIDE)
+	ResponseEntity<ApiResponse<RepaymentDecideResultDto, Void>> decideRepayment(@RequestBody RepaymentDecideRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_ALIAS_OPTIONS)
+	ResponseEntity<ApiResponse<AliasOptionsDto, Void>> aliasOptions(@RequestBody com.wealth.common.model.dto.IdRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_ALIAS_LINK)
+	ResponseEntity<ApiResponse<AliasLinkResultDto, Void>> linkAlias(@RequestBody AliasLinkRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.PEOPLE_COMMENT_CREATE)
 	ResponseEntity<ApiResponse<CommentCreateResultDto, Void>> createComment(@RequestBody CommentCreateRequestDto request) throws KarthiException;
