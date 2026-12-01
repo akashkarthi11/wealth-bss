@@ -121,7 +121,7 @@ class StockAdvisorServiceImpleTest {
 		assertEquals("HAL", on.getStocks().get(0).getSymbol());
 		assertEquals("HOLD", on.getStocks().get(0).getDecision());
 		assertEquals(9, on.getStocks().get(0).getStep());
-		assertEquals(15, on.getStocks().get(0).getTotalSteps());
+		assertEquals(27, on.getStocks().get(0).getTotalSteps());
 		assertNull(on.getStocks().get(1).getStatus());
 		assertEquals(0, on.getStocks().get(1).getStep());
 	}

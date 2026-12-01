@@ -498,7 +498,7 @@ public final class WealthServiceConstants {
 	public static final String ADVISOR_RUN_ALL = "/run-all";
 	public static final String ADVISOR_DETAIL = "/detail";
 	public static final String AI_AGENT_PROVIDER = "ai-agent";
-	public static final int ADVISOR_STEPS = 15;
+	public static final int ADVISOR_STEPS = 27;
 	public static final int ADVISOR_MAX_FAILURES = 8;
 	public static final long ADVISOR_MAX_MILLIS = 30L * 60L * 1000L;
 	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
