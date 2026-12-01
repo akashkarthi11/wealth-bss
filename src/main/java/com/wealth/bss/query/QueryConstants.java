@@ -77,13 +77,44 @@ public final class QueryConstants {
 	public static final String FIND_LATEST_BALANCES_BY_USER = "SELECT B.ACCOUNT_ID, B.AS_OF, B.BALANCE, B.STATUS, B.NOTE FROM " + WEALTH_V_LATEST_BALANCES + " B JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.ID = B.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID)";
 
-	// The net move of each balance account's transactions dated after its latest balance day (rules 13): income adds and money out subtracts on a bank account, spending adds to a card or loan.
-	// An account with no saved balance counts all its transactions, from zero. A duplicate or dismissed entry is left out; a transfer moves nothing.
-	public static final String FIND_BALANCE_MOVEMENTS_BY_USER = "SELECT T.ACCOUNT_ID, SUM(CASE WHEN S.CATEGORY = 'CASA' THEN CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT "
-			+ "WHEN 'investment' THEN -T.AMOUNT WHEN 'liability' THEN -T.AMOUNT ELSE 0 END WHEN S.CATEGORY = 'LIABILITY' AND T.KIND = 'expense' THEN T.AMOUNT ELSE 0 END) AS BALANCE "
-			+ "FROM WEALTH_TRANSACTIONS T JOIN " + WEALTH_ACCOUNTS + " A ON A.ID = T.ACCOUNT_ID JOIN " + WEALTH_ACCOUNT_SUBTYPES + " S ON S.CODE = A.SUBTYPE_CODE LEFT JOIN " + WEALTH_V_LATEST_BALANCES
-			+ " B ON B.ACCOUNT_ID = T.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND S.VALUATION = 'balance' AND A.CURRENCY = 'INR' AND T.DUPLICATE_OF IS NULL "
-			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND (B.AS_OF IS NULL OR T.OCCURRED_ON > CAST(B.AS_OF AT TIME ZONE 'Asia/Kolkata' AS DATE)) GROUP BY T.ACCOUNT_ID";
+	// What one transaction does to its account's balance (rules 13). Bank account: income adds, money out subtracts. Card or loan: spends and investments add; refunds, cashback and bill payments
+	// (a transfer whose category or text says payment) subtract. A transfer on a bank account moves nothing here (it has no counter account).
+	private static final String BALANCE_EFFECT = "CASE WHEN S.CATEGORY = 'CASA' THEN CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT "
+			+ "WHEN 'investment' THEN -T.AMOUNT WHEN 'liability' THEN -T.AMOUNT ELSE 0 END WHEN S.CATEGORY = 'LIABILITY' THEN CASE WHEN T.KIND IN ('expense', 'investment') THEN T.AMOUNT "
+			+ "WHEN T.KIND = 'income' THEN -T.AMOUNT WHEN T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment') THEN -T.AMOUNT ELSE 0 END "
+			+ "ELSE 0 END";
+
+	// A duplicate or dismissed entry does not count. N is the anchor: the account's newest balance that did not come from transactions (a statement, the owner, the broker).
+	private static final String BALANCE_COUNTED = "T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed'";
+	private static final String ANCHOR_DAY = "CAST(N.AS_OF AT TIME ZONE 'Asia/Kolkata' AS DATE)";
+	// Not in the anchor: dated after its day, or on its day but created after it (the anchor is taken to include what was dated before it).
+	private static final String BALANCE_AFTER_ANCHOR = "(N.AS_OF IS NULL OR T.OCCURRED_ON > " + ANCHOR_DAY + " OR (T.OCCURRED_ON = " + ANCHOR_DAY + " AND T.CREATED_AT > N.AS_OF))";
+	// Already written to the balance rows: a row after the anchor carries the transaction's id in its note.
+	private static final String BALANCE_NOTE_ADDED = "'Transaction added [txn:' || T.ID || ']'";
+	private static final String BALANCE_IN_CHAIN = "EXISTS (SELECT 1 FROM " + WEALTH_ACCOUNT_BALANCES + " X WHERE X.ACCOUNT_ID = T.ACCOUNT_ID AND X.REJECTED_AT IS NULL AND X.NOTE = " + BALANCE_NOTE_ADDED
+			+ " AND (N.AS_OF IS NULL OR X.AS_OF > N.AS_OF))";
+	private static final String BALANCE_FROM = " FROM WEALTH_TRANSACTIONS T JOIN " + WEALTH_ACCOUNTS + " A ON A.ID = T.ACCOUNT_ID JOIN " + WEALTH_ACCOUNT_SUBTYPES + " S ON S.CODE = A.SUBTYPE_CODE LEFT JOIN "
+			+ WEALTH_V_LATEST_BALANCES + " B ON B.ACCOUNT_ID = T.ACCOUNT_ID LEFT JOIN (SELECT ACCOUNT_ID, MAX(AS_OF) AS AS_OF FROM " + WEALTH_ACCOUNT_BALANCES
+			+ " WHERE REJECTED_AT IS NULL AND ENTERED_BY IS DISTINCT FROM 'transactions' GROUP BY ACCOUNT_ID) N ON N.ACCOUNT_ID = T.ACCOUNT_ID "
+			+ "WHERE S.VALUATION = 'balance' AND A.CURRENCY = 'INR' AND (S.CATEGORY <> 'LIABILITY' OR B.AS_OF IS NOT NULL) AND " + BALANCE_COUNTED + " ";
+
+	// The net move of each balance account's transactions that are in neither its anchor nor its balance rows (rules 13): what the newest balance does not include yet. From zero when no balance is
+	// saved on a bank account; a card or loan with no balance has no estimate.
+	public static final String FIND_BALANCE_MOVEMENTS_BY_USER = "SELECT T.ACCOUNT_ID, SUM(CASE WHEN " + BALANCE_AFTER_ANCHOR + " AND NOT " + BALANCE_IN_CHAIN + " THEN " + BALANCE_EFFECT
+			+ " ELSE 0 END) AS BALANCE" + BALANCE_FROM + "AND A.USER_ID = CAST(? AS UUID) GROUP BY T.ACCOUNT_ID";
+
+	// Locks the transaction's account for the rest of the database transaction, so two changes to one account write their balance rows one after the other.
+	public static final String LOCK_BALANCE_OF_TRANSACTION = "SELECT PG_ADVISORY_XACT_LOCK(HASHTEXT(CAST(X.ACCOUNT_ID AS TEXT))) FROM WEALTH_TRANSACTIONS X WHERE X.ID = CAST(? AS UUID) AND X.USER_ID = CAST(? AS UUID) "
+			+ "AND X.ACCOUNT_ID IS NOT NULL";
+
+	// Writes the account's balance row for one transaction: the newest balance plus (when added) or minus (when removed, before it goes) the transaction's effect, as an estimate made from
+	// transactions. Parameters: note, removing, user id, transaction id. One row per transaction: a transaction already written is not added twice, and only one that was written is taken back out. Nothing is
+	// written when it does not move the balance, is dated before the anchor, or when the newest balance waits for reconciliation.
+	public static final String WRITE_BALANCE_FOR_TRANSACTION = "INSERT INTO " + WEALTH_ACCOUNT_BALANCES + " (ACCOUNT_ID, AS_OF, BALANCE, STATUS, NOTE, ENTERED_BY) "
+			+ "SELECT D.ACCOUNT_ID, CLOCK_TIMESTAMP(), COALESCE(L.BALANCE, 0) + D.DELTA, 'estimated', ?, 'transactions' FROM (SELECT T.ACCOUNT_ID, (CASE WHEN CAST(? AS BOOLEAN) THEN "
+			+ "(CASE WHEN " + BALANCE_IN_CHAIN + " THEN -(" + BALANCE_EFFECT + ") ELSE 0 END) ELSE (CASE WHEN " + BALANCE_AFTER_ANCHOR + " AND NOT " + BALANCE_IN_CHAIN + " THEN " + BALANCE_EFFECT
+			+ " ELSE 0 END) END) AS DELTA" + BALANCE_FROM + "AND A.USER_ID = CAST(? AS UUID) AND T.ID = CAST(? AS UUID)) D LEFT JOIN " + WEALTH_V_LATEST_BALANCES
+			+ " L ON L.ACCOUNT_ID = D.ACCOUNT_ID WHERE D.DELTA <> 0 AND COALESCE(L.STATUS, '') <> 'pending_reconciliation' ON CONFLICT (ACCOUNT_ID, AS_OF) DO NOTHING";
 
 	public static final String FIND_BALANCE_HISTORY = "SELECT B.ACCOUNT_ID, B.AS_OF, B.BALANCE, B.STATUS, B.NOTE, B.ENTERED_BY, B.CONFIRMED_AT, B.REJECTED_AT, B.REJECTED_REASON FROM "
 			+ WEALTH_ACCOUNT_BALANCES + " B JOIN " + WEALTH_ACCOUNTS + " A ON A.ID = B.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID) AND B.ACCOUNT_ID = CAST(? AS UUID) "
@@ -528,6 +559,10 @@ public final class QueryConstants {
 	public static final String COUNT_USER_ACCOUNT = "SELECT COUNT(*) FROM " + WEALTH_ACCOUNTS + " WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID)";
 
 	public static final String ASSIGN_TRANSACTION_ACCOUNT = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND ACCOUNT_ID IS NULL";
+
+	public static final String FIND_TRANSACTION_ID_BY_REFERENCE = "SELECT CAST(ID AS TEXT) FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ?";
+
+	public static final String COUNT_PENDING_GMAIL_TRANSACTION = "SELECT COUNT(*) FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND REVIEW_STATUS = 'pending' AND EXTERNAL_REF LIKE 'gmail:%'";
 
 	public static final String COUNT_TRANSACTION_REFERENCE = "SELECT COUNT(*) FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ?";
 

@@ -27,6 +27,12 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		return value == null ? "" : value;
 	}
 
+	// A change to a transaction that moves an account's balance writes the balance row for it (an estimate made from transactions), in the same database transaction as the change.
+	private void writeBalance(String userId, String transactionId, boolean removing) {
+		jdbcTemplate.queryForList(QueryConstants.LOCK_BALANCE_OF_TRANSACTION, transactionId, userId);
+		jdbcTemplate.update(QueryConstants.WRITE_BALANCE_FOR_TRANSACTION, (removing ? "Transaction removed [txn:" : "Transaction added [txn:") + transactionId + "]", removing, userId, transactionId);
+	}
+
 	// The search words are matched as text: the characters LIKE treats as wildcards are escaped.
 	private static String like(String searchText) {
 		return text(searchText).isEmpty() ? "" : "%" + searchText.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
@@ -63,6 +69,9 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		setActor(entity);
 		List<WealthTransactionEntity> rows = jdbcTemplate.query(QueryConstants.INSERT_TRANSACTION, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), entity.getUserId(),
 				entity.getKind(), entity.getCategory(), entity.getDescription(), entity.getAmount(), entity.getAccountId(), entity.getOccurredOn(), entity.getExternalRef(), entity.getReviewStatus());
+		if (!rows.isEmpty() && rows.get(0).getAccountId() != null) {
+			writeBalance(entity.getUserId(), rows.get(0).getId(), false);
+		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | inserted=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
 	}
@@ -90,8 +99,17 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	@Transactional
 	public boolean assignAccountIfMissing(String userId, String reference, String accountId) {
-		return jdbcTemplate.update(QueryConstants.ASSIGN_TRANSACTION_ACCOUNT, accountId, userId, reference) > 0;
+		setActor(new WealthTransactionEntity());
+		boolean assigned = jdbcTemplate.update(QueryConstants.ASSIGN_TRANSACTION_ACCOUNT, accountId, userId, reference) > 0;
+		if (assigned) {
+			List<String> ids = jdbcTemplate.queryForList(QueryConstants.FIND_TRANSACTION_ID_BY_REFERENCE, String.class, userId, reference);
+			if (!ids.isEmpty()) {
+				writeBalance(userId, ids.get(0), false);
+			}
+		}
+		return assigned;
 	}
 
 	@Override
@@ -107,6 +125,7 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		WealthTransactionEntity who = new WealthTransactionEntity();
 		setActor(who);
 		jdbcTemplate.update(QueryConstants.DELETE_TRANSACTION_REWARDS, userId, userId, id);
+		writeBalance(userId, id, true);
 		jdbcTemplate.update(QueryConstants.CANCEL_TRANSACTION_OFFER_USES, userId, id);
 		int removed = jdbcTemplate.update(QueryConstants.DELETE_TRANSACTION, id, userId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | removed=" + removed);
@@ -154,6 +173,9 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		String methodName = "setGmailReviewStatus";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(new WealthTransactionEntity());
+		if ("dismissed".equals(status) && jdbcTemplate.queryForObject(QueryConstants.COUNT_PENDING_GMAIL_TRANSACTION, Integer.class, userId, id) > 0) {
+			writeBalance(userId, id, true);
+		}
 		int changed = jdbcTemplate.update(QueryConstants.UPDATE_GMAIL_TRANSACTION_REVIEW, status, userId, id);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
 		return changed == 1;
