@@ -46,10 +46,20 @@ class SmsAlertParserTest {
 	}
 
 	@Test
-	void aRepaymentThatIsDebitedIsNotReadAsACardRepaymentTransfer() {
+	void aRepaymentThatIsDebitedIsNotACardRepaymentTransferAndNotSpending() {
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", "Rs.5,000 debited from slice A/c xx3731 for repayment of credit card on 03-Nov-26 to slice card", DAY);
 		assertNotNull(alert);
-		assertEquals(BankAlertParser.EXPENSE, alert.kind());
+		assertEquals(SmsAlertParser.LIABILITY, alert.kind());
+	}
+
+	@Test
+	void aUpiPaymentToACardBillAppIsALiabilityPaymentNotSpendingAndOtherDebitsStaySpending() {
+		SmsAlertParser.Alert bill = SmsAlertParser.parse("VM-HDFCBK-S", "Sent Rs.19974.00\nFrom HDFC Bank A/c *1234\nTo CheQ Credit Card Repayment\nOn 28/11/26\nRef 633245678901\nNot You? Call 18002586161", DAY);
+		assertNotNull(bill);
+		assertEquals(SmsAlertParser.LIABILITY, bill.kind());
+		assertEquals(new BigDecimal("19974.00"), bill.amount());
+		SmsAlertParser.Alert shop = SmsAlertParser.parse("VM-HDFCBK-S", "Sent Rs.250.00\nFrom HDFC Bank A/c *1234\nTo SWIGGY\nOn 28/11/26\nRef 633245678901\nNot You? Call 18002586161", DAY);
+		assertEquals(BankAlertParser.EXPENSE, shop.kind());
 	}
 
 	@Test

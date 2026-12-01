@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
 public final class SmsAlertParser {
 
 	public static final String TRANSFER = "transfer";
+	// Money paid out of a bank account to a credit card bill: not spending, and it still leaves the bank balance.
+	public static final String LIABILITY = "liability";
+	public static final String CARD_PAYMENT_CATEGORY = "Credit card repayment";
 
 	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure) {
 	}
@@ -27,6 +30,7 @@ public final class SmsAlertParser {
 	private static final Pattern AMOUNT = Pattern.compile("(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", Pattern.CASE_INSENSITIVE);
 	// A card bill paid: "Repayment of Rs.20,000 received for the slice credit card". It is a transfer into the card, not income.
 	private static final Pattern CARD_REPAYMENT = Pattern.compile("\\brepayment\\b.{0,60}\\bcard\\b", Pattern.CASE_INSENSITIVE);
+	private static final Pattern CARD_BILL_PAID = Pattern.compile("\\b(?:credit\\s*card\\s*(?:repayment|bill\\s*payment|payment)|repayment\\s+of\\s+(?:the\\s+)?credit\\s*card)\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern CREDIT = Pattern.compile("credited|received|deposited|refund", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DEBIT = Pattern.compile("debited|spent|\\bsent\\b|withdrawn|\\bpaid\\b|purchase", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DIGITS = Pattern.compile("(?:a/c|acct|account|card)(?:\\s*(?:no\\.?|number))?(?:\\s*ending(?:\\s*(?:with|in))?)?\\s*[:\\-]?\\s*(?:[xX*•]*)(\\d{4})\\b", Pattern.CASE_INSENSITIVE);
@@ -90,8 +94,9 @@ public final class SmsAlertParser {
 		String last = digits.find() ? digits.group(1) : "";
 		String day = dayIn(body, received);
 		String party = party(body, income);
+		String kind = income ? BankAlertParser.INCOME : CARD_BILL_PAID.matcher(body).find() ? LIABILITY : BankAlertParser.EXPENSE;
 		boolean sure = !both && !last.isEmpty() && day != null && party != null;
-		return new Alert(bank, income ? BankAlertParser.INCOME : BankAlertParser.EXPENSE, value, last, day == null ? received.toString() : day, party == null ? "" : party, sure);
+		return new Alert(bank, kind, value, last, day == null ? received.toString() : day, party == null ? "" : party, sure);
 	}
 
 	private static int indexOf(Pattern pattern, String body) {
