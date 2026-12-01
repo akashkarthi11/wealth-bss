@@ -1,5 +1,8 @@
 package com.wealth.bss.serviceinterface;
 
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
 import com.wealth.common.model.dto.admin.ZerodhaSaveRequestDto;
 import com.wealth.common.model.dto.admin.ZerodhaSessionRequestDto;
 import com.wealth.common.model.dto.admin.ZerodhaStatusDto;
@@ -21,6 +24,9 @@ public interface IfZerodhaService {
 	// Fetches the user's holdings and cash now into their own Zerodha demat account; the note is kept either way. BROKER_SIGN_IN_NEEDED when today's sign-in is missing or
 	// Zerodha no longer accepts it; BROKER_FETCH_FAILED when Zerodha cannot be reached.
 	ZerodhaStatusDto fetch();
+
+	// For the timed fetch: one task per user signed in today whose last fetch is older than the interval. A task is true when it worked; a failure is noted on that user only.
+	List<BooleanSupplier> dueTasks(int intervalMinutes);
 
 	// Removes the user's keys and sign-in; false when there were none. The holdings already fetched stay.
 	boolean remove();

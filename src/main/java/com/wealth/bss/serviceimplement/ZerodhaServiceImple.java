@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -179,7 +180,40 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 	public ZerodhaStatusDto fetch() {
 		String methodName = "fetch";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		String userId = currentUser();
+		fetchFor(currentUser(), WealthServiceConstants.ACTOR_OWNER);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return status();
+	}
+
+	// One task per user with a valid day sign-in whose last fetch is older than the interval; the tick calls this in the market window. A failure is noted on that user's connection and never stops the next.
+	@Override
+	public List<BooleanSupplier> dueTasks(int intervalMinutes) {
+		List<BooleanSupplier> tasks = new ArrayList<>();
+		if (!usable(providerRow())) {
+			return tasks;
+		}
+		long now = clock.millis();
+		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.ZERODHA)) {
+			Map<String, String> values = valuesOf(row);
+			if (signedIn(values) && now - millis(values.get(KEY_AT)) >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS) {
+				String userId = row.getUserId();
+				tasks.add(() -> {
+					try {
+						fetchFor(userId, WealthServiceConstants.ACTOR_CRON);
+						return true;
+					} catch (KarthiException e) {
+						return false;
+					} catch (RuntimeException e) {
+						LOGGER.warn("Zerodha timed fetch failed for a user: " + e.getClass().getSimpleName());
+						return false;
+					}
+				});
+			}
+		}
+		return tasks;
+	}
+
+	private void fetchFor(String userId, String actor) {
 		WealthConnectionEntity provider = providerRow();
 		if (!usable(provider)) {
 			throw new KarthiException(BaseError.PROVIDER_NOT_FOUND);
@@ -215,15 +249,14 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 				holdings.add(holding(item, now));
 			}
 		}
-		int[] result = investmentDao.saveBrokerHoldings(WealthServiceConstants.ACTOR_OWNER, accountId, WealthServiceConstants.ZERODHA, holdings);
+		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.ZERODHA, holdings);
 		saveCash(userId, accountId, cash, now);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
 		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
 		write(userId, values);
 		userDao.saveCheck(userId, WealthServiceConstants.ZERODHA, "ok");
-		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | holdings=" + result[0]);
-		return status();
+		LOGGER.info("Zerodha fetch done | holdings=" + result[0]);
 	}
 
 	@Override

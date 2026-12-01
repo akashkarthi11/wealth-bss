@@ -122,6 +122,7 @@ class ZerodhaServiceImpleTest {
 			}
 			return e;
 		});
+		when(users.findByProvider(any())).thenAnswer(i -> new java.util.ArrayList<>(store.values()));
 		when(users.delete(any(), any())).thenAnswer(i -> store.remove(i.getArgument(0) + "|" + i.getArgument(1)) != null);
 		WealthAccountEntity demat = new WealthAccountEntity();
 		demat.setId(ACCOUNT);
@@ -274,6 +275,32 @@ class ZerodhaServiceImpleTest {
 		assertEquals(BaseError.BROKER_FETCH_FAILED, code(() -> service(NOW).fetch()));
 		assertTrue(service(NOW).status().isSignedIn());
 		assertEquals("Failed: Zerodha answered HTTP 500", service(NOW).status().getFetchNote());
+	}
+
+	@Test
+	void theTimedFetchTakesOnlyUsersSignedInTodayWhoseLastFetchIsOlderThanTheInterval() {
+		service(NOW).save(keys("mykey123", "mysecret456"));
+		assertEquals(0, service(NOW).dueTasks(15).size(), "no sign-in today");
+		service(NOW).session(token("reqtok789abc"));
+		List<java.util.function.BooleanSupplier> due = service(NOW).dueTasks(15);
+		assertEquals(1, due.size());
+		assertTrue(due.get(0).getAsBoolean());
+		verify(investments).saveBrokerHoldings(eq("cron"), eq(ACCOUNT), eq("zerodha"), any());
+		verify(read).evict("investments", USER);
+		assertEquals(0, service(NOW.plusSeconds(600)).dueTasks(15).size(), "fetched ten minutes ago");
+		assertEquals(1, service(NOW.plusSeconds(900)).dueTasks(15).size(), "the interval has passed");
+	}
+
+	@Test
+	void aTimedFetchThatZerodhaRefusesFailsOnThatUserAndDropsTheSignIn() {
+		service(NOW).save(keys("mykey123", "mysecret456"));
+		service(NOW).session(token("reqtok789abc"));
+		holdingsCode = 403;
+		assertFalse(service(NOW).dueTasks(15).get(0).getAsBoolean());
+		assertFalse(service(NOW).status().isSignedIn());
+		assertEquals(0, service(NOW.plusSeconds(3600)).dueTasks(15).size(), "no sign-in, so it is not tried again");
+		provider.setEnabled(false);
+		assertEquals(0, service(NOW).dueTasks(15).size());
 	}
 
 	@Test
