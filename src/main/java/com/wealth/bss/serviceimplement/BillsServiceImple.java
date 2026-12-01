@@ -1,0 +1,372 @@
+package com.wealth.bss.serviceimplement;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthBillDao;
+import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
+import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthBillCandidateEntity;
+import com.wealth.bss.common.model.entity.WealthBillOccurrenceEntity;
+import com.wealth.bss.common.model.entity.WealthSubscriptionEntity;
+import com.wealth.bss.common.model.entity.WealthSubscriptionSuggestionEntity;
+import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfBillsService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.bills.AlertCandidateDto;
+import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
+import com.wealth.common.model.dto.bills.AlertDto;
+import com.wealth.common.model.dto.bills.AlertsDto;
+import com.wealth.common.model.dto.bills.SubscriptionDto;
+import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionSuggestionDto;
+import com.wealth.common.model.dto.bills.SubscriptionsDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+@Service
+public class BillsServiceImple implements IfBillsService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(BillsServiceImple.class);
+
+	private static final Pattern ID_SHAPE = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+	private static final BigDecimal PLACEHOLDER_AMOUNT = new BigDecimal("0.01");
+
+	private final IfWealthBillDao billDao;
+	private final IfWealthAccountDao accountDao;
+	private final IfWealthTransactionDao transactionDao;
+	private final Clock clock;
+
+	@Autowired
+	public BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao) {
+		this(billDao, accountDao, transactionDao, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
+	}
+
+	BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, Clock clock) {
+		this.billDao = billDao;
+		this.accountDao = accountDao;
+		this.transactionDao = transactionDao;
+		this.clock = clock;
+	}
+
+	// ---- Alerts ----
+
+	@Override
+	public AlertsDto alerts() {
+		String methodName = "alerts";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String userId = RequestHeaderUtil.getUserId();
+		LocalDate today = LocalDate.now(clock);
+		LocalDate last = today.plusDays(WealthServiceConstants.BILL_ALERT_DAYS);
+		Map<String, WealthAccountEntity> accounts = accountsOf(userId);
+		Map<String, WealthSubscriptionEntity> subscriptions = new HashMap<>();
+		for (WealthSubscriptionEntity subscription : billDao.findSubscriptions(userId)) {
+			subscriptions.put(subscription.getId(), subscription);
+		}
+		makeWaitingPayments(userId, today, last, accounts, subscriptions);
+		AlertsDto result = new AlertsDto();
+		result.setWindowDays(WealthServiceConstants.BILL_ALERT_DAYS);
+		for (WealthBillOccurrenceEntity waiting : billDao.findOpenOccurrences(userId, last.toString())) {
+			List<WealthBillCandidateEntity> found = candidatesOf(userId, waiting, today, accounts, subscriptions);
+			if (found.size() == 1 && link(userId, waiting, found.get(0).getTransactionId(), found.get(0).getAmount(), subscriptions)) {
+				result.setLinked(result.getLinked() + 1);
+			} else {
+				result.getItems().add(alertOf(waiting, found, today, accounts));
+			}
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | alerts=" + result.getItems().size() + " linked=" + result.getLinked());
+		return result;
+	}
+
+	@Override
+	public AlertsDto confirm(AlertConfirmRequestDto request) {
+		String methodName = "confirm";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getAlertId() == null || !ID_SHAPE.matcher(request.getAlertId()).matches() || request.getTransactionId() == null
+				|| !ID_SHAPE.matcher(request.getTransactionId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthBillOccurrenceEntity waiting = billDao.findOccurrence(userId, request.getAlertId());
+		if (waiting == null) {
+			throw new KarthiException(BaseError.BILL_ALERT_NOT_FOUND);
+		}
+		List<WealthTransactionEntity> found = transactionDao.findByIds(userId, List.of(request.getTransactionId()));
+		if (found.isEmpty()) {
+			throw new KarthiException(BaseError.TRANSACTION_INVALID);
+		}
+		Map<String, WealthSubscriptionEntity> subscriptions = new HashMap<>();
+		for (WealthSubscriptionEntity subscription : billDao.findSubscriptions(userId)) {
+			subscriptions.put(subscription.getId(), subscription);
+		}
+		if (!link(userId, waiting, found.get(0).getId(), found.get(0).getAmount(), subscriptions)) {
+			throw new KarthiException(BaseError.BILL_ALERT_NOT_FOUND);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return alerts();
+	}
+
+	// The cards and loans with a payment due day, and the subscriptions with a next date and an amount, whose date is within the window: one waiting payment each (already there is fine).
+	private void makeWaitingPayments(String userId, LocalDate today, LocalDate last, Map<String, WealthAccountEntity> accounts, Map<String, WealthSubscriptionEntity> subscriptions) {
+		Map<String, String> categories = new HashMap<>();
+		accountDao.findAllSubtypes().forEach(subtype -> categories.put(subtype.getCode(), subtype.getCategory()));
+		for (WealthAccountEntity account : accounts.values()) {
+			if (!WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus()) || !WealthServiceConstants.CATEGORY_LIABILITY.equals(categories.get(account.getSubtypeCode()))) {
+				continue;
+			}
+			String due = AccountsServiceImple.nextOccurrence(account.getDueDay(), today);
+			if (due != null && !LocalDate.parse(due).isAfter(last)) {
+				String obligation = billDao.ensureCardObligation(userId, account.getId(), account.getAccountName());
+				BigDecimal billed = account.getBilledAmount();
+				billDao.ensureOccurrence(userId, obligation, due, billed != null && billed.signum() > 0 ? billed : PLACEHOLDER_AMOUNT);
+			}
+		}
+		for (WealthSubscriptionEntity subscription : subscriptions.values()) {
+			if (!"active".equals(subscription.getStatus()) || subscription.getNextDueDate() == null || subscription.getAmount() == null || subscription.getAmount().signum() <= 0
+					|| LocalDate.parse(subscription.getNextDueDate()).isAfter(last)) {
+				continue;
+			}
+			String obligation = subscription.getObligationId() != null ? subscription.getObligationId()
+					: billDao.findObligationId(userId, "mandate:" + subscription.getProviderKey() + ":" + subscription.getMandateKey());
+			if (obligation != null) {
+				billDao.ensureOccurrence(userId, obligation, subscription.getNextDueDate(), subscription.getAmount());
+			}
+		}
+	}
+
+	// A card: transfers on it that say payment since its bill date. A subscription: money out around its date for its amount or with its name in the text.
+	private List<WealthBillCandidateEntity> candidatesOf(String userId, WealthBillOccurrenceEntity waiting, LocalDate today, Map<String, WealthAccountEntity> accounts,
+			Map<String, WealthSubscriptionEntity> subscriptions) {
+		LocalDate due = LocalDate.parse(waiting.getDueDate());
+		if (WealthServiceConstants.BILL_KIND_SUBSCRIPTION.equals(waiting.getKind())) {
+			WealthSubscriptionEntity subscription = subscriptions.get(waiting.getSubscriptionId());
+			if (subscription == null || subscription.getAmount() == null) {
+				return List.of();
+			}
+			LocalDate to = today.isAfter(due) ? today : due;
+			return billDao.findSubscriptionPayments(userId, subscription.getSourceAccountId(), due.minusDays(WealthServiceConstants.BILL_ALERT_DAYS).toString(), to.toString(), subscription.getAmount(),
+					subscription.getProviderName());
+		}
+		WealthAccountEntity account = accounts.get(waiting.getAccountId());
+		if (account == null) {
+			return List.of();
+		}
+		return billDao.findCardPayments(userId, account.getId(), billDateBefore(account.getBillDay(), due).toString());
+	}
+
+	// The last bill date before the due date; a month back when the bill day is not set.
+	static LocalDate billDateBefore(Integer billDay, LocalDate due) {
+		if (billDay == null || billDay < 1 || billDay > 31) {
+			return due.minusDays(WealthServiceConstants.BILL_CARD_LOOKBACK_DAYS);
+		}
+		LocalDate here = due.withDayOfMonth(Math.min(billDay, due.lengthOfMonth()));
+		if (here.isBefore(due)) {
+			return here;
+		}
+		LocalDate before = due.withDayOfMonth(1).minusMonths(1);
+		return before.withDayOfMonth(Math.min(billDay, before.lengthOfMonth()));
+	}
+
+	// Marks the payment paid with its transaction and, for a subscription whose date is still the one that was due, moves the next payment date one period on.
+	private boolean link(String userId, WealthBillOccurrenceEntity waiting, String transactionId, BigDecimal amount, Map<String, WealthSubscriptionEntity> subscriptions) {
+		if (!billDao.markPaid(userId, waiting.getId(), transactionId, amount)) {
+			return false;
+		}
+		WealthSubscriptionEntity subscription = waiting.getSubscriptionId() == null ? null : subscriptions.get(waiting.getSubscriptionId());
+		if (subscription != null && waiting.getDueDate().equals(subscription.getNextDueDate())) {
+			LocalDate next = nextDate(LocalDate.parse(waiting.getDueDate()), subscription.getFrequency());
+			if (next != null) {
+				billDao.advanceSubscription(userId, subscription.getId(), next.toString());
+				subscription.setNextDueDate(next.toString());
+			}
+		}
+		return true;
+	}
+
+	// One period after a date; null for a frequency that has no period.
+	static LocalDate nextDate(LocalDate from, String frequency) {
+		if (frequency == null) {
+			return null;
+		}
+		return switch (frequency) {
+		case "weekly" -> from.plusWeeks(1);
+		case "monthly" -> from.plusMonths(1);
+		case "quarterly" -> from.plusMonths(3);
+		case "half_yearly" -> from.plusMonths(6);
+		case "yearly" -> from.plusYears(1);
+		default -> null;
+		};
+	}
+
+	private AlertDto alertOf(WealthBillOccurrenceEntity waiting, List<WealthBillCandidateEntity> found, LocalDate today, Map<String, WealthAccountEntity> accounts) {
+		AlertDto dto = new AlertDto();
+		dto.setId(waiting.getId());
+		dto.setKind(waiting.getKind());
+		dto.setTitle(waiting.getTitle());
+		dto.setAccountId(waiting.getAccountId());
+		dto.setAccount(waiting.getAccount());
+		dto.setSubscriptionId(waiting.getSubscriptionId());
+		dto.setDueOn(waiting.getDueDate());
+		dto.setDaysLeft((int) ChronoUnit.DAYS.between(today, LocalDate.parse(waiting.getDueDate())));
+		if (WealthServiceConstants.BILL_KIND_SUBSCRIPTION.equals(waiting.getKind())) {
+			dto.setAmount(waiting.getExpectedAmount());
+		} else {
+			WealthAccountEntity account = accounts.get(waiting.getAccountId());
+			dto.setAmount(account != null && account.getBilledAmount() != null && account.getBilledAmount().signum() > 0 ? account.getBilledAmount() : null);
+		}
+		dto.setState(found.isEmpty() ? WealthServiceConstants.BILL_STATE_OPEN : WealthServiceConstants.BILL_STATE_CHECK);
+		for (WealthBillCandidateEntity candidate : found) {
+			AlertCandidateDto item = new AlertCandidateDto();
+			item.setTransactionId(candidate.getTransactionId());
+			item.setDay(candidate.getDay());
+			item.setDescription(candidate.getDescription());
+			item.setAmount(candidate.getAmount());
+			item.setAccount(candidate.getAccount());
+			dto.getCandidates().add(item);
+		}
+		return dto;
+	}
+
+	private Map<String, WealthAccountEntity> accountsOf(String userId) {
+		PaginationDto owner = new PaginationDto();
+		owner.setUserId(userId);
+		Map<String, WealthAccountEntity> accounts = new HashMap<>();
+		for (WealthAccountEntity account : accountDao.findByUser(owner)) {
+			accounts.put(account.getId(), account);
+		}
+		return accounts;
+	}
+
+	// ---- Subscriptions ----
+
+	@Override
+	public SubscriptionsDto subscriptions() {
+		String userId = RequestHeaderUtil.getUserId();
+		LocalDate today = LocalDate.now(clock);
+		SubscriptionsDto result = new SubscriptionsDto();
+		List<String> known = new ArrayList<>();
+		for (WealthSubscriptionEntity row : billDao.findSubscriptions(userId)) {
+			known.add(row.getProviderName().trim().toLowerCase(Locale.ROOT));
+			SubscriptionDto dto = new SubscriptionDto();
+			dto.setId(row.getId());
+			dto.setName(row.getProviderName());
+			dto.setAmount(row.getAmount());
+			dto.setFrequency(row.getFrequency());
+			dto.setStatus(row.getStatus());
+			dto.setNextDueOn(row.getNextDueDate());
+			dto.setAccountId(row.getSourceAccountId());
+			dto.setAccount(row.getAccount());
+			result.getSubscriptions().add(dto);
+		}
+		for (WealthSubscriptionSuggestionEntity row : billDao.findSuggestions(userId, today.minusMonths(WealthServiceConstants.BILL_SUGGEST_MONTHS).toString(),
+				today.minusDays(WealthServiceConstants.BILL_SUGGEST_RECENT_DAYS).toString())) {
+			if (known.contains(row.getName().trim().toLowerCase(Locale.ROOT))) {
+				continue;
+			}
+			LocalDate next = LocalDate.parse(row.getLastOn()).plusMonths(1);
+			while (next.isBefore(today)) {
+				next = next.plusMonths(1);
+			}
+			SubscriptionSuggestionDto dto = new SubscriptionSuggestionDto();
+			dto.setName(row.getName());
+			dto.setAmount(row.getAmount());
+			dto.setFrequency("monthly");
+			dto.setLastOn(row.getLastOn());
+			dto.setCount(row.getCount());
+			dto.setAccountId(row.getAccountId());
+			dto.setAccount(row.getAccount());
+			dto.setNextDueOn(next.toString());
+			result.getSuggestions().add(dto);
+		}
+		return result;
+	}
+
+	@Override
+	public SubscriptionsDto saveSubscription(SubscriptionRequestDto request) {
+		String methodName = "saveSubscription";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		LocalDate today = LocalDate.now(clock);
+		String name = request.getName() == null ? "" : request.getName().replaceAll("[\\u0000-\\u001f]", " ").trim();
+		String key = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+		BigDecimal amount = request.getAmount();
+		LocalDate next = dayOf(request.getNextDueOn());
+		if (name.isEmpty() || name.length() > WealthServiceConstants.BILL_NAME_MAX_LENGTH || key.isEmpty() || amount == null || amount.signum() <= 0
+				|| amount.doubleValue() > WealthServiceConstants.BILL_AMOUNT_MAX || !WealthServiceConstants.BILL_FREQUENCIES.contains(request.getFrequency()) || next == null
+				|| next.isAfter(today.plusDays(WealthServiceConstants.BILL_START_AHEAD_DAYS)) || next.isBefore(today.minusYears(1))) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_INVALID);
+		}
+		String accountId = request.getAccountId() == null || request.getAccountId().isBlank() ? null : request.getAccountId().trim();
+		if (accountId != null) {
+			PaginationDto lookup = new PaginationDto();
+			lookup.setUserId(userId);
+			lookup.setId(accountId);
+			if (!ID_SHAPE.matcher(accountId).matches() || accountDao.findById(lookup) == null) {
+				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_INVALID);
+			}
+		}
+		WealthSubscriptionEntity entity = new WealthSubscriptionEntity();
+		entity.setUserId(userId);
+		entity.setProviderKey(key);
+		entity.setProviderName(name);
+		entity.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+		entity.setFrequency(request.getFrequency());
+		entity.setSourceAccountId(accountId);
+		entity.setNextDueDate(next.toString());
+		if (request.getId() == null || request.getId().isBlank()) {
+			if (billDao.insertSubscription(entity) == null) {
+				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_EXISTS);
+			}
+		} else {
+			if (!ID_SHAPE.matcher(request.getId()).matches() || billDao.findSubscription(userId, request.getId()) == null) {
+				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+			}
+			entity.setId(request.getId());
+			if (!billDao.updateSubscription(entity)) {
+				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+			}
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return subscriptions();
+	}
+
+	@Override
+	public SubscriptionsDto setSubscriptionStatus(SubscriptionStatusRequestDto request) {
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches() || !WealthServiceConstants.BILL_STATUSES.contains(request.getStatus())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (!billDao.setSubscriptionStatus(RequestHeaderUtil.getUserId(), request.getId(), request.getStatus())) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		return subscriptions();
+	}
+
+	private static LocalDate dayOf(String text) {
+		try {
+			return text == null ? null : LocalDate.parse(text.trim());
+		} catch (java.time.format.DateTimeParseException e) {
+			return null;
+		}
+	}
+}

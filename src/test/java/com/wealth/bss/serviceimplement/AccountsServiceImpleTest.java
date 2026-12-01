@@ -774,4 +774,31 @@ class AccountsServiceImpleTest {
 		// the history below still lists the saved balance as it was
 		assertEquals(new BigDecimal("29825"), detail.getBalances().get(0).getBalance());
 	}
+
+	@Test
+	void aCardsBilledAndUnbilledAmountsRollForwardFromTheDayTheyWereSet() {
+		WealthAccountEntity card = account("c1", "Slice", "credit_card", "INR", "active");
+		card.setUserId(USER_ID);
+		card.setBilledAmount(new BigDecimal("1000"));
+		card.setUnbilledAmount(new BigDecimal("200"));
+		card.setBillDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1).getDayOfMonth());
+		card.setCardAmountsAsOf(Timestamp.from(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(3).atTime(12, 0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant()));
+		com.wealth.bss.common.model.entity.WealthCardDayEntity spend = new com.wealth.bss.common.model.entity.WealthCardDayEntity();
+		spend.setDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(2).toString());
+		spend.setSpent(new BigDecimal("300"));
+		spend.setPaid(BigDecimal.ZERO);
+		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("credit_card", "LIABILITY")));
+		when(accounts.findByUser(any())).thenReturn(List.of(card));
+		when(accounts.findCardDays(org.mockito.ArgumentMatchers.eq(USER_ID), org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(spend));
+		when(balances.findLatestByUser(any())).thenReturn(List.of());
+
+		AccountsOverviewDto overview = service.overview();
+
+		// 300 more was spent, then yesterday was the bill day: 1000 + (200 + 300) is billed and nothing is unbilled yet
+		AccountDto dto = overview.getBanks().get(0).getAccounts().get(0);
+		assertEquals(new BigDecimal("1500.00"), dto.getBilledAmount());
+		assertEquals(new BigDecimal("0.00"), dto.getUnbilledAmount());
+		org.junit.jupiter.api.Assertions.assertTrue(dto.isCardAmountsRolled());
+		assertEquals(new BigDecimal("1500.00"), overview.getTotals().getBilled());
+	}
 }

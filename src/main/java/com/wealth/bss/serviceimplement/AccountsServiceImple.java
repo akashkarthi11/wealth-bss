@@ -25,6 +25,8 @@ import com.wealth.bss.common.model.entity.WealthAccountSplitBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSplitEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSplitMoveEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity;
+import com.wealth.bss.common.model.entity.WealthCardDayEntity;
+import com.wealth.bss.config.CardCycle;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
@@ -510,7 +512,31 @@ public class AccountsServiceImple implements IfAccountsService {
 			dto.setBalanceAsOf(balance.getAsOf());
 			dto.setBalanceStatus(balance.getStatus());
 		}
+		rollCard(entity, dto, today);
 		return dto;
+	}
+
+	// A credit card's billed and unbilled amounts, worked out for today from the day the owner set them: spends since add to the unbilled amount, payments reduce the billed amount, and on each bill day the unbilled
+	// amount moves into the billed amount (the amount to pay). The stored amounts stay as they were set.
+	private void rollCard(WealthAccountEntity entity, AccountDto dto, LocalDate today) {
+		if (!WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(entity.getSubtypeCode()) || entity.getCardAmountsAsOf() == null || entity.getUserId() == null
+				|| (entity.getBilledAmount() == null && entity.getUnbilledAmount() == null)) {
+			return;
+		}
+		LocalDate setDay = entity.getCardAmountsAsOf().toInstant().atZone(ZoneId.of(WealthServiceConstants.BROKER_ZONE)).toLocalDate();
+		if (!today.isAfter(setDay)) {
+			return;
+		}
+		java.util.Map<LocalDate, CardCycle.Day> days = new java.util.HashMap<>();
+		for (WealthCardDayEntity day : wealthAccountDao.findCardDays(entity.getUserId(), entity.getId(), setDay.plusDays(1).toString())) {
+			days.put(LocalDate.parse(day.getDay()), new CardCycle.Day(day.getSpent(), day.getPaid()));
+		}
+		CardCycle.Amounts rolled = CardCycle.roll(entity.getBilledAmount(), entity.getUnbilledAmount(), setDay, today, entity.getBillDay(), days);
+		if (rolled.rolled()) {
+			dto.setBilledAmount(rolled.billed());
+			dto.setUnbilledAmount(rolled.unbilled());
+			dto.setCardAmountsRolled(true);
+		}
 	}
 
 	// The next date (today counts) of a day of the month, YYYY-MM-DD; in a month with fewer days, its last day. Empty when no day is set.

@@ -110,4 +110,9 @@ public class WealthAccountDaoImple extends WealthBaseDaoImple implements IfWealt
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
 	}
+
+	@Override
+	public List<com.wealth.bss.common.model.entity.WealthCardDayEntity> findCardDays(String userId, String accountId, String fromDay) {
+		return jdbcTemplate.query(com.wealth.bss.query.CardQueryConstants.FIND_CARD_DAYS, new BeanPropertyRowMapper<>(com.wealth.bss.common.model.entity.WealthCardDayEntity.class), userId, accountId, fromDay);
+	}
 }

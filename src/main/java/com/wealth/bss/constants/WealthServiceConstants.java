@@ -698,4 +698,25 @@ public final class WealthServiceConstants {
 	public static final int EMAIL_MAX_LENGTH = 254;
 	public static final int PASSWORD_MIN_LENGTH = 10;
 	public static final int PASSWORD_MAX_LENGTH = 200;
+
+	// Alerts and Subscriptions: the routes, how many days before its date an alert shows, and the limits of a subscription.
+	public static final String BILLS_BASE = "/wealth-service/api/v1/bills";
+	public static final String BILLS_ALERTS = "/alerts";
+	public static final String BILLS_ALERT_CONFIRM = "/alerts/confirm";
+	public static final String BILLS_SUBSCRIPTIONS = "/subscriptions";
+	public static final String BILLS_SUBSCRIPTION_SAVE = "/subscriptions/save";
+	public static final String BILLS_SUBSCRIPTION_STATUS = "/subscriptions/status";
+	public static final int BILL_ALERT_DAYS = 5;
+	public static final String BILL_KIND_CARD = "card";
+	public static final String BILL_KIND_SUBSCRIPTION = "subscription";
+	public static final String BILL_STATE_OPEN = "open";
+	public static final String BILL_STATE_CHECK = "check";
+	public static final List<String> BILL_FREQUENCIES = List.of("weekly", "monthly", "quarterly", "half_yearly", "yearly");
+	public static final List<String> BILL_STATUSES = List.of("active", "paused", "cancelled");
+	public static final int BILL_NAME_MAX_LENGTH = 60;
+	public static final long BILL_AMOUNT_MAX = 100_000_000L;
+	public static final int BILL_START_AHEAD_DAYS = 800;
+	public static final int BILL_SUGGEST_MONTHS = 6;
+	public static final int BILL_SUGGEST_RECENT_DAYS = 45;
+	public static final int BILL_CARD_LOOKBACK_DAYS = 30;
 }
