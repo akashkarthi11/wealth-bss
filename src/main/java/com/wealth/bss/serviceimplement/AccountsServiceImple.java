@@ -98,16 +98,13 @@ public class AccountsServiceImple implements IfAccountsService {
 		return overview;
 	}
 
-	private AccountsOverviewDto buildOverview() {
-		String methodName = "overview";
-		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		PaginationDto paginationDto = caller();
-		Map<String, WealthAccountSubtypeEntity> subtypes = subtypesByCode();
+	// The latest balance of each of the caller's accounts with the net move of the transactions dated after it added (rules 13): the balance shown on the list and on the account page, marked Estimate
+	// when a transaction moved it. The balance itself is never written, so a delete or a dismissal moves it back.
+	private Map<String, WealthAccountBalanceEntity> latestWithMoves(PaginationDto paginationDto) {
 		Map<String, WealthAccountBalanceEntity> latest = new HashMap<>();
 		for (WealthAccountBalanceEntity balance : wealthAccountBalanceDao.findLatestByUser(paginationDto)) {
 			latest.put(balance.getAccountId(), balance);
 		}
-		// Every transaction dated after the latest balance moves the balance shown; the balance itself is never written, so a delete or a dismissal moves it back (rules 13).
 		for (WealthAccountBalanceEntity move : wealthAccountBalanceDao.findMovementsByUser(paginationDto)) {
 			WealthAccountBalanceEntity base = latest.get(move.getAccountId());
 			if (base == null && move.getBalance() != null && move.getBalance().signum() != 0) {
@@ -122,6 +119,15 @@ public class AccountsServiceImple implements IfAccountsService {
 				base.setStatus(WealthServiceConstants.BALANCE_ESTIMATED);
 			}
 		}
+		return latest;
+	}
+
+	private AccountsOverviewDto buildOverview() {
+		String methodName = "overview";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		PaginationDto paginationDto = caller();
+		Map<String, WealthAccountSubtypeEntity> subtypes = subtypesByCode();
+		Map<String, WealthAccountBalanceEntity> latest = latestWithMoves(paginationDto);
 		Map<String, WealthAccountBalanceEntity> held = holdingValues(paginationDto);
 		Map<String, BankDto> banks = new LinkedHashMap<>();
 		AccountTotalsDto totals = emptyTotals();
@@ -420,7 +426,9 @@ public class AccountsServiceImple implements IfAccountsService {
 		List<WealthAccountBalanceEntity> history = wealthAccountBalanceDao.findHistory(paginationDto);
 		AccountDetailDto detail = new AccountDetailDto();
 		WealthAccountSubtypeEntity subtype = subtypesByCode().get(entity.getSubtypeCode());
-		detail.setAccount(toAccount(entity, subtype, valued(subtype, holdingValues(paginationDto).get(entity.getId()), history.isEmpty() ? null : history.get(0))));
+		// the same balance as the list shows: the latest saved one plus the transactions dated after it (an account with no row in the latest view keeps its newest history row)
+		WealthAccountBalanceEntity current = latestWithMoves(paginationDto).get(entity.getId());
+		detail.setAccount(toAccount(entity, subtype, valued(subtype, holdingValues(paginationDto).get(entity.getId()), current != null ? current : history.isEmpty() ? null : history.get(0))));
 		detail.setBalances(GenericAssembler.toDTOList(history, AccountBalanceDto.class));
 		detail.setSplits(buildSplits(paginationDto));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | balances=" + history.size());

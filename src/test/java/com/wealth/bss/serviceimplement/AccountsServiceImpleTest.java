@@ -756,4 +756,22 @@ class AccountsServiceImpleTest {
 		assertEquals(new BigDecimal("1500.50"), overview.getTotals().getBilled());
 		assertEquals(new BigDecimal("200"), overview.getTotals().getUnbilled());
 	}
+
+	@Test
+	void theAccountPageShowsTheSameEstimateAsTheListWhenATransactionCameAfterTheBalance() {
+		when(accounts.findById(any())).thenReturn(account("a1", "Slice", "savings", "INR", "active"));
+		when(balances.findHistory(any())).thenReturn(List.of(balance("a1", "29825", "verified")));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(balance("a1", "29825", "verified")));
+		when(balances.findMovementsByUser(any())).thenReturn(List.of(balance("a1", "-19974", "x")));
+		when(splits.findByAccount(any())).thenReturn(List.of());
+		IdRequestDto request = new IdRequestDto();
+		request.setId("22222222-2222-2222-2222-222222222222");
+
+		AccountDetailDto detail = service.detail(request);
+
+		assertEquals(new BigDecimal("9851"), detail.getAccount().getBalance());
+		assertEquals("estimated", detail.getAccount().getBalanceStatus());
+		// the history below still lists the saved balance as it was
+		assertEquals(new BigDecimal("29825"), detail.getBalances().get(0).getBalance());
+	}
 }
