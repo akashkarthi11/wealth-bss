@@ -36,6 +36,12 @@ public interface IfWealthInvestmentDao {
 	// The id of the instrument with this asset class and symbol, or null when there is none.
 	String findInstrumentId(String assetClass, String symbol);
 
+	// Every mutual fund that anyone holds and that has an ISIN: id and isin only.
+	List<WealthInstrumentEntity> findHeldFunds();
+
+	// The ids of the users who hold a mutual fund.
+	List<String> findFundHolders();
+
 	// Adds prices of one instrument under one source (asOf and prices are the same length, price above 0). A price already stored for the same time and source is left as it is.
 	// Returns how many were newly stored.
 	int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices);

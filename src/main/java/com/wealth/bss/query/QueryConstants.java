@@ -698,6 +698,14 @@ public final class QueryConstants {
 
 	public static final String FIND_INSTRUMENT_ID = "SELECT ID FROM WEALTH_INSTRUMENTS WHERE ASSET_CLASS = ? AND SYMBOL = ?";
 
+	// every mutual fund that is an active holding of anyone and has an ISIN (the daily NAV is fetched for these)
+	public static final String FIND_HELD_FUNDS = "SELECT DISTINCT CAST(I.ID AS TEXT) AS ID, I.ISIN FROM WEALTH_INSTRUMENTS I JOIN WEALTH_HOLDINGS H ON H.INSTRUMENT_ID = I.ID "
+			+ "WHERE I.ASSET_CLASS = 'indian_mutual_fund' AND H.STATUS = 'active' AND I.ISIN IS NOT NULL";
+
+	// the users who hold a mutual fund (their Investments and Banks totals are refreshed after new NAVs)
+	public static final String FIND_FUND_HOLDERS = "SELECT DISTINCT CAST(A.USER_ID AS TEXT) FROM WEALTH_HOLDINGS H JOIN WEALTH_ACCOUNTS A ON A.ID = H.ACCOUNT_ID JOIN WEALTH_INSTRUMENTS I ON I.ID = H.INSTRUMENT_ID "
+			+ "WHERE I.ASSET_CLASS = 'indian_mutual_fund' AND H.STATUS = 'active'";
+
 	// The caller's active holdings with account, instrument and latest price (a missing price stays null); largest value first, then by symbol.
 	public static final String FIND_HOLDING_DETAILS_BY_USER = "SELECT H.ACCOUNT_ID, A.BANK_NAME, A.ACCOUNT_NAME, TRIM(A.CURRENCY) AS ACCOUNT_CURRENCY, I.ID AS INSTRUMENT_ID, "
 			+ "I.SYMBOL, I.NAME, I.ASSET_CLASS, I.UNIT, TRIM(I.CURRENCY) AS CURRENCY, I.PRICE_SOURCE_SYMBOL, I.ISIN, I.EXCHANGE, H.QUANTITY, H.INVESTED_VALUE, H.AS_OF AS HOLDING_AS_OF, "

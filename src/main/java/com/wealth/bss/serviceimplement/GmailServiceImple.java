@@ -120,6 +120,13 @@ public class GmailServiceImple implements IfGmailService {
 	private final IfWealthConnectionDao connectionDao;
 	private final IfWealthCommonConnectionDao commonDao;
 	private final IfWealthUserConnectionDao userDao;
+	// Set by Spring after construction; without it an uploaded fund statement is read like any other.
+	private com.wealth.bss.serviceinterface.IfMutualFundService mutualFunds;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setMutualFunds(com.wealth.bss.serviceinterface.IfMutualFundService mutualFunds) {
+		this.mutualFunds = mutualFunds;
+	}
 	private final IfWealthTransactionDao transactionDao;
 	private final IfNexusReadService nexusReadService;
 	private final SettingsCipher cipher;
@@ -652,6 +659,18 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		GmailStatementResultDto result = new GmailStatementResultDto();
 		result.setRead(1);
+		// A mutual fund statement (CAS) is not a bank statement: its funds become holdings and no bank rows are read.
+		String fundText = mutualFunds == null ? null : StatementReader.text(pdf, passwords);
+		if (fundText != null && mutualFunds.isStatement(fundText)) {
+			List<String> saved = mutualFunds.importStatement(userId, fundText);
+			result.setOpened(1);
+			result.setFigures(saved.isEmpty() ? List.of("Mutual fund statement: no fund with units could be read from it.") : saved);
+			if (request.isKeep() && !typed.isEmpty() && row != null) {
+				keepPassword(userId, typed);
+			}
+			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | fund statement");
+			return result;
+		}
 		List<String> figures = new ArrayList<>();
 		boolean opened = openStatement(userId, WealthServiceConstants.STATEMENT_UPLOAD_REF + digest(pdf), fileName, WealthServiceConstants.STATEMENT_ORIGIN_UPLOAD, pdf, passwords, result, figures,
 				new AiBudget(values.get(KEY_NAME)), null);

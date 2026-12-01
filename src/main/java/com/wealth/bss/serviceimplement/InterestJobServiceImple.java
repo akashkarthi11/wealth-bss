@@ -86,6 +86,14 @@ public class InterestJobServiceImple implements IfInterestJobService {
 		return 1;
 	}
 
+	// The nightly run also brings the mutual fund NAVs up to date; set by Spring after construction, and a failure there never touches the interest.
+	private com.wealth.bss.serviceinterface.IfMutualFundService mutualFunds;
+
+	@Autowired(required = false)
+	public void setMutualFunds(com.wealth.bss.serviceinterface.IfMutualFundService mutualFunds) {
+		this.mutualFunds = mutualFunds;
+	}
+
 	// Every user with interest set up, one after the other. A user that fails does not stop the others; the run is then recorded as partly failed.
 	private void runOnce() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "interestJob");
@@ -111,5 +119,8 @@ public class InterestJobServiceImple implements IfInterestJobService {
 			settings.finished(Instant.now(clock), users.size() + " users, " + rows + " rows written" + (clean ? "." : "; some accounts failed."));
 			return clean;
 		});
+		if (mutualFunds != null) {
+			mutualFunds.refreshNavs();
+		}
 	}
 }

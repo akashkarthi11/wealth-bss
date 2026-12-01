@@ -112,6 +112,16 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	public List<WealthInstrumentEntity> findHeldFunds() {
+		return jdbcTemplate.query(QueryConstants.FIND_HELD_FUNDS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
+	}
+
+	@Override
+	public List<String> findFundHolders() {
+		return jdbcTemplate.queryForList(QueryConstants.FIND_FUND_HOLDERS, String.class);
+	}
+
+	@Override
 	@Transactional
 	public int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices) {
 		String methodName = "saveInstrumentPrices";

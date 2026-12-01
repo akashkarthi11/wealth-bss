@@ -610,6 +610,17 @@ public final class WealthServiceConstants {
 	public static final long KAFKA_CONSUMER_ALIVE_MILLIS = 15_000;
 	public static final String INSTRUMENT_CLASS_INDIAN_EQUITY = "indian_equity";
 	public static final String INSTRUMENT_UNIT_SHARE = "share";
+
+	// Mutual funds: the statement (CAS) import, the account the funds are kept in and the daily NAV from AMFI's public list.
+	public static final String INSTRUMENT_CLASS_MUTUAL_FUND = "indian_mutual_fund";
+	public static final String INSTRUMENT_UNIT_UNIT = "unit";
+	public static final String SUBTYPE_MUTUAL_FUND = "mutual_fund";
+	public static final String FUNDS_ACCOUNT_KEY = "mutual-funds";
+	public static final String FUNDS_BANK_NAME = "Mutual funds";
+	public static final String FUNDS_ACCOUNT_NAME = "CAMS and KFintech statement";
+	public static final String PRICE_SOURCE_CAS = "cas";
+	public static final String PRICE_SOURCE_AMFI = "amfi";
+	public static final String AMFI_NAV_URL = "https://www.amfiindia.com/spages/NAVAll.txt";
 	public static final String PRICE_SOURCE_YAHOO = "yahoo";
 	public static final String YAHOO_SUFFIX_NSE = ".NS";
 	public static final String YAHOO_SUFFIX_BSE = ".BO";
