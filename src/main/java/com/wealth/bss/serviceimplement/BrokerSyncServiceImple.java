@@ -558,14 +558,31 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	@Override
-	public BrokerHistoryResultDto priceHistoryStart() {
+	public BrokerHistoryResultDto priceHistoryStart(String fromDate) {
 		requestContextService.requireAdmin();
-		return startHistory(currentUser());
+		return startHistory(currentUser(), chosenFrom(fromDate));
+	}
+
+	// The first day the admin chose, or null for the automatic window. Within the last BROKER_HISTORY_DAYS days and before today; anything else (or text that is not a date) is HISTORY_FROM_INVALID.
+	private LocalDate chosenFrom(String fromDate) {
+		if (fromDate == null || fromDate.isBlank()) {
+			return null;
+		}
+		LocalDate today = LocalDate.now(clock);
+		try {
+			LocalDate from = LocalDate.parse(fromDate.trim());
+			if (!from.isBefore(today) || from.isBefore(today.minusDays(WealthServiceConstants.BROKER_HISTORY_DAYS))) {
+				throw new KarthiException(BaseError.HISTORY_FROM_INVALID);
+			}
+			return from;
+		} catch (java.time.format.DateTimeParseException e) {
+			throw new KarthiException(BaseError.HISTORY_FROM_INVALID);
+		}
 	}
 
 	@Override
 	public BrokerHistoryResultDto priceHistoryStartAs(String userId) {
-		return startHistory(userId);
+		return startHistory(userId, null);
 	}
 
 	@Override
@@ -579,7 +596,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		return idle;
 	}
 
-	private BrokerHistoryResultDto startHistory(String userId) {
+	private BrokerHistoryResultDto startHistory(String userId, LocalDate from) {
 		Map<String, String> values = userValues(userId);
 		WealthConnectionEntity provider = providerRow();
 		if (provider == null || !provider.isEnabled() || !filled(provider.getBaseUrl())) {
@@ -602,7 +619,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			return starting;
 		});
 		if (begun[0]) {
-			historyWorker.execute(() -> runHistory(baseUrl, login, userId));
+			historyWorker.execute(() -> runHistory(baseUrl, login, userId, from));
 		}
 		return historyProgress.get(HISTORY_KEY);
 	}
@@ -620,11 +637,11 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	// The work of one price history fetch on the worker thread, as the admin who pressed. The progress is replaced after each stock; the end result (or why it stopped) stays until the next fetch.
-	private void runHistory(String baseUrl, Credentials login, String userId) {
+	private void runHistory(String baseUrl, Credentials login, String userId, LocalDate chosenFrom) {
 		String previous = RequestHeaderUtil.getUserId();
 		RequestHeaderUtil.setUserId(userId);
 		try {
-			BrokerHistoryResultDto done = fetchHistory(baseUrl, login);
+			BrokerHistoryResultDto done = fetchHistory(baseUrl, login, chosenFrom);
 			done.setRunning(false);
 			historyProgress.put(HISTORY_KEY, done);
 		} catch (KarthiException e) {
@@ -671,7 +688,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 
 	// One sign-in (the admin's own login), then one candle call per stock that anyone holds. A close dated today is kept only after the market's final minutes, so a half-finished day is never
 	// stored. Each stock is on its own: a failure is counted and the next one goes on. Nothing from Angel One's answer is logged beyond a count.
-	private BrokerHistoryResultDto fetchHistory(String baseUrl, Credentials login) {
+	private BrokerHistoryResultDto fetchHistory(String baseUrl, Credentials login, LocalDate chosenFrom) {
 		String token;
 		Map<String, Holding> own = new HashMap<>();
 		try {
@@ -686,7 +703,11 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		ZonedDateTime now = ZonedDateTime.now(clock);
 		LocalDate today = now.toLocalDate();
 		boolean todayIsFinal = !now.toLocalTime().isBefore(LocalTime.of(WealthServiceConstants.MARKET_FINAL_HOUR, WealthServiceConstants.MARKET_FINAL_MINUTE));
-		LocalDate from = today.minusDays(WealthServiceConstants.BROKER_HISTORY_DAYS);
+		LocalDate from = chosenFrom != null ? chosenFrom : today.minusDays(WealthServiceConstants.BROKER_HISTORY_DAYS);
+		if (chosenFrom != null) {
+			// a chosen date is a fresh ask: a stock that had nothing older before is asked again
+			noOlderHistory.clear();
+		}
 		List<WealthInstrumentEntity> todo = new ArrayList<>(investmentDao.findHeldInstruments());
 		if (todo.size() > WealthServiceConstants.BROKER_HISTORY_MAX_STOCKS) {
 			todo = new ArrayList<>(todo.subList(0, WealthServiceConstants.BROKER_HISTORY_MAX_STOCKS));

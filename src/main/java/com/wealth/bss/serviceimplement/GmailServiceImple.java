@@ -88,6 +88,7 @@ public class GmailServiceImple implements IfGmailService {
 	private static final int STATEMENT_SOURCE_MAX = 120;
 	private static final Pattern NAME_SHAPE = Pattern.compile("^[A-Z]{4}$");
 	// what the last read found, kept in the same encrypted block: lines joined by a line break, and the time in milliseconds
+	private static final String KEY_UNREAD = "lastUnread";
 	private static final String KEY_BALANCES = "lastBalances";
 	private static final String KEY_BALANCES_AT = "lastBalancesAt";
 	private static final String KEY_FIGURES = "lastFigures";
@@ -921,6 +922,7 @@ public class GmailServiceImple implements IfGmailService {
 		GmailFetchResultDto result = new GmailFetchResultDto();
 		Map<String, String> balances = new LinkedHashMap<>();
 		List<BankLineDto> lines = new ArrayList<>();
+		List<String> unread = new ArrayList<>();
 		List<Mailbox> boxes = mailboxes(userId);
 		if (boxes.isEmpty()) {
 			LOGGER.warn("Gmail read failed: No saved Gmail token");
@@ -932,18 +934,32 @@ public class GmailServiceImple implements IfGmailService {
 		for (Mailbox box : boxes) {
 			try {
 				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+				java.util.Set<String> searched = new java.util.HashSet<>();
 				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
+					searched.add(id);
 					GmailClient.Message mail = client.message(app.baseUrl(), access, id);
 					result.setRead(result.getRead() + 1);
 					BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text());
 					if (alert == null) {
 						result.setSkipped(result.getSkipped() + 1);
+						noteUnread(unread, mail.subject());
 						continue;
 					}
 					lines.add(lineOf(refOf(box.slot(), id), alert, mail.receivedAt()));
 					if (alert.balance() != null && !balances.containsKey(alert.bank() + alert.lastDigits())) {
 						balances.put(alert.bank() + alert.lastDigits(), alert.bank() + " ••" + alert.lastDigits() + ": ₹" + alert.balance().toPlainString() + " on " + alert.date());
 					}
+				}
+				// Mails from the bank senders that the search above did not take: only their subject lines are read, so a new wording shows up here instead of being lost.
+				int looked = 0;
+				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_SENDER_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
+					if (searched.contains(id)) {
+						continue;
+					}
+					if (looked++ >= WealthServiceConstants.GMAIL_UNREAD_LOOK_MAX) {
+						break;
+					}
+					noteUnread(unread, client.subject(app.baseUrl(), access, id));
 				}
 				userDao.saveCheck(userId, box.provider(), OK);
 			} catch (IllegalStateException e) {
@@ -962,7 +978,9 @@ public class GmailServiceImple implements IfGmailService {
 		result.setMapped(imported.getMapped());
 		result.setReview(imported.getReview());
 		result.setBalancesSeen(new ArrayList<>(balances.values()));
+		result.setUnread(unread);
 		Map<String, String> kept = new LinkedHashMap<>();
+		kept.put(KEY_UNREAD, lines(unread));
 		kept.put(KEY_BALANCES, lines(result.getBalancesSeen()));
 		kept.put(KEY_BALANCES_AT, String.valueOf(System.currentTimeMillis()));
 		remember(userId, kept);
@@ -998,6 +1016,20 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 		return true;
+	}
+
+	// A bank mail that was not turned into a transaction, kept as its subject line. One-time-password, statement and sign-in mails are left out (never listed or kept); at most 10, no repeats.
+	private static void noteUnread(List<String> unread, String subject) {
+		if (subject == null || subject.isBlank() || unread.size() >= WealthServiceConstants.GMAIL_UNREAD_SHOWN) {
+			return;
+		}
+		String line = subject.trim();
+		String lower = line.toLowerCase(java.util.Locale.ROOT);
+		if (lower.contains("otp") || lower.contains("one time") || lower.contains("one-time") || lower.contains("password") || lower.contains("statement") || lower.contains("verify")
+				|| unread.contains(line)) {
+			return;
+		}
+		unread.add(line.length() > WealthServiceConstants.GMAIL_UNREAD_LENGTH ? line.substring(0, WealthServiceConstants.GMAIL_UNREAD_LENGTH) : line);
 	}
 
 	// One alert as a bank line for the import: the mail id is its reference. An alert dated more than a day ahead looks fake, and one without the last digits cannot be trusted; the import decides
@@ -1436,6 +1468,7 @@ public class GmailServiceImple implements IfGmailService {
 			dto.setPanSaved(!blank(values.get(KEY_PAN)));
 			dto.setDobSaved(!blank(values.get(KEY_DOB)));
 			dto.setNameSaved(!blank(values.get(KEY_NAME)));
+			dto.setLastUnread(unlines(values.get(KEY_UNREAD)));
 			dto.setLastBalances(unlines(values.get(KEY_BALANCES)));
 			dto.setLastBalancesAt(at(values.get(KEY_BALANCES_AT)));
 			dto.setLastFigures(unlines(values.get(KEY_FIGURES)));

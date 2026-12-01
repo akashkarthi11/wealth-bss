@@ -118,11 +118,29 @@ public class GmailClient {
 
 	// One mail as the parser needs it: who sent it and its text (plain text parts, or the HTML parts with the tags removed).
 	// receivedAt: when the mail arrived (milliseconds since 1970, from Gmail), 0 when unknown.
-	public record Message(String from, String text, long receivedAt) {
+	public record Message(String from, String text, String subject, long receivedAt) {
 
-		public Message(String from, String text) {
-			this(from, text, 0L);
+		public Message(String from, String text, String subject) {
+			this(from, text, subject, 0L);
 		}
+		public Message(String from, String text) {
+			this(from, text, null);
+		}
+	}
+
+	// Only the subject line of a mail (no body is fetched); null when it has none.
+	public String subject(String baseUrl, String accessToken, String id) {
+		if (!MESSAGE_ID.matcher(id).matches()) {
+			throw new IllegalStateException("Not a mail id");
+		}
+		HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + MESSAGES_PATH + "/" + id + "?format=metadata&metadataHeaders=Subject")).timeout(Duration.ofSeconds(SECONDS))
+				.header("Authorization", "Bearer " + accessToken).header("Accept", "application/json").GET().build();
+		for (JsonNode header : send("message", request).path("payload").path("headers")) {
+			if ("Subject".equalsIgnoreCase(header.path("name").asText())) {
+				return header.path("value").asText("");
+			}
+		}
+		return null;
 	}
 
 	// The ids of the mails that match a Gmail search, newest first, at most max.
@@ -148,16 +166,19 @@ public class GmailClient {
 				.header("Authorization", "Bearer " + accessToken).header("Accept", "application/json").GET().build();
 		JsonNode mail = send("message", request);
 		String from = "";
+		String subject = null;
 		for (JsonNode header : mail.path("payload").path("headers")) {
 			if ("From".equalsIgnoreCase(header.path("name").asText())) {
 				from = header.path("value").asText("");
+			} else if ("Subject".equalsIgnoreCase(header.path("name").asText())) {
+				subject = header.path("value").asText("");
 			}
 		}
 		StringBuilder plain = new StringBuilder();
 		StringBuilder html = new StringBuilder();
 		collect(mail.path("payload"), plain, html);
 		String text = plain.length() > 0 ? plain.toString() : html.toString().replaceAll("(?s)<(style|script).*?</\\1>", " ").replaceAll("<[^>]+>", " ");
-		return new Message(from, text.replace("&nbsp;", " ").replace("&amp;", "&").replaceAll("\\s+", " ").trim(), mail.path("internalDate").asLong(0));
+		return new Message(from, text.replace("&nbsp;", " ").replace("&amp;", "&").replaceAll("\\s+", " ").trim(), subject, mail.path("internalDate").asLong(0));
 	}
 
 	// A PDF attached to a mail: its file name and the id to download it with.

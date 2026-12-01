@@ -743,6 +743,24 @@ class GmailServiceImpleTest {
 	}
 
 	@Test
+	void aBankMailThatIsNotRecognisedOrWasNotSearchedIsListedByItsSubjectInsteadOfBeingLost() {
+		connected();
+		when(client.messageIds(eq(API), eq("fresh-access"), org.mockito.ArgumentMatchers.contains("subject:"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2"));
+		when(client.messageIds(eq(API), eq("fresh-access"), org.mockito.ArgumentMatchers.argThat((String q) -> q != null && !q.contains("subject:")), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2", "m7", "m8", "m9"));
+		when(client.message(API, "fresh-access", "m1")).thenReturn(new GmailClient.Message("noreply@slice.bank.in", "₹55 refunded to your slice credit card xx6136", "₹55 refunded to your credit card"));
+		when(client.message(API, "fresh-access", "m2")).thenReturn(new GmailClient.Message("alerts@hdfcbank.bank.in", "Your OTP is 123456 for a transaction", "OTP for your transaction"));
+		when(client.subject(API, "fresh-access", "m7")).thenReturn("₹90 paid from your slice credit card");
+		when(client.subject(API, "fresh-access", "m8")).thenReturn("Your slice statement for November");
+		when(client.subject(API, "fresh-access", "m9")).thenReturn(null);
+
+		GmailFetchResultDto result = service.fetch();
+
+		assertEquals(List.of("₹55 refunded to your credit card", "₹90 paid from your slice credit card"), result.getUnread());
+		assertEquals(result.getUnread(), service.status().getLastUnread(), "kept for the screen");
+		assertEquals(2, result.getSkipped());
+	}
+
+	@Test
 	void readingAlertsSavesEachTransactionOnceForReviewAndShowsAStatedBalanceWithoutSavingIt() {
 		connected();
 		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2", "m3", "m4"));

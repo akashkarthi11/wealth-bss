@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.BrokerHistoryRequestDto;
 import com.wealth.common.model.dto.admin.BrokerHistoryResultDto;
 import com.wealth.common.model.dto.admin.BrokerUserSaveRequestDto;
 import com.wealth.common.model.dto.admin.BrokerUserStatusDto;
@@ -58,9 +59,9 @@ public class BrokerUserServiceController implements IfBrokerUserServiceContract 
 	}
 
 	@Override
-	public ResponseEntity<ApiResponse<BrokerHistoryResultDto, Void>> history() throws KarthiException {
+	public ResponseEntity<ApiResponse<BrokerHistoryResultDto, Void>> history(BrokerHistoryRequestDto request) throws KarthiException {
 		LOGGER.info("Entering broker history");
-		return responseTemplate.apires(brokerService.priceHistoryStart(), BaseError.Success);
+		return responseTemplate.apires(brokerService.priceHistoryStart(request == null ? null : request.getFromDate()), BaseError.Success);
 	}
 
 	@Override

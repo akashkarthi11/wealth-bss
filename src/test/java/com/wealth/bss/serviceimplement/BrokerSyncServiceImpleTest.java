@@ -1023,6 +1023,30 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
+	void aChosenFromDateIsTheFirstDayAskedFor() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(50, "2026-11-27"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-06-02", "100"), candle("2026-11-27", "101"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		history.priceHistoryStart("2026-06-01");
+
+		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 6, 1)), eq(java.time.LocalDate.of(2026, 11, 30)));
+	}
+
+	@Test
+	void aFromDateThatIsNotADateIsInTheFutureOrOlderThanTheLimitIsRefusedBeforeAnythingStarts() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+
+		assertEquals(BaseError.HISTORY_FROM_INVALID, codeOf(() -> history.priceHistoryStart("01/06/2026")));
+		assertEquals(BaseError.HISTORY_FROM_INVALID, codeOf(() -> history.priceHistoryStart("2026-13-45")));
+		assertEquals(BaseError.HISTORY_FROM_INVALID, codeOf(() -> history.priceHistoryStart("2026-11-30")), "today is not a past day yet");
+		assertEquals(BaseError.HISTORY_FROM_INVALID, codeOf(() -> history.priceHistoryStart("2027-01-01")));
+		assertEquals(BaseError.HISTORY_FROM_INVALID, codeOf(() -> history.priceHistoryStart("2020-01-01")));
+		verify(angel, never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
 	void aTopUpThatGetsNothingNewIsNotAFailureButAFirstFetchThatGetsNothingIs() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		oneStockHeld("inst-hal");

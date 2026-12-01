@@ -30,7 +30,12 @@ public interface IfBrokerSyncService {
 	// not a user's: one set for everyone, stored once per share (the closes already stored are kept), so the technical figures can be worked out. It signs in with the admin's own Angel One login
 	// (the tokens come from its holdings, or from Angel One's search for a share it does not hold). Only the days that are missing are asked for; one call a second; a share that fails is counted and
 	// the others go on. When a fetch is already running nothing new starts and its progress is returned. PROVIDER_NOT_FOUND, CREDENTIALS_INCOMPLETE; a sign-in failure shows in the note of the end result.
-	BrokerHistoryResultDto priceHistoryStart();
+	default BrokerHistoryResultDto priceHistoryStart() {
+		return priceHistoryStart(null);
+	}
+
+	// The same, from a chosen first day (yyyy-MM-dd, within the last 1825 days and before today); null or empty keeps the automatic window. HISTORY_FROM_INVALID for any other date.
+	BrokerHistoryResultDto priceHistoryStart(String fromDate);
 
 	// The same start, for the daily stock evidence job: it signs in with this user's own saved login (the admin who owns the Angel One connection) and has no caller check, because the job
 	// is started only from the BSS's own service-key route. PROVIDER_NOT_FOUND, CREDENTIALS_INCOMPLETE as for the button.

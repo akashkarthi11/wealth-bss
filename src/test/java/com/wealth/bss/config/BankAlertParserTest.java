@@ -2,6 +2,7 @@ package com.wealth.bss.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 
@@ -52,6 +53,23 @@ class BankAlertParserTest {
 		assertEquals("2026-11-22", alert.date());
 		assertEquals("SOME PAYEE", alert.party());
 		assertNull(alert.balance());
+	}
+
+	@Test
+	void aSliceCreditCardSpendGivesTheMerchantAndTheCardDigits() {
+		Alert alert = BankAlertParser.parse(SLICE, "Hi TEST, ₹130 spent on your slice credit card xx6136 via UPI. Transaction date 01-Dec-26 To Awfis RRN 221785930629 Best, Team slice Digital safety tips");
+		assertEquals("slice", alert.bank());
+		assertEquals("expense", alert.kind());
+		assertEquals(new BigDecimal("130"), alert.amount());
+		assertEquals("6136", alert.lastDigits());
+		assertEquals("2026-12-01", alert.date());
+		assertEquals("Awfis", alert.party());
+		assertNull(alert.balance());
+	}
+
+	@Test
+	void theSliceMailSearchAlsoTakesCardSpendMails() {
+		assertTrue(com.wealth.bss.constants.WealthServiceConstants.GMAIL_ALERT_QUERY.contains("subject:(debited OR received OR spent)"));
 	}
 
 	@Test

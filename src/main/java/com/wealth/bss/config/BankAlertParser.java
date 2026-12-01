@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-// Reads one bank alert mail (its sender and text) into a transaction. Only the alert wordings below are known (HDFC UPI debit and credit card debit, slice debit,
+// Reads one bank alert mail (its sender and text) into a transaction. Only the alert wordings below are known (HDFC UPI debit and credit card debit, slice debit, slice credit card spend,
 // slice UPI and NEFT credit); anything else is not an alert and gives null. A balance is returned only when the alert itself states it (slice UPI credit: Avl. Bal.).
 public final class BankAlertParser {
 
@@ -28,8 +28,8 @@ public final class BankAlertParser {
 
 	private static final Pattern HDFC_UPI = Pattern.compile("Rs\\.?\\s?" + AMOUNT + " is debited from your account ending (\\d{4}) towards (.+?) on (\\d{2}-\\d{2}-\\d{2})\\b", FLAGS);
 	private static final Pattern HDFC_CARD = Pattern.compile("Rs\\.?\\s?" + AMOUNT + " (?:is|has been) debited from your HDFC Bank Credit Card ending (\\d{4}) towards (.+?) on (\\d{1,2} [A-Za-z]{3}, \\d{4})", FLAGS);
-	private static final Pattern SLICE_DEBIT = Pattern.compile("₹\\s?" + AMOUNT + " debited from your slice account xx(\\d{4}) via \\w+\\.? Transaction date (\\d{2}-[A-Za-z]{3}-\\d{2}) To (.+?) RRN", FLAGS);
-	private static final Pattern SLICE_UPI_CREDIT = Pattern.compile("received ₹\\s?" + AMOUNT + " via UPI in your slice bank account xx(\\d{4})\\. Avl\\. Bal\\. ₹\\s?" + AMOUNT
+	private static final Pattern SLICE_DEBIT = Pattern.compile("₹\\s?" + AMOUNT + " (?:debited from|spent on) your slice (?:bank account|account|a/c|credit card) xx(\\d{4}) via \\w+\\.? Transaction date (\\d{2}-[A-Za-z]{3}-\\d{2}) To (.+?) RRN", FLAGS);
+	private static final Pattern SLICE_UPI_CREDIT =Pattern.compile("received ₹\\s?" + AMOUNT + " via UPI in your slice bank account xx(\\d{4})\\. Avl\\. Bal\\. ₹\\s?" + AMOUNT
 			+ " Transaction date (\\d{2}-[A-Za-z]{3}-\\d{2}) From (.+?) RRN", FLAGS);
 	private static final Pattern SLICE_NEFT_CREDIT = Pattern.compile("received ₹\\s?" + AMOUNT + " via NEFT in your slice bank a/c xx(\\d{4})!? Transaction Date (\\d{2}-[A-Za-z]{3}-\\d{2}) Sender Name (.+?) NEFT Ref", FLAGS);
 

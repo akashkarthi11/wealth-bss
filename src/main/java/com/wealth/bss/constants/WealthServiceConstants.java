@@ -489,8 +489,13 @@ public final class WealthServiceConstants {
 	public static final String GMAIL_REVIEW = "/review";
 	// Only the transaction alerts are searched (never OTP or service mails), from the last {days} days (set in Connections > Common), at most 100 a read. A mail is read once: its id is the transaction's external_ref.
 	public static final String GMAIL_ALERT_QUERY = "((from:alerts@hdfcbank.bank.in subject:(debited OR \"UPI txn\" OR \"payment was made\")) "
-			+ "OR (from:noreply@slice.bank.in subject:(debited OR received))) newer_than:{days}d";
+			+ "OR (from:noreply@slice.bank.in subject:(debited OR received OR spent))) newer_than:{days}d";
 	public static final int GMAIL_FETCH_MAX = 100;
+	// Every mail from the two bank senders (any subject), used only to list the subject lines of the ones the alert search did not take: at most 20 looked at, 10 shown, 120 characters each.
+	public static final String GMAIL_SENDER_QUERY = "(from:alerts@hdfcbank.bank.in OR from:noreply@slice.bank.in) newer_than:{days}d";
+	public static final int GMAIL_UNREAD_LOOK_MAX = 20;
+	public static final int GMAIL_UNREAD_SHOWN = 10;
+	public static final int GMAIL_UNREAD_LENGTH = 120;
 	public static final String GMAIL_REF_PREFIX = "gmail:";
 	public static final String GMAIL_CATEGORY = "Bank alert";
 	public static final String GMAIL_ACCEPT = "accept";
