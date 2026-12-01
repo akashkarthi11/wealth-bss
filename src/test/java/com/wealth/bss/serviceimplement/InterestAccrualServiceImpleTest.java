@@ -106,6 +106,8 @@ class InterestAccrualServiceImpleTest {
 		verify(dao).saveEntries(eq("cron"), eq(USER), entries.capture(), eq("amount"));
 		assertEquals(3, entries.getValue().size());
 		assertEquals("interest-day:my-" + ACCOUNT + ":hdfc-savings:2026-11-28", entries.getValue().get(0).getExternalRef());
+		// the bank credits a day's interest the day after, so the entry is dated then
+		assertEquals("2026-11-29", entries.getValue().get(0).getOccurredOn());
 		assertEquals(ACCOUNT, entries.getValue().get(0).getAccountId());
 		verify(dao).settleRecordMode("cron", USER, "my-" + ACCOUNT, "hdfc-savings", List.of("2026-10", "2026-11"), true);
 	}
@@ -124,7 +126,7 @@ class InterestAccrualServiceImpleTest {
 		verify(dao).saveEntries(eq("cron"), eq(USER), entries.capture(), eq("month"));
 		assertEquals(new BigDecimal("53.42"), entries.getValue().get(0).getAmount());
 		assertEquals("interest-month:my-" + ACCOUNT + ":2026-11", entries.getValue().get(0).getExternalRef());
-		assertEquals("2026-11-30", entries.getValue().get(0).getOccurredOn());
+		assertEquals("2026-12-01", entries.getValue().get(0).getOccurredOn());
 		verify(dao).settleRecordMode("cron", USER, "my-" + ACCOUNT, "hdfc-savings", List.of("2026-10", "2026-11"), false);
 	}
 

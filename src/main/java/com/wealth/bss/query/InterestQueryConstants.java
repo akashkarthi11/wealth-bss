@@ -78,6 +78,11 @@ public final class InterestQueryConstants {
 	public static final String FIND_DAILY = "SELECT TO_CHAR(G.ACCRUAL_DATE, " + DAY + ") AS DAY, CAST(A.ID AS TEXT) AS ACCOUNT_ID, SUM(G.INTEREST_AMOUNT) AS AMOUNT FROM " + LEDGER + " G JOIN " + ACCOUNTS
 			+ " A ON A.ACCOUNT_KEY = G.ACCOUNT_KEY AND A.USER_ID = G.USER_ID WHERE G.USER_ID = CAST(? AS UUID) AND G.ACCRUAL_DATE >= CAST(? AS DATE) GROUP BY G.ACCRUAL_DATE, A.ID ORDER BY G.ACCRUAL_DATE, A.ID";
 
+	// The net move of a bank account's other transactions by day from a day on (income adds, money out subtracts; interest entries, duplicates and dismissed ones left out): the balance the interest is worked out on.
+	public static final String FIND_DAY_MOVES = "SELECT TO_CHAR(T.OCCURRED_ON, " + DAY + ") AS DAY, SUM(CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT WHEN 'investment' THEN -T.AMOUNT "
+			+ "WHEN 'liability' THEN -T.AMOUNT ELSE 0 END) AS AMOUNT FROM " + TRANSACTIONS + " T WHERE T.USER_ID = CAST(? AS UUID) AND T.ACCOUNT_ID = CAST(? AS UUID) AND T.DUPLICATE_OF IS NULL "
+			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Interest' AND T.OCCURRED_ON >= CAST(? AS DATE) GROUP BY T.OCCURRED_ON ORDER BY T.OCCURRED_ON";
+
 	public static final String FIND_USERS_WITH_LINKS = "SELECT DISTINCT CAST(A.USER_ID AS TEXT) FROM " + LINKS + " L JOIN " + ACCOUNTS + " A ON A.ID = L.ACCOUNT_ID WHERE A.STATUS = 'active'";
 
 	public static final String FIND_PAYOUT_ACCOUNT = "SELECT CAST(ID AS TEXT) FROM " + ACCOUNTS + " WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID) AND STATUS = 'active' AND SUBTYPE_CODE IN ('savings', 'current')";

@@ -54,6 +54,9 @@ public interface IfWealthInterestDao {
 	// The ledger summed per day and account from a day (YYYY-MM-DD) on, oldest first: the data of the Interest by day chart and list.
 	List<WealthInterestDayEntity> findDays(String userId, String fromDay);
 
+	// The net move of the account's other transactions per day from a day (YYYY-MM-DD) on, oldest first (WealthInterestDayEntity.accountId is empty).
+	List<WealthInterestDayEntity> findDayMoves(String userId, String accountId, String fromDay);
+
 	List<String> findUserIdsWithLinks();
 
 	// True when the account is the user's own active savings or current account (a deposit's payout can go there).

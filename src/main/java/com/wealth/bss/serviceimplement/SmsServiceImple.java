@@ -22,6 +22,7 @@ import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
@@ -153,6 +154,7 @@ public class SmsServiceImple implements IfSmsService {
 			if (line == null) {
 				result.setSkipped(result.getSkipped() + 1);
 			} else {
+				placeOnCard(line, device.getUserId());
 				lines.add(line);
 			}
 		}
@@ -415,10 +417,28 @@ public class SmsServiceImple implements IfSmsService {
 		line.setCategory(WealthServiceConstants.SMS_CATEGORY);
 		line.setKind(alert.kind());
 		line.setAmount(alert.amount());
-		line.setDebit(!BankAlertParser.INCOME.equals(alert.kind()));
+		line.setDebit(BankAlertParser.EXPENSE.equals(alert.kind()));
 		line.setSure(alert.sure());
 		line.setSuspicious(LocalDate.parse(alert.date()).isAfter(today.plusDays(1)));
 		return line;
+	}
+
+	// A card repayment SMS has no card digits: it goes to the owner's one active credit card of that bank. With none or several it is held for review instead.
+	private void placeOnCard(BankLineDto line, String userId) {
+		boolean noDigits = line.getAccountDigits() == null || line.getAccountDigits().isBlank();
+		if (!SmsAlertParser.TRANSFER.equals(line.getKind()) || !noDigits) {
+			return;
+		}
+		PaginationDto owner = new PaginationDto();
+		owner.setUserId(userId);
+		List<String> cards = accountDao.findByUser(owner).stream().filter(account -> WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus())
+				&& WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(account.getSubtypeCode()) && account.getBankName() != null && account.getBankName().trim().equalsIgnoreCase(line.getBank()))
+				.map(WealthAccountEntity::getId).toList();
+		if (cards.size() == 1) {
+			line.setAccountId(cards.get(0));
+		} else {
+			line.setSure(false);
+		}
 	}
 
 	private static String digest(String text) {

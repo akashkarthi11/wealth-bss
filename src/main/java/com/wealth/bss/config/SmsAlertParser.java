@@ -14,6 +14,8 @@ import java.util.regex.Pattern;
 // detail (no last digits, no date in the text, both debit and credit words, no payee) comes back with sure = false, so the import sends it to review instead of saving it at once.
 public final class SmsAlertParser {
 
+	public static final String TRANSFER = "transfer";
+
 	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure) {
 	}
 
@@ -23,6 +25,8 @@ public final class SmsAlertParser {
 	private static final Pattern NOT_A_TRANSACTION = Pattern.compile("\\botp\\b|one[- ]time|verification|will be debited|has been requested|requested|e-?mandate|auto-?pay|reminder|payment due|is due|due (?:on|by|date)",
 			Pattern.CASE_INSENSITIVE);
 	private static final Pattern AMOUNT = Pattern.compile("(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", Pattern.CASE_INSENSITIVE);
+	// A card bill paid: "Repayment of Rs.20,000 received for the slice credit card". It is a transfer into the card, not income.
+	private static final Pattern CARD_REPAYMENT = Pattern.compile("\\brepayment\\b.{0,60}\\bcard\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern CREDIT = Pattern.compile("credited|received|deposited|refund", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DEBIT = Pattern.compile("debited|spent|\\bsent\\b|withdrawn|\\bpaid\\b|purchase", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DIGITS = Pattern.compile("(?:a/c|acct|account|card)(?:\\s*(?:no\\.?|number))?(?:\\s*ending(?:\\s*(?:with|in))?)?\\s*[:\\-]?\\s*(?:[xX*•]*)(\\d{4})\\b", Pattern.CASE_INSENSITIVE);
@@ -70,6 +74,11 @@ public final class SmsAlertParser {
 		BigDecimal value = money(amount.group(1));
 		if (value == null || value.signum() <= 0) {
 			return null;
+		}
+		if (credit && !debit && CARD_REPAYMENT.matcher(body).find()) {
+			Matcher card = DIGITS.matcher(body);
+			String day = dayIn(body, received);
+			return new Alert(bank, TRANSFER, value, card.find() ? card.group(1) : "", day == null ? received.toString() : day, "Card repayment", true);
 		}
 		boolean both = credit && debit;
 		boolean income = credit && (!debit || indexOf(CREDIT, body) < indexOf(DEBIT, body));

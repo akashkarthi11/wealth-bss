@@ -337,6 +337,58 @@ class SmsServiceTest {
 		assertFalse(line.isSuspicious());
 	}
 
+	private static WealthAccountEntity card(String id, String bank) {
+		WealthAccountEntity entity = account(bank, "active");
+		entity.setId(id);
+		entity.setSubtypeCode("credit_card");
+		return entity;
+	}
+
+	@Test
+	void aSliceCardRepaymentSmsIsAnAccountedTransferAndTheDepositKeepsItsBankAccountDigits() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(any())).thenReturn(device());
+		when(accounts.findByUser(any())).thenReturn(new ArrayList<>(List.of(card("card-1", "Slice"), account("Slice", "active"))));
+		when(importer.importLines(anyString(), any())).thenReturn(new BankImportResultDto());
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+		service.push(push(TOKEN, message("JD-SLCBNK-T", "Repayment of Rs.20,000 received for the slice credit card. The amount has been credited to your card account - slice", at),
+				message("JD-SLCBNK-T", "Rs. 5,000 received in slice A/c xx3731 on 03-Nov-26 from RAGUNATHAN R via UPI (Ref ID: 630763471738). Avl. Bal. Rs. 49,407.99 - slice", at)));
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<BankLineDto>> lines = ArgumentCaptor.forClass(List.class);
+		verify(importer).importLines(eq("alert"), lines.capture());
+		BankLineDto repayment = lines.getValue().get(0);
+		assertEquals("transfer", repayment.getKind());
+		assertEquals("card-1", repayment.getAccountId());
+		assertFalse(repayment.isDebit(), "money comes into the card");
+		assertTrue(repayment.isSure());
+		BankLineDto deposit = lines.getValue().get(1);
+		assertEquals("income", deposit.getKind());
+		assertEquals("3731", deposit.getAccountDigits());
+		assertEquals("RAGUNATHAN R", deposit.getDescription());
+		assertFalse(deposit.isDebit());
+		assertTrue(deposit.isSure());
+	}
+
+	@Test
+	void aCardRepaymentWithNoOrSeveralCardsOfTheBankIsHeldForReview() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(any())).thenReturn(device());
+		when(importer.importLines(anyString(), any())).thenReturn(new BankImportResultDto());
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+		String text = "Repayment of Rs.20,000 received for the slice credit card. The amount has been credited to your card account - slice";
+		when(accounts.findByUser(any())).thenReturn(new ArrayList<>(List.of(card("card-1", "Slice"), card("card-2", "Slice"))));
+		service.push(push(TOKEN, message("JD-SLCBNK-T", text, at)));
+		when(accounts.findByUser(any())).thenReturn(new ArrayList<>(List.of(card("card-3", "HDFC"))));
+		service.push(push(TOKEN, message("JD-SLCBNK-T", text, at + 1000)));
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<BankLineDto>> lines = ArgumentCaptor.forClass(List.class);
+		verify(importer, org.mockito.Mockito.times(2)).importLines(anyString(), lines.capture());
+		for (List<BankLineDto> sent : lines.getAllValues()) {
+			assertNull(sent.get(0).getAccountId());
+			assertFalse(sent.get(0).isSure());
+		}
+	}
+
 	@Test
 	void theSameSmsSentTwiceHasTheSameReference() {
 		RequestHeaderUtil.setUserId(null);

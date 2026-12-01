@@ -113,6 +113,11 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 	}
 
 	@Override
+	public List<WealthInterestDayEntity> findDayMoves(String userId, String accountId, String fromDay) {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_DAY_MOVES, new BeanPropertyRowMapper<>(WealthInterestDayEntity.class), userId, accountId, fromDay);
+	}
+
+	@Override
 	public List<String> findUserIdsWithLinks() {
 		return jdbcTemplate.queryForList(InterestQueryConstants.FIND_USERS_WITH_LINKS, String.class);
 	}

@@ -111,7 +111,12 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 		Credit fdCredit = fdPaid && !InterestEngine.PAYOUT_CUMULATIVE.equals(terms.payout()) && InterestEngine.FREQ_MONTHS.containsKey(terms.payout())
 				? new Credit(InterestEngine.FREQ_MONTHS.get(terms.payout()), terms.bookedOn(), terms.maturityOn() == null ? null : terms.maturityOn().minusDays(1)) : null;
 		int maxAge = l.getBalanceMaxAgeDays() != null && l.getBalanceMaxAgeDays() > 0 ? l.getBalanceMaxAgeDays() : InterestEngine.STALE_PRINCIPAL_DAYS;
-		Plan plan = InterestEngine.plan(new Input(kind, balances, rates, terms, ledger, through, dailyCredit, credit != null ? credit : fdCredit, maxAge));
+		// A bank account is worked out on its balance as it stands: the saved one plus the transactions since (interest entries are left out, the engine adds the interest itself).
+		TreeMap<LocalDate, BigDecimal> moves = new TreeMap<>();
+		if (!fd) {
+			interestDao.findDayMoves(userId, l.getAccountId(), through.minusDays(InterestEngine.MAX_CATCH_UP_DAYS + 5L).toString()).forEach(m -> moves.put(LocalDate.parse(m.getDay()), m.getAmount()));
+		}
+		Plan plan = InterestEngine.plan(new Input(kind, balances, rates, terms, ledger, through, dailyCredit, credit != null ? credit : fdCredit, maxAge, moves));
 		BigDecimal total = plan.rows().stream().map(Row::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
 		int written = 0;
 		if (write) {
@@ -131,6 +136,8 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 				if (byDay) {
 					dayEntries(userId, l, plan.dayTotals(), through);
 				} else {
+					// last month too: its entry moves to the day after its last interest day, so a late month still counts
+					monthEntry(userId, l, through.withDayOfMonth(1).minusDays(1));
 					monthEntry(userId, l, through);
 				}
 			});
@@ -180,6 +187,8 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 		if (day == null) {
 			return;
 		}
+		// the bank credits a day's interest the day after, so it moves the balance shown from then on (rules 13)
+		day = LocalDate.parse(day).plusDays(1).toString();
 		String label = Month.of(through.getMonthValue()).getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + through.getYear();
 		String text = l.getAccountName() + " interest" + DOT + label + " to date (app: " + (statement == null ? "" : "statement to " + statement.getPeriodEnd().substring(8) + " + ") + "nightly accrual)";
 		interestDao.saveEntries(WealthServiceConstants.ACTOR_CRON, userId,
@@ -193,7 +202,7 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 		for (Map.Entry<LocalDate, BigDecimal> e : dayTotals.subMap(from, true, through, true).entrySet()) {
 			BigDecimal amount = InterestEngine.round2(e.getValue());
 			if (amount.signum() > 0) {
-				entries.add(entry(l.getAccountId(), amount, e.getKey().toString(), l.getAccountName() + " interest" + DOT + e.getKey() + " (app: nightly accrual)",
+				entries.add(entry(l.getAccountId(), amount, e.getKey().plusDays(1).toString(), l.getAccountName() + " interest" + DOT + e.getKey() + " (app: nightly accrual)",
 						WealthServiceConstants.INTEREST_REF_DAY + l.getProductKey() + ":" + l.getAccountKey() + ":" + e.getKey()));
 			}
 		}

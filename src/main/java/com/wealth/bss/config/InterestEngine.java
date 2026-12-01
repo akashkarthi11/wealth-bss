@@ -76,7 +76,12 @@ public final class InterestEngine {
 	public record Estimate(BigDecimal balance, Instant asOf, BigDecimal credited, String note) {
 	}
 
-	public record Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays) {
+	// moves: the net move of the account's other transactions by day (income adds, money out subtracts; interest entries left out), so the interest is worked out on the balance as it stands, not the older saved one
+	public record Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays, Map<LocalDate, BigDecimal> moves) {
+
+		public Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays) {
+			this(kind, balances, rates, terms, ledger, through, dailyCredit, credit, maxAgeDays, Map.of());
+		}
 	}
 
 	public record Plan(String status, List<Row> rows, List<Skip> skipped, LocalDate last, int corrections, TreeMap<LocalDate, BigDecimal> dayTotals, TreeMap<LocalDate, BigDecimal> creditTotals) {
@@ -179,17 +184,25 @@ public final class InterestEngine {
 	}
 
 	// The newest base balance before the end of `day`, no older than maxAgeDays before it. Returns {principal, asOf} or {problem}.
-	private static Object[] savingsPrincipal(List<Balance> balances, LocalDate day, int maxAgeDays) {
+	private static Object[] savingsPrincipal(List<Balance> balances, LocalDate day, int maxAgeDays, Map<LocalDate, BigDecimal> moves) {
 		Instant end = startOfIstDay(day).plus(1, ChronoUnit.DAYS);
 		Instant oldest = startOfIstDay(day).minus(maxAgeDays, ChronoUnit.DAYS);
 		Balance base = balances.stream().filter(b -> isBase(b) && b.asOf().isBefore(end)).max(Comparator.comparing(Balance::asOf)).orElse(null);
 		if (base == null) {
-			return new Object[] { null, null, "no verified balance" };
+			return new Object[] { null, null, "no verified balance", null };
 		}
 		if (base.asOf().isBefore(oldest)) {
-			return new Object[] { null, null, "stale balance" };
+			return new Object[] { null, null, "stale balance", null };
 		}
-		return new Object[] { base.balance(), base.asOf(), null };
+		// the closing balance of the day: the saved balance plus what moved after its day, through this day
+		LocalDate baseDay = istDay(base.asOf());
+		BigDecimal moved = BigDecimal.ZERO;
+		for (Map.Entry<LocalDate, BigDecimal> e : moves.entrySet()) {
+			if (e.getKey().isAfter(baseDay) && !e.getKey().isAfter(day)) {
+				moved = moved.add(e.getValue());
+			}
+		}
+		return new Object[] { base.balance().add(moved), base.asOf(), null, moved };
 	}
 
 	// Daily-credited products: the balance after day `through` = the latest base balance + the interest credited each day from its IST date through `through`.
@@ -334,13 +347,13 @@ public final class InterestEngine {
 			principal = fdPrincipal(in.terms(), day, rate.annualRate());
 			basis = "FD " + in.terms().payout() + (in.terms().compounding() != null ? "/" + in.terms().compounding() : "") + " principal from terms";
 		} else {
-			Object[] p = savingsPrincipal(in.balances(), day, in.maxAgeDays());
+			Object[] p = savingsPrincipal(in.balances(), day, in.maxAgeDays(), in.moves());
 			if (p[2] != null) {
 				return new Computed((String) p[2], null, null, 0, null, null);
 			}
 			principal = (BigDecimal) p[0];
 			Instant asOf = (Instant) p[1];
-			basis = "verified balance as of " + asOf;
+			basis = "verified balance as of " + asOf + (((BigDecimal) p[3]).signum() != 0 ? " + Rs " + ((BigDecimal) p[3]).toPlainString() + " of transactions since" : "");
 			LocalDate from = istDay(asOf);
 			if (in.dailyCredit()) {
 				BigDecimal credited = BigDecimal.ZERO;

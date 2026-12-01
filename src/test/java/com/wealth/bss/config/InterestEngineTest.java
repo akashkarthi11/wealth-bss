@@ -206,4 +206,21 @@ class InterestEngineTest {
 	private static BigDecimal round2(BigDecimal value) {
 		return InterestEngine.round2(value);
 	}
+
+	@Test
+	void theInterestIsWorkedOutOnTheBalanceAsItStandsAfterLaterTransactions() {
+		Map<LocalDate, BigDecimal> moves = Map.of(D1.plusDays(1), new BigDecimal("-19974"));
+		Input in = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "29825")), List.of(RATE), null, List.of(), D1.plusDays(2), false, null, 60, moves);
+		Plan plan = InterestEngine.plan(in);
+		assertEquals(3, plan.rows().size());
+		// the balance day itself and the day before the repayment keep the saved balance
+		assertEquals(new BigDecimal("29825"), plan.rows().get(0).principal());
+		// from the repayment day on the principal is 29825 - 19974 = 9851
+		assertEquals(new BigDecimal("9851"), plan.rows().get(1).principal());
+		assertEquals(new BigDecimal("9851"), plan.rows().get(2).principal());
+		assertEquals(new BigDecimal("1.75428767"), plan.rows().get(1).amount());
+		// a move dated on or before the balance day is already inside the saved balance
+		Input before = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "29825")), List.of(RATE), null, List.of(), D1, false, null, 60, Map.of(D1, new BigDecimal("-5")));
+		assertEquals(new BigDecimal("29825"), InterestEngine.plan(before).rows().get(0).principal());
+	}
 }

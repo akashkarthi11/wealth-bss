@@ -16,6 +16,42 @@ class SmsAlertParserTest {
 
 	private static final LocalDate DAY = LocalDate.of(2026, 11, 28);
 
+	private static final String SLICE_DEPOSIT = "Rs. 5,000 received in slice A/c xx3731 on 03-Nov-26 from RAGUNATHAN R via UPI (Ref ID: 630763471738). Avl. Bal. Rs. 49,407.99 - slice";
+	private static final String SLICE_REPAYMENT = "Repayment of Rs.20,000 received for the slice credit card. The amount has been credited to your card account - slice";
+
+	@Test
+	void aSliceDepositToTheBankAccountIsIncomeAndSure() {
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", SLICE_DEPOSIT, DAY);
+		assertNotNull(alert);
+		assertEquals("slice", alert.bank());
+		assertEquals(BankAlertParser.INCOME, alert.kind());
+		assertEquals(new BigDecimal("5000"), alert.amount());
+		assertEquals("3731", alert.lastDigits());
+		assertEquals("2026-11-03", alert.date());
+		assertEquals("RAGUNATHAN R", alert.party());
+		assertTrue(alert.sure());
+	}
+
+	@Test
+	void aSliceCardRepaymentIsATransferIntoTheCardNotIncome() {
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", SLICE_REPAYMENT, DAY);
+		assertNotNull(alert);
+		assertEquals("slice", alert.bank());
+		assertEquals(SmsAlertParser.TRANSFER, alert.kind());
+		assertEquals(new BigDecimal("20000"), alert.amount());
+		assertEquals("", alert.lastDigits());
+		assertEquals("2026-11-28", alert.date());
+		assertEquals("Card repayment", alert.party());
+		assertTrue(alert.sure());
+	}
+
+	@Test
+	void aRepaymentThatIsDebitedIsNotReadAsACardRepaymentTransfer() {
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", "Rs.5,000 debited from slice A/c xx3731 for repayment of credit card on 03-Nov-26 to slice card", DAY);
+		assertNotNull(alert);
+		assertEquals(BankAlertParser.EXPENSE, alert.kind());
+	}
+
 	@Test
 	void upiDebitIsReadAndSure() {
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("VM-HDFCBK-S", "Sent Rs.250.00\nFrom HDFC Bank A/c *1234\nTo SWIGGY\nOn 28/11/26\nRef 633245678901\nNot You? Call 18002586161", DAY);
