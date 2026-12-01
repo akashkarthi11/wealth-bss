@@ -23,9 +23,9 @@ public final class BillQueryConstants {
 
 	public static final String FIND_SUBSCRIPTION = SUBSCRIPTION_SELECT + " AND S.ID = CAST(? AS UUID)";
 
-	// the same provider key for the same user is one subscription: no row comes back for a name already there
+	// one subscription per provider key and per mandate key for a user (the table has both rules): no row comes back for a name already there
 	public static final String INSERT_SUBSCRIPTION = "INSERT INTO " + SUBSCRIPTIONS + " (USER_ID, PROVIDER_KEY, PROVIDER_NAME, MANDATE_KEY, AMOUNT, AMOUNT_TYPE, FREQUENCY, SOURCE_ACCOUNT_ID, STATUS, NEXT_DUE_DATE) "
-			+ "VALUES (CAST(? AS UUID), ?, ?, 'manual', ?, 'fixed', ?, CAST(? AS UUID), 'active', CAST(? AS DATE)) ON CONFLICT (USER_ID, PROVIDER_KEY, MANDATE_KEY) DO NOTHING RETURNING CAST(ID AS TEXT)";
+			+ "VALUES (CAST(? AS UUID), ?, ?, ?, ?, 'fixed', ?, CAST(? AS UUID), 'active', CAST(? AS DATE)) ON CONFLICT DO NOTHING RETURNING CAST(ID AS TEXT)";
 
 	public static final String UPDATE_SUBSCRIPTION = "UPDATE " + SUBSCRIPTIONS + " SET PROVIDER_NAME = ?, AMOUNT = ?, FREQUENCY = ?, SOURCE_ACCOUNT_ID = CAST(? AS UUID), NEXT_DUE_DATE = CAST(? AS DATE), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID)";

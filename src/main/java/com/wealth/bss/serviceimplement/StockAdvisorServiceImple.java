@@ -3,6 +3,7 @@ package com.wealth.bss.serviceimplement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +60,8 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private final Set<String> driving = ConcurrentHashMap.newKeySet();
 	// The symbols queued by Run all that have not finished yet.
 	private final Set<String> waiting = ConcurrentHashMap.newKeySet();
+	// How many times this server has taken up each stalled run again.
+	private final Map<String, Integer> resumes = new ConcurrentHashMap<>();
 
 	@Autowired
 	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
@@ -203,6 +206,38 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			LOGGER.warn("The news research could not finish: " + failure.getCode());
 		}
 		return stored;
+	}
+
+	// A run that is queued or running in the database but that nobody has moved for a few minutes has lost its driver: it is put back on the worker, one after another like any other run. The agent
+	// saves each step once, so a run that is driven twice by mistake is still safe. A run this server has already taken up three times is left for a press on Run.
+	@Override
+	public int resumeStalledRuns() {
+		List<WealthAdvisorStockEntity> stalled = advisorDao.findStalledRuns(WealthServiceConstants.ADVISOR_STALLED_MINUTES);
+		if (stalled.isEmpty()) {
+			return 0;
+		}
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return 0;
+		}
+		String base = connection.get()[0];
+		String key = connection.get()[1];
+		int resumed = 0;
+		for (WealthAdvisorStockEntity row : stalled) {
+			String runId = row.getRunId();
+			if (runId == null || !UUID.matcher(runId).matches() || driving.contains(runId) || waiting.contains(row.getSymbol())) {
+				continue;
+			}
+			if (resumes.merge(runId, 1, Integer::sum) > WealthServiceConstants.ADVISOR_MAX_RESUMES) {
+				continue;
+			}
+			if (driving.add(runId)) {
+				LOGGER.info("A stalled Stock Advisor run is continued from step " + row.getStep() + ": " + row.getSymbol());
+				worker.execute(() -> drive(runId, base, key));
+				resumed++;
+			}
+		}
+		return resumed;
 	}
 
 	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.

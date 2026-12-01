@@ -416,6 +416,21 @@ public final class WealthServiceConstants {
 	public static final String INDSTOCKS_BASE = "/wealth-service/api/v1/indstocks";
 	public static final String INDSTOCKS_PROBE_PATH = "/portfolio/holdings";
 	public static final int INDSTOCKS_TOKEN_MAX = 500;
+
+	// Zerodha (Kite Connect): the user's own connection, the paths called at Zerodha, its demat account and where the user signs in.
+	public static final String ZERODHA = "zerodha";
+	public static final String ZERODHA_BASE = "/wealth-service/api/v1/zerodha";
+	public static final String ZERODHA_SESSION = "/session";
+	public static final String ZERODHA_SESSION_PATH = "/session/token";
+	public static final String ZERODHA_HOLDINGS_PATH = "/portfolio/holdings";
+	public static final String ZERODHA_MARGINS_PATH = "/user/margins";
+	public static final String ZERODHA_LOGIN_URL = "https://kite.zerodha.com/connect/login?v=3&api_key=";
+	public static final String ZERODHA_ACCOUNT_KEY = "zerodha-demat";
+	public static final String ZERODHA_BANK_NAME = "Zerodha";
+	public static final String ZERODHA_CASH_NOTE = "Zerodha funds: available cash";
+	public static final int ZERODHA_TOKEN_MAX = 100;
+	// Zerodha ends every sign-in at this hour (India time) the next morning.
+	public static final int ZERODHA_SESSION_END_HOUR = 6;
 	public static final String PROFILE_SAVE = "/profile/save";
 	public static final String PASSWORD_CHANGE = "/password/change";
 	public static final int PROFILE_NAME_MAX = 60;
@@ -521,13 +536,19 @@ public final class WealthServiceConstants {
 	public static final int ADVISOR_STEPS = 27;
 	public static final int ADVISOR_MAX_FAILURES = 8;
 	public static final long ADVISOR_MAX_MILLIS = 30L * 60L * 1000L;
+	// A run nobody has moved for this many minutes has lost its driver (this server restarted); one server takes the same run up again this many times at most.
+	public static final int ADVISOR_STALLED_MINUTES = 3;
+	public static final int ADVISOR_MAX_RESUMES = 3;
 	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
 	public static final int TECHNICAL_MIN_CLOSES = 50;
 	public static final int TECHNICAL_MAX_AGE_DAYS = 7;
 	public static final int ANNOUNCEMENT_FIRST_DAYS = 90;
 	public static final String BROKER_HISTORY = "/history";
 	public static final String BROKER_HISTORY_STATUS = "/history-status";
-	public static final int BROKER_HISTORY_DAYS = 420;
+	// About five years of daily closes (Angel One gives up to 2000 days of daily candles in one call).
+	public static final int BROKER_HISTORY_DAYS = 1825;
+	// A stock whose first stored close is more than this many days after the start of the window is asked once for its older days.
+	public static final int BROKER_HISTORY_BACKFILL_GAP_DAYS = 14;
 	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
 	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
 	public static final int BROKER_HISTORY_MIN_DAYS = 200;

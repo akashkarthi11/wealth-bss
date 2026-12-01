@@ -30,4 +30,8 @@ public interface IfStockAdvisorService {
 
 	// The job's 3 hourly call: the agent researches the news of every held stock and saves the fresh headlines as unverified evidence. Returns how many headlines were stored; -1 when the agent is not set up.
 	int researchHeldStocks();
+
+	// The tick's call, with no signed-in user: a run whose driver stopped (this server restarted in the middle of it) is driven again from its saved step. Returns how many were taken up; 0 when the
+	// agent is not set up or nothing has stalled.
+	int resumeStalledRuns();
 }

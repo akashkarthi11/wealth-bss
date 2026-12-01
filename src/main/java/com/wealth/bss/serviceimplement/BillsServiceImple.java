@@ -17,9 +17,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
 import com.wealth.bss.common.model.dao.IfWealthBillDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthBillCandidateEntity;
 import com.wealth.bss.common.model.entity.WealthBillOccurrenceEntity;
@@ -53,14 +55,16 @@ public class BillsServiceImple implements IfBillsService {
 	private final IfWealthBillDao billDao;
 	private final IfWealthAccountDao accountDao;
 	private final IfWealthTransactionDao transactionDao;
+	private final IfWealthAccountBalanceDao balanceDao;
 	private final Clock clock;
 
 	@Autowired
-	public BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao) {
-		this(billDao, accountDao, transactionDao, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
+	public BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao) {
+		this(billDao, accountDao, transactionDao, balanceDao, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
 	}
 
-	BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, Clock clock) {
+	BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao, Clock clock) {
+		this.balanceDao = balanceDao;
 		this.billDao = billDao;
 		this.accountDao = accountDao;
 		this.transactionDao = transactionDao;
@@ -81,10 +85,14 @@ public class BillsServiceImple implements IfBillsService {
 		for (WealthSubscriptionEntity subscription : billDao.findSubscriptions(userId)) {
 			subscriptions.put(subscription.getId(), subscription);
 		}
-		makeWaitingPayments(userId, today, last, accounts, subscriptions);
+		Map<String, BigDecimal> owed = owedBy(userId);
+		makeWaitingPayments(userId, today, last, accounts, subscriptions, owed);
 		AlertsDto result = new AlertsDto();
 		result.setWindowDays(WealthServiceConstants.BILL_ALERT_DAYS);
 		for (WealthBillOccurrenceEntity waiting : billDao.findOpenOccurrences(userId, last.toString())) {
+			if (WealthServiceConstants.BILL_KIND_CARD.equals(waiting.getKind()) && !owes(accounts.get(waiting.getAccountId()), owed)) {
+				continue;
+			}
 			List<WealthBillCandidateEntity> found = candidatesOf(userId, waiting, today, accounts, subscriptions);
 			if (found.size() == 1 && link(userId, waiting, found.get(0).getTransactionId(), found.get(0).getAmount(), subscriptions)) {
 				result.setLinked(result.getLinked() + 1);
@@ -125,7 +133,7 @@ public class BillsServiceImple implements IfBillsService {
 	}
 
 	// The cards and loans with a payment due day, and the subscriptions with a next date and an amount, whose date is within the window: one waiting payment each (already there is fine).
-	private void makeWaitingPayments(String userId, LocalDate today, LocalDate last, Map<String, WealthAccountEntity> accounts, Map<String, WealthSubscriptionEntity> subscriptions) {
+	private void makeWaitingPayments(String userId, LocalDate today, LocalDate last, Map<String, WealthAccountEntity> accounts, Map<String, WealthSubscriptionEntity> subscriptions, Map<String, BigDecimal> owed) {
 		Map<String, String> categories = new HashMap<>();
 		accountDao.findAllSubtypes().forEach(subtype -> categories.put(subtype.getCode(), subtype.getCategory()));
 		for (WealthAccountEntity account : accounts.values()) {
@@ -133,21 +141,22 @@ public class BillsServiceImple implements IfBillsService {
 				continue;
 			}
 			String due = AccountsServiceImple.nextOccurrence(account.getDueDay(), today);
-			if (due != null && !LocalDate.parse(due).isAfter(last)) {
+			if (due != null && !LocalDate.parse(due).isAfter(last) && owes(account, owed)) {
 				String obligation = billDao.ensureCardObligation(userId, account.getId(), account.getAccountName());
 				BigDecimal billed = account.getBilledAmount();
 				billDao.ensureOccurrence(userId, obligation, due, billed != null && billed.signum() > 0 ? billed : PLACEHOLDER_AMOUNT);
 			}
 		}
 		for (WealthSubscriptionEntity subscription : subscriptions.values()) {
-			if (!"active".equals(subscription.getStatus()) || subscription.getNextDueDate() == null || subscription.getAmount() == null || subscription.getAmount().signum() <= 0
-					|| LocalDate.parse(subscription.getNextDueDate()).isAfter(last)) {
+			if (!"active".equals(subscription.getStatus()) || subscription.getNextDueDate() == null || LocalDate.parse(subscription.getNextDueDate()).isAfter(last)) {
 				continue;
 			}
 			String obligation = subscription.getObligationId() != null ? subscription.getObligationId()
 					: billDao.findObligationId(userId, "mandate:" + subscription.getProviderKey() + ":" + subscription.getMandateKey());
 			if (obligation != null) {
-				billDao.ensureOccurrence(userId, obligation, subscription.getNextDueDate(), subscription.getAmount());
+				// a variable amount (none saved) waits with the placeholder and shows no amount
+				BigDecimal expected = subscription.getAmount() != null && subscription.getAmount().signum() > 0 ? subscription.getAmount() : PLACEHOLDER_AMOUNT;
+				billDao.ensureOccurrence(userId, obligation, subscription.getNextDueDate(), expected);
 			}
 		}
 	}
@@ -226,7 +235,9 @@ public class BillsServiceImple implements IfBillsService {
 		dto.setSubscriptionId(waiting.getSubscriptionId());
 		dto.setDueOn(waiting.getDueDate());
 		dto.setDaysLeft((int) ChronoUnit.DAYS.between(today, LocalDate.parse(waiting.getDueDate())));
-		if (WealthServiceConstants.BILL_KIND_SUBSCRIPTION.equals(waiting.getKind())) {
+		// A subscription shows what it costs; a card payment, and a subscription with no fixed amount (a card's total due), shows the billed amount of the account.
+		boolean fixed = WealthServiceConstants.BILL_KIND_SUBSCRIPTION.equals(waiting.getKind()) && waiting.getExpectedAmount() != null && waiting.getExpectedAmount().compareTo(PLACEHOLDER_AMOUNT) > 0;
+		if (fixed) {
 			dto.setAmount(waiting.getExpectedAmount());
 		} else {
 			WealthAccountEntity account = accounts.get(waiting.getAccountId());
@@ -243,6 +254,30 @@ public class BillsServiceImple implements IfBillsService {
 			dto.getCandidates().add(item);
 		}
 		return dto;
+	}
+
+	// What each of the user's accounts owes on its newest saved balance (a card or loan: a positive balance is owed).
+	private Map<String, BigDecimal> owedBy(String userId) {
+		PaginationDto owner = new PaginationDto();
+		owner.setUserId(userId);
+		Map<String, BigDecimal> owed = new HashMap<>();
+		for (WealthAccountBalanceEntity row : balanceDao.findLatestByUser(owner)) {
+			owed.put(row.getAccountId(), row.getBalance());
+		}
+		return owed;
+	}
+
+	// A card has something to pay when its billed amount is above zero; with no billed amount saved, when it owes on its balance. A card that owes nothing makes no alert.
+	private static boolean owes(WealthAccountEntity account, Map<String, BigDecimal> owed) {
+		if (account == null) {
+			return false;
+		}
+		BigDecimal billed = account.getBilledAmount();
+		if (billed != null) {
+			return billed.signum() > 0;
+		}
+		BigDecimal balance = owed.get(account.getId());
+		return balance != null && balance.signum() > 0;
 	}
 
 	private Map<String, WealthAccountEntity> accountsOf(String userId) {
@@ -330,6 +365,7 @@ public class BillsServiceImple implements IfBillsService {
 		entity.setUserId(userId);
 		entity.setProviderKey(key);
 		entity.setProviderName(name);
+		entity.setMandateKey("manual-" + key);
 		entity.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
 		entity.setFrequency(request.getFrequency());
 		entity.setSourceAccountId(accountId);

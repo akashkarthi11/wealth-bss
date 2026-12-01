@@ -24,4 +24,7 @@ public interface IfWealthAdvisorDao {
 
 	// The stocks someone holds that have no run at all yet (symbol and one holder), by symbol.
 	List<WealthAdvisorStockEntity> findNewStocks();
+
+	// The runs that are queued or running but that nobody has moved for the given minutes (symbol, run id, status, next step), oldest first, a few at most.
+	List<WealthAdvisorStockEntity> findStalledRuns(int minutes);
 }

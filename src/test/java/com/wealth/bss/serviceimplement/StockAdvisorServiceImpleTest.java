@@ -235,6 +235,44 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
+	void aRunWhoseDriverStoppedIsTakenUpAgainFromItsSavedStepAndDrivenToTheEnd() {
+		agentOn();
+		when(advisor.findStalledRuns(3)).thenReturn(List.of(row("BEL", null, "queued", 0, null), row("ONGC", RUN, "running", 6, null)));
+		when(agent.advance("https://ai-agent.test", "agent-secret", RUN)).thenReturn(json("{\"ok\":true,\"status\":\"running\",\"step\":6,\"nextStep\":7,\"retryAfterMs\":13000}"),
+				json("{\"ok\":true,\"status\":\"completed\",\"done\":true}"));
+
+		assertEquals(1, service.resumeStalledRuns(), "the row without a run id is skipped");
+		assertEquals(1, queued.size());
+		assertEquals(0, service.resumeStalledRuns(), "while it waits or runs, the next ticks do not take it again");
+		assertEquals(1, queued.size());
+
+		queued.get(0).run();
+
+		verify(agent, times(2)).advance("https://ai-agent.test", "agent-secret", RUN);
+		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void nothingIsTakenUpWhenNothingStalledOrTheAgentIsNotSetUpAndOneServerGivesUpAfterThreeTries() {
+		when(advisor.findStalledRuns(3)).thenReturn(List.of());
+		assertEquals(0, service.resumeStalledRuns());
+		verify(connections, never()).findAll();
+
+		when(advisor.findStalledRuns(3)).thenReturn(List.of(row("ONGC", RUN, "running", 6, null)));
+		when(connections.findAll()).thenReturn(List.of());
+		assertEquals(0, service.resumeStalledRuns());
+
+		agentOn();
+		when(agent.advance(anyString(), anyString(), anyString())).thenThrow(new AgentFailure("UNREACHABLE", 0));
+		for (int i = 0; i < 3; i++) {
+			assertEquals(1, service.resumeStalledRuns());
+			queued.get(queued.size() - 1).run();
+		}
+		assertEquals(0, service.resumeStalledRuns(), "the fourth time it is left for a press on Run");
+		assertEquals(3, queued.size());
+	}
+
+	@Test
 	void runAllQueuesEveryStockNotAlreadyRunningOrDoneTodayAndEachIsStartedAndDrivenOnTheWorker() {
 		agentOn();
 		WealthAdvisorStockEntity today = row("BEL", RUN, "completed", 9, "HOLD");

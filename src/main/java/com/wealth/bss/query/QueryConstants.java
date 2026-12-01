@@ -677,6 +677,9 @@ public final class QueryConstants {
 			+ "WHERE UPPER(R.TICKER) = UPPER(?) ORDER BY R.RUN_AT DESC LIMIT 1";
 	public static final String FIND_ADVISOR_MESSAGES = "SELECT SEQUENCE_NO, ROUND_NO, SPEAKER, MESSAGE_TYPE, SUMMARY, CONTENT, METADATA->>'current_position' AS POSITION, METADATA->>'model' AS MODEL, CREATED_AT "
 			+ "FROM WEALTH_STOCK_ADVISOR_MESSAGES WHERE RUN_ID = CAST(? AS UUID) ORDER BY SEQUENCE_NO";
+	// the runs that are not finished and that nobody has moved for some minutes (their driver stopped, usually with a restart of this server), oldest first; a run nobody moved for a day is left alone
+	public static final String FIND_ADVISOR_STALLED_RUNS = "SELECT R.TICKER AS SYMBOL, CAST(R.ID AS TEXT) AS RUN_ID, R.STATUS AS STATUS, R.NEXT_STEP AS STEP FROM WEALTH_STOCK_ADVISOR_RUNS R "
+			+ "WHERE R.STATUS IN ('queued', 'running') AND R.UPDATED_AT < NOW() - (? * INTERVAL '1 minute') AND R.UPDATED_AT > NOW() - INTERVAL '24 hours' ORDER BY R.UPDATED_AT LIMIT 5";
 
 	// the newest announcement or news item NSE listed for a ticker, and per ticker how many are stored, the newest one's time and category
 	public static final String FIND_LATEST_ANNOUNCEMENT_AT = "SELECT MAX(PUBLISHED_AT) FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES WHERE RUN_ID IS NULL AND TICKER = ? AND PUBLISHER = 'NSE' "

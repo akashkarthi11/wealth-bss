@@ -57,4 +57,9 @@ public class WealthAdvisorDaoImple extends WealthBaseDaoImple implements IfWealt
 	public List<WealthAdvisorStockEntity> findNewStocks() {
 		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_NEW_STOCKS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class));
 	}
+
+	@Override
+	public List<WealthAdvisorStockEntity> findStalledRuns(int minutes) {
+		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_STALLED_RUNS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), minutes);
+	}
 }

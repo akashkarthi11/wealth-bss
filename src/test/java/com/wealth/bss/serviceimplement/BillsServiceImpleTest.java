@@ -24,8 +24,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
 import com.wealth.bss.common.model.dao.IfWealthBillDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
+import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity;
 import com.wealth.bss.common.model.entity.WealthBillCandidateEntity;
@@ -56,6 +58,7 @@ class BillsServiceImpleTest {
 	private IfWealthBillDao bills;
 	private IfWealthAccountDao accounts;
 	private IfWealthTransactionDao transactions;
+	private IfWealthAccountBalanceDao balances;
 	private BillsServiceImple service;
 
 	@BeforeEach
@@ -64,8 +67,9 @@ class BillsServiceImpleTest {
 		bills = mock(IfWealthBillDao.class);
 		accounts = mock(IfWealthAccountDao.class);
 		transactions = mock(IfWealthTransactionDao.class);
+		balances = mock(IfWealthAccountBalanceDao.class);
 		Clock clock = Clock.fixed(Instant.parse("2026-12-01T05:00:00Z"), ZoneId.of("Asia/Kolkata"));
-		service = new BillsServiceImple(bills, accounts, transactions, clock);
+		service = new BillsServiceImple(bills, accounts, transactions, balances, clock);
 		WealthAccountSubtypeEntity card = new WealthAccountSubtypeEntity();
 		card.setCode("credit_card");
 		card.setCategory("LIABILITY");
@@ -74,6 +78,10 @@ class BillsServiceImpleTest {
 		savings.setCategory("CASA");
 		when(accounts.findAllSubtypes()).thenReturn(List.of(card, savings));
 		when(accounts.findByUser(any())).thenReturn(List.of(card(5, 20)));
+		WealthAccountBalanceEntity owed = new WealthAccountBalanceEntity();
+		owed.setAccountId(CARD);
+		owed.setBalance(new BigDecimal("72146"));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(owed));
 		when(bills.findSubscriptions(USER)).thenReturn(List.of());
 		when(bills.ensureCardObligation(eq(USER), eq(CARD), anyString())).thenReturn("obl-card");
 		when(bills.findOpenOccurrences(eq(USER), anyString())).thenReturn(List.of());
@@ -195,6 +203,33 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
+	void aCardThatOwesNothingMakesNoAlertEvenWithADueDay() {
+		WealthBillOccurrenceEntity waiting = cardDue("2026-12-05");
+		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(waiting));
+		when(balances.findLatestByUser(any())).thenReturn(List.of());
+		AlertsDto result = service.alerts();
+		assertTrue(result.getItems().isEmpty(), "no billed amount and no balance owed");
+		verify(bills, never()).ensureOccurrence(anyString(), anyString(), anyString(), any());
+		verify(bills, never()).findCardPayments(any(), any(), any());
+
+		WealthAccountBalanceEntity zero = new WealthAccountBalanceEntity();
+		zero.setAccountId(CARD);
+		zero.setBalance(BigDecimal.ZERO);
+		when(balances.findLatestByUser(any())).thenReturn(List.of(zero));
+		assertTrue(service.alerts().getItems().isEmpty(), "a balance of zero owes nothing");
+	}
+
+	@Test
+	void aBilledAmountOfZeroMeansNothingIsDueEvenWhenTheBalanceIsOwed() {
+		WealthAccountEntity paidBill = card(5, 20);
+		paidBill.setBilledAmount(BigDecimal.ZERO);
+		when(accounts.findByUser(any())).thenReturn(List.of(paidBill));
+		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(cardDue("2026-12-05")));
+
+		assertTrue(service.alerts().getItems().isEmpty());
+	}
+
+	@Test
 	void severalPossiblePaymentsAreNotLinkedByThemselvesTheAlertAsksTheUser() {
 		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(cardDue("2026-12-05")));
 		when(bills.findCardPayments(USER, CARD, "2026-11-20")).thenReturn(List.of(candidate(TX1, "2026-11-25", "5000"), candidate(TX2, "2026-12-01", "20000")));
@@ -243,7 +278,7 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
-	void aPausedOrAmountlessSubscriptionMakesNoPaymentWait() {
+	void aPausedSubscriptionMakesNoPaymentWaitButAVariableOneWaitsWithoutAnAmount() {
 		WealthSubscriptionEntity paused = subscription("2026-12-03", "monthly");
 		paused.setStatus("paused");
 		WealthSubscriptionEntity free = subscription("2026-12-03", "monthly");
@@ -253,7 +288,43 @@ class BillsServiceImpleTest {
 
 		service.alerts();
 
-		verify(bills, never()).ensureOccurrence(anyString(), eq("obl-sub"), anyString(), any());
+		verify(bills, never()).ensureOccurrence(USER, "obl-sub", "2026-12-03", new BigDecimal("199.00"));
+		verify(bills).ensureOccurrence(USER, "obl-sub", "2026-12-03", new BigDecimal("0.01"));
+	}
+
+	@Test
+	void aVariableSubscriptionOnACardShowsTheCardsBilledAmountAndNothingIsMatchedToIt() {
+		WealthSubscriptionEntity variable = subscription("2026-12-05", "monthly");
+		variable.setAmount(null);
+		WealthBillOccurrenceEntity waiting = subscriptionDue("2026-12-05");
+		waiting.setExpectedAmount(new BigDecimal("0.01"));
+		waiting.setTitle("Slice Credit Card - Total Due");
+		waiting.setAccountId(CARD);
+		WealthAccountEntity billed = card(5, 20);
+		billed.setBilledAmount(new BigDecimal("26132"));
+		when(accounts.findByUser(any())).thenReturn(List.of(billed));
+		when(bills.findSubscriptions(USER)).thenReturn(List.of(variable));
+		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(waiting));
+
+		AlertsDto result = service.alerts();
+
+		assertEquals(1, result.getItems().size());
+		assertEquals(new BigDecimal("26132"), result.getItems().get(0).getAmount());
+		assertEquals("open", result.getItems().get(0).getState());
+		verify(bills, never()).findSubscriptionPayments(any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aVariableSubscriptionWhoseCardHasNoBilledAmountShowsNoAmount() {
+		WealthSubscriptionEntity variable = subscription("2026-12-05", "monthly");
+		variable.setAmount(null);
+		WealthBillOccurrenceEntity waiting = subscriptionDue("2026-12-05");
+		waiting.setExpectedAmount(new BigDecimal("0.01"));
+		waiting.setAccountId(CARD);
+		when(bills.findSubscriptions(USER)).thenReturn(List.of(variable));
+		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(waiting));
+
+		assertNull(service.alerts().getItems().get(0).getAmount());
 	}
 
 	@Test
@@ -326,7 +397,7 @@ class BillsServiceImpleTest {
 
 		SubscriptionsDto result = service.saveSubscription(request("  Netflix HD ", "199", "monthly", "2026-12-20", CARD));
 
-		verify(bills).insertSubscription(org.mockito.ArgumentMatchers.argThat(e -> USER.equals(e.getUserId()) && "netflix-hd".equals(e.getProviderKey()) && "Netflix HD".equals(e.getProviderName())
+		verify(bills).insertSubscription(org.mockito.ArgumentMatchers.argThat(e -> USER.equals(e.getUserId()) && "netflix-hd".equals(e.getProviderKey()) && "manual-netflix-hd".equals(e.getMandateKey()) && "Netflix HD".equals(e.getProviderName())
 				&& new BigDecimal("199.00").equals(e.getAmount()) && "monthly".equals(e.getFrequency()) && CARD.equals(e.getSourceAccountId()) && "2026-12-20".equals(e.getNextDueDate())));
 		assertTrue(result.getSubscriptions().isEmpty());
 	}

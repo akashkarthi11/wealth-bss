@@ -290,6 +290,21 @@ class StockEvidenceJobServiceImpleTest {
 		assertEquals(1, at("2026-12-05T06:10:00").runDue(KEY));
 		assertEquals("Nothing ran: the AI agent is not set up (Connections, provider ai-agent).", researchSettings.lastNote());
 	}
+
+	@Test
+	void everyTickLooksForAStalledDebateEvenWhenTheJobsAreOffAndTroubleThereDoesNotStopTheTick() {
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		researchSettings.set(new ResearchJobSettings.Values(false, 3));
+		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
+		verify(advisor).resumeStalledRuns();
+
+		when(advisor.resumeStalledRuns()).thenThrow(new IllegalStateException("database down"));
+		assertEquals(0, at("2026-12-05T03:11:00").runDue(KEY));
+		verify(advisor, times(2)).resumeStalledRuns();
+
+		assertThrows(KarthiException.class, () -> at("2026-12-05T03:12:00").runDue("another-key"));
+		verify(advisor, times(2)).resumeStalledRuns();
+	}
 	@Test
 	void withNoNewStockNothingExtraRunsAndNoLockIsTaken() {
 		when(advisor.newStockCount()).thenReturn(0);

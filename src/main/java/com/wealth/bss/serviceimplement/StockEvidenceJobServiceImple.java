@@ -86,6 +86,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
+		resumeStalledDebates();
 		int started = evidenceDue();
 		if (started > 0) {
 			return started;
@@ -97,6 +98,15 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			return 1;
 		}
 		return 0;
+	}
+
+	// Every tick, whatever the job settings say: a Stock Advisor debate whose driver stopped (a restart of this server in the middle of it) is continued. Never stops the tick.
+	private void resumeStalledDebates() {
+		try {
+			advisor.resumeStalledRuns();
+		} catch (RuntimeException e) {
+			LOGGER.warn("Stalled Stock Advisor runs could not be looked up (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	// The daily evidence run and the chain for new stocks; nothing when the evidence job is switched off.

@@ -37,7 +37,7 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 	@Transactional
 	public String insertSubscription(WealthSubscriptionEntity entity) {
 		setActor(entity);
-		List<String> ids = jdbcTemplate.queryForList(BillQueryConstants.INSERT_SUBSCRIPTION, String.class, entity.getUserId(), entity.getProviderKey(), entity.getProviderName(), entity.getAmount(),
+		List<String> ids = jdbcTemplate.queryForList(BillQueryConstants.INSERT_SUBSCRIPTION, String.class, entity.getUserId(), entity.getProviderKey(), entity.getProviderName(), entity.getMandateKey(), entity.getAmount(),
 				entity.getFrequency(), entity.getSourceAccountId(), entity.getNextDueDate());
 		return ids.isEmpty() ? null : ids.get(0);
 	}

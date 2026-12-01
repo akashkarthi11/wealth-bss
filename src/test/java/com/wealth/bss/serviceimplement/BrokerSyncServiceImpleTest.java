@@ -775,7 +775,7 @@ class BrokerSyncServiceImpleTest {
 		assertEquals(List.of(java.sql.Timestamp.from(java.time.Instant.parse("2026-11-26T10:00:00Z")), java.sql.Timestamp.from(java.time.Instant.parse("2026-11-27T10:00:00Z"))), asOf.getValue(),
 				"each close is stamped 15:30 Indian time; today (market open) and a future day are left out");
 		assertEquals(List.of(new BigDecimal("100"), new BigDecimal("101.5")), prices.getValue());
-		verify(angel, org.mockito.Mockito.times(2)).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("1"), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(420)), eq(java.time.LocalDate.of(2026, 11, 30)));
+		verify(angel, org.mockito.Mockito.times(2)).dailyCloses(any(), any(), eq("jwt"), eq("NSE"), eq("1"), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(1825)), eq(java.time.LocalDate.of(2026, 11, 30)));
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1002,7 +1002,7 @@ class BrokerSyncServiceImpleTest {
 
 		history.priceHistoryStart();
 
-		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(420)), eq(java.time.LocalDate.of(2026, 11, 30)));
+		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(1825)), eq(java.time.LocalDate.of(2026, 11, 30)));
 	}
 
 	@Test
@@ -1018,5 +1018,45 @@ class BrokerSyncServiceImpleTest {
 
 		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(null);
 		assertEquals(1, history.priceHistoryStart().getFailed(), "a stock that never had any history and gets none is reported");
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity storedFrom(int days, String firstIstDay, String lastIstDay) {
+		com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity have = stored(days, lastIstDay);
+		have.setFirstAsOf(java.sql.Timestamp.from(java.time.ZonedDateTime.parse(firstIstDay + "T15:30:00+05:30[Asia/Kolkata]").toInstant()));
+		return have;
+	}
+
+	@Test
+	void aStockUpToDateWhoseHistoryStartsLateIsAskedForItsOlderDaysAndOnlyUntilNoneComeBack() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(storedFrom(285, "2025-10-07", "2026-11-30"));
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(2);
+		org.mockito.Mockito.doReturn(List.of(candle("2025-10-03", "98"), candle("2025-10-06", "99"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		var first = history.priceHistoryStart();
+
+		assertEquals(1, first.getFetched(), "up to date, but the older days were fetched");
+		assertEquals(2, first.getStored());
+		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(1825)), eq(java.time.LocalDate.of(2025, 10, 6)));
+
+		org.mockito.Mockito.doReturn(List.of()).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		history.priceHistoryStart();
+		var third = history.priceHistoryStart();
+
+		assertEquals(1, third.getSkipped(), "a stock that gave no older days is not asked again");
+		verify(angel, org.mockito.Mockito.times(2)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aStockWhoseHistoryAlreadyReachesBackToTheWindowIsNotAskedForOlderDays() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(storedFrom(1250, "2021-12-03", "2026-11-30"));
+
+		var result = history.priceHistoryStart();
+
+		assertEquals(1, result.getSkipped());
+		verify(angel, org.mockito.Mockito.never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
 	}
 }

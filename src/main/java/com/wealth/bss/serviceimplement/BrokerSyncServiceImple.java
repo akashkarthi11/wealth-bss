@@ -94,6 +94,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private static final String HISTORY_KEY = "all";
 	private static final int STORE_FAILED = -1;
 	private static final int STORE_SKIPPED = -2;
+	// Stocks that were asked for days older than their first stored close and had none (a recent listing), so they are not asked again until the BSS restarts.
+	private final java.util.Set<String> noOlderHistory = ConcurrentHashMap.newKeySet();
 
 	@Autowired
 	public BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
@@ -716,22 +718,52 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	// The closes of one share saved, only the days not stored yet: how many were new, STORE_SKIPPED when it is already up to date (no call to Angel One), or STORE_FAILED when Angel One has no token
-	// for it, it has no history at all or Angel One refused. A stock with enough days stored gets only the days after its newest close; one with few (or none) gets the full range. The token comes
+	// for it, it has no history at all or Angel One refused. A stock with enough days stored gets the days after its newest close, and the older days before its first stored close when its history does not
+	// reach back to the start of the window yet (asked once: a stock that has nothing older, such as a recent listing, is not asked again). One with few (or none) gets the full range. The token comes
 	// from the signed-in login's own holdings (own) when the stock is there, else from Angel One's search.
 	private int storeCloses(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, LocalDate from, LocalDate today, boolean todayIsFinal) {
 		String instrumentId = instrument.getId();
-		String symbol = instrument.getSymbol();
 		WealthPriceHistorySummaryEntity have = investmentDao.findPriceHistoryByInstrument(instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD);
 		boolean enough = have != null && have.getLastAsOf() != null && have.getDays() >= WealthServiceConstants.BROKER_HISTORY_MIN_DAYS;
+		LocalDate first = have == null || have.getFirstAsOf() == null ? null : have.getFirstAsOf().toInstant().atZone(clock.getZone()).toLocalDate();
+		boolean older = enough && first != null && first.isAfter(from.plusDays(WealthServiceConstants.BROKER_HISTORY_BACKFILL_GAP_DAYS)) && !noOlderHistory.contains(instrumentId);
 		LocalDate start = from;
+		boolean upToDate = false;
 		if (enough) {
 			LocalDate last = have.getLastAsOf().toInstant().atZone(clock.getZone()).toLocalDate();
 			if (!last.isBefore(latestTradingDay(today, todayIsFinal))) {
-				return STORE_SKIPPED;
+				upToDate = true;
+			} else {
+				start = last.plusDays(1);
 			}
-			start = last.plusDays(1);
 		}
-		LocalDate askFrom = start;
+		if (upToDate && !older) {
+			return STORE_SKIPPED;
+		}
+		int stored = 0;
+		if (!upToDate) {
+			stored = storeRange(baseUrl, login, token, instrument, own, start, today, today, todayIsFinal, enough);
+			if (stored == STORE_FAILED) {
+				return STORE_FAILED;
+			}
+		}
+		if (older) {
+			// the days before the first stored close; a failure here does not fail the stock, it is asked again next time
+			int added = storeRange(baseUrl, login, token, instrument, own, from, first.minusDays(1), today, todayIsFinal, true);
+			if (added == 0) {
+				noOlderHistory.add(instrumentId);
+			} else if (added > 0) {
+				stored += added;
+			}
+		}
+		return stored;
+	}
+
+	// One range of daily closes asked for and saved: how many were stored, 0 when there were none (when emptyIsFine), or STORE_FAILED. today and todayIsFinal keep a half-finished day out.
+	private int storeRange(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, LocalDate askFrom, LocalDate askTo, LocalDate today, boolean todayIsFinal,
+			boolean emptyIsFine) {
+		String instrumentId = instrument.getId();
+		String symbol = instrument.getSymbol();
 		String exchange = own != null && own.exchange() != null && !own.exchange().isBlank() ? own.exchange()
 				: instrument.getExchange() == null || instrument.getExchange().isBlank() ? WealthServiceConstants.EXCHANGE_NSE : instrument.getExchange();
 		String symbolToken = own != null && own.token() != null && !own.token().isBlank() ? own.token() : null;
@@ -744,7 +776,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				}
 			}
 			String useToken = symbolToken;
-			candles = withRetries(() -> angelOne.dailyCloses(baseUrl, login, token, exchange, useToken, askFrom, today), symbol);
+			candles = withRetries(() -> angelOne.dailyCloses(baseUrl, login, token, exchange, useToken, askFrom, askTo), symbol);
 		} catch (IllegalStateException e) {
 			LOGGER.warn("Angel One candles failed for one stock: " + e.getMessage());
 			return STORE_FAILED;
@@ -760,7 +792,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		if (asOf.isEmpty()) {
 			// a stock that has its history and got nothing new simply had no trading day since (a holiday); one with no history at all has none to give
-			return enough ? 0 : STORE_FAILED;
+			return emptyIsFine ? 0 : STORE_FAILED;
 		}
 		return investmentDao.saveInstrumentPrices(WealthServiceConstants.ACTOR_OWNER, instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD, asOf, prices);
 	}
