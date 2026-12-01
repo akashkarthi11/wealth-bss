@@ -250,11 +250,19 @@ public class AccountsServiceImple implements IfAccountsService {
 			throw new KarthiException(BaseError.BALANCE_INVALID);
 		}
 		String note = request.getNote() == null || request.getNote().isBlank() ? null : request.getNote().trim().substring(0, Math.min(request.getNote().trim().length(), WealthServiceConstants.BALANCE_NOTE_MAX_LENGTH));
+		BigDecimal balance = request.getBalance();
+		BigDecimal available = account.getCombinedCardId() == null ? null : cardAvailable(account.getCombinedCardId(), LocalDate.now(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
+		if (available != null) {
+			balance = request.getBalance().subtract(available).max(BigDecimal.ZERO);
+			if (note == null) {
+				note = String.format(WealthServiceConstants.BALANCE_COMBINED_NOTE, request.getBalance().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString(), available.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
+			}
+		}
 		WealthAccountBalanceEntity entity = new WealthAccountBalanceEntity();
 		entity.setUserId(paginationDto.getUserId());
 		entity.setAccountId(account.getId());
 		entity.setAsOf(asOf);
-		entity.setBalance(request.getBalance());
+		entity.setBalance(balance);
 		entity.setStatus(status);
 		entity.setNote(note);
 		entity.setEnteredBy(WealthServiceConstants.ACTOR_OWNER);
@@ -519,24 +527,45 @@ public class AccountsServiceImple implements IfAccountsService {
 	// A credit card's billed and unbilled amounts, worked out for today from the day the owner set them: spends since add to the unbilled amount, payments reduce the billed amount, and on each bill day the unbilled
 	// amount moves into the billed amount (the amount to pay). The stored amounts stay as they were set.
 	private void rollCard(WealthAccountEntity entity, AccountDto dto, LocalDate today) {
+		CardCycle.Amounts rolled = rolledAmounts(entity, today);
+		if (rolled != null) {
+			dto.setBilledAmount(rolled.billed());
+			dto.setUnbilledAmount(rolled.unbilled());
+			dto.setCardAmountsRolled(true);
+		}
+	}
+
+	// The rolled amounts of a card, or null when nothing has changed since they were set (or none were set).
+	private CardCycle.Amounts rolledAmounts(WealthAccountEntity entity, LocalDate today) {
 		if (!WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(entity.getSubtypeCode()) || entity.getCardAmountsAsOf() == null || entity.getUserId() == null
 				|| (entity.getBilledAmount() == null && entity.getUnbilledAmount() == null)) {
-			return;
+			return null;
 		}
 		LocalDate setDay = entity.getCardAmountsAsOf().toInstant().atZone(ZoneId.of(WealthServiceConstants.BROKER_ZONE)).toLocalDate();
 		if (!today.isAfter(setDay)) {
-			return;
+			return null;
 		}
 		java.util.Map<LocalDate, CardCycle.Day> days = new java.util.HashMap<>();
 		for (WealthCardDayEntity day : wealthAccountDao.findCardDays(entity.getUserId(), entity.getId(), setDay.plusDays(1).toString())) {
 			days.put(LocalDate.parse(day.getDay()), new CardCycle.Day(day.getSpent(), day.getPaid()));
 		}
 		CardCycle.Amounts rolled = CardCycle.roll(entity.getBilledAmount(), entity.getUnbilledAmount(), setDay, today, entity.getBillDay(), days);
-		if (rolled.rolled()) {
-			dto.setBilledAmount(rolled.billed());
-			dto.setUnbilledAmount(rolled.unbilled());
-			dto.setCardAmountsRolled(true);
+		return rolled.rolled() ? rolled : null;
+	}
+
+	// What the card still has to spend: the limit less billed and unbilled (rolled to today), never below zero. Null when the card or its limit is not usable.
+	private BigDecimal cardAvailable(String cardId, LocalDate today) {
+		PaginationDto cardRequest = caller();
+		cardRequest.setId(cardId);
+		WealthAccountEntity card = isId(cardId) ? wealthAccountDao.findById(cardRequest) : null;
+		if (card == null || !WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(card.getSubtypeCode()) || card.getCreditLimit() == null) {
+			return null;
 		}
+		CardCycle.Amounts rolled = rolledAmounts(card, today);
+		BigDecimal billed = rolled != null ? rolled.billed() : card.getBilledAmount();
+		BigDecimal unbilled = rolled != null ? rolled.unbilled() : card.getUnbilledAmount();
+		BigDecimal owed = (billed == null ? BigDecimal.ZERO : billed).add(unbilled == null ? BigDecimal.ZERO : unbilled);
+		return card.getCreditLimit().subtract(owed).max(BigDecimal.ZERO);
 	}
 
 	// The next date (today counts) of a day of the month, YYYY-MM-DD; in a month with fewer days, its last day. Empty when no day is set.

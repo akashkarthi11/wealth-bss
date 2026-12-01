@@ -801,4 +801,53 @@ class AccountsServiceImpleTest {
 		org.junit.jupiter.api.Assertions.assertTrue(dto.isCardAmountsRolled());
 		assertEquals(new BigDecimal("1500.00"), overview.getTotals().getBilled());
 	}
+
+	private void combinedBank(String cardBilled, String cardUnbilled) {
+		depositAccount("savings", "active");
+		WealthAccountEntity savings = account(ACCOUNT_ID, "Roarbank", "savings", "INR", "active");
+		savings.setCombinedCardId("99999999-2222-3333-4444-555555555555");
+		WealthAccountEntity card = account("99999999-2222-3333-4444-555555555555", "Roarbank", "credit_card", "INR", "active");
+		card.setCreditLimit(new BigDecimal("25000"));
+		card.setBilledAmount(cardBilled == null ? null : new BigDecimal(cardBilled));
+		card.setUnbilledAmount(cardUnbilled == null ? null : new BigDecimal(cardUnbilled));
+		when(accounts.findById(any())).thenAnswer(invocation -> "99999999-2222-3333-4444-555555555555".equals(invocation.<PaginationDto>getArgument(0).getId()) ? card : savings);
+	}
+
+	@Test
+	void aBalanceOfASavingsAccountSharedWithACardKeepsOnlyTheAmountAboveTheCardsAvailableCredit() {
+		combinedBank(null, null);
+
+		var result = service.recordBalance(balanceOf("25002", null));
+
+		// 25000 is the card's limit; the 2 above it is the savings the interest applies to
+		assertTrue(result.isStored());
+		verify(balances).insert(argThat(e -> new BigDecimal("2").compareTo(e.getBalance()) == 0 && e.getNote() != null && e.getNote().contains("25002.00") && e.getNote().contains("25000.00")));
+	}
+
+	@Test
+	void whatTheCardOwesLowersItsAvailableCreditSoTheSavingsPartStaysTheSame() {
+		combinedBank("1000", "0");
+
+		service.recordBalance(balanceOf("24002", null));
+
+		verify(balances).insert(argThat(e -> new BigDecimal("2").compareTo(e.getBalance()) == 0));
+	}
+
+	@Test
+	void aCombinedFigureBelowTheAvailableCreditMeansNoSavings() {
+		combinedBank(null, null);
+
+		service.recordBalance(balanceOf("24000", null));
+
+		verify(balances).insert(argThat(e -> BigDecimal.ZERO.compareTo(e.getBalance()) == 0));
+	}
+
+	@Test
+	void anAccountNotSharedWithACardIsRecordedAsEntered() {
+		depositAccount("savings", "active");
+
+		service.recordBalance(balanceOf("25002", null));
+
+		verify(balances).insert(argThat(e -> new BigDecimal("25002").compareTo(e.getBalance()) == 0 && e.getNote() == null));
+	}
 }

@@ -142,3 +142,4 @@ Owner rule, 2026-11-29. It replaces "a transaction never changes a balance" for 
 - Provider keys stay server-side. Do not expose them or return them in responses.
 - Request cache keys and TTLs stay the same as the Node app while both serve traffic.
 - A push to `development` builds and tests the jar, copies it to the server, restarts `wealth-bss` and checks `http://10.0.1.54:8081/actuator/health` (db and redis UP); a failed check puts the previous jar back.
+- A savings account can be linked to a credit card (`wealth_accounts.combined_card_id`, migration 0092) when the bank shows both as one figure (Roarbank / Unity SFB). A balance recorded on it keeps only the part above the card's available credit (limit less billed and unbilled, never below zero); the saved balance is therefore the savings, and interest runs on it unchanged.

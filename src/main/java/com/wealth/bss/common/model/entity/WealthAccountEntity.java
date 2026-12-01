@@ -36,6 +36,8 @@ public class WealthAccountEntity extends GenericEntity {
 	private BigDecimal billedAmount;
 	private BigDecimal unbilledAmount;
 	private java.sql.Timestamp cardAmountsAsOf;
+	// A savings account whose bank shows it together with a credit card: that card's account id (migration 0092)
+	private String combinedCardId;
 
 	@Override
 	public String tableName() {

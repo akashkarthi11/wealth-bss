@@ -152,6 +152,7 @@ public final class WealthServiceConstants {
 	public static final String BALANCE_STALE = "stale";
 	public static final double BALANCE_ABS_MAX = 1e12;
 	public static final int BALANCE_NOTE_MAX_LENGTH = 300;
+	public static final String BALANCE_COMBINED_NOTE = "Combined balance %s less the card's available credit %s";
 	public static final String BALANCE_ALREADY_STORED = "already_stored";
 	public static final List<String> SUBTYPES_WITH_ACCOUNT_COPY = List.of("savings", "current");
 	// adding an account: limits, currencies, the fixed-deposit type and its allowed payout and compounding
