@@ -57,7 +57,11 @@ public final class SmsAlertParser {
 
 	// received is the day the SMS arrived: the date to use when the text has none, and what a date in the text is checked against.
 	public static Alert parse(String sender, String text, LocalDate received) {
-		String bank = bankOf(sender);
+		return parseAs(bankOf(sender), text, received);
+	}
+
+	// The same reader with the bank already known (from the shared sender names); a null bank is a sender we do not read.
+	public static Alert parseAs(String bank, String text, LocalDate received) {
 		if (bank == null || text == null || received == null) {
 			return null;
 		}

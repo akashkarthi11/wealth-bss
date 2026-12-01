@@ -337,6 +337,21 @@ class SmsServiceTest {
 		assertFalse(line.isSuspicious());
 	}
 
+	@Test
+	void aSharedSenderNameIsReadUnderItsBankName() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		when(senders.findUsable(USER)).thenReturn(List.of(sender("roarbank", "UNTYCC", "approved")));
+		when(importer.importLines(eq("alert"), any())).thenReturn(new BankImportResultDto());
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+		SmsPushResultDto result = service.push(push(TOKEN, message("JD-UNTYCC-S", "Rs.250.00 debited from A/c XX1234 on 28-11-26 to SWIGGY", at)));
+		assertEquals(0, result.getSkipped());
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<BankLineDto>> lines = ArgumentCaptor.forClass(List.class);
+		verify(importer).importLines(eq("alert"), lines.capture());
+		assertEquals("roarbank", lines.getValue().get(0).getBank());
+	}
+
 	private static WealthAccountEntity card(String id, String bank) {
 		WealthAccountEntity entity = account(bank, "active");
 		entity.setId(id);

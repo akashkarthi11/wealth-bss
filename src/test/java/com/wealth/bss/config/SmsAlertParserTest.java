@@ -134,6 +134,18 @@ class SmsAlertParserTest {
 	}
 
 	@Test
+	void unityBankSavingsInterestIsIncomeHeldForReview() {
+		// a real interest credit: amount, account digits and a day-first date, but no payer, so it is read and held for review rather than lost
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JM-UNTBNK-S", "Dear Customer, Savings Interest of Rs. 2.00 has been credited to your A/c XXXXXXXXXXX4284 on 30/11/2026 - Unity Bank", LocalDate.of(2026, 12, 1));
+		assertNotNull(alert);
+		assertEquals(BankAlertParser.INCOME, alert.kind());
+		assertEquals(new BigDecimal("2.00"), alert.amount());
+		assertEquals("4284", alert.lastDigits());
+		assertEquals("2026-11-30", alert.date());
+		assertFalse(alert.sure());
+	}
+
+	@Test
 	void aMissingDetailMakesItUnsureNotLost() {
 		// no last digits and no date in the text: still a transaction, dated the day it arrived, but held for review
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("VM-HDFCBK-S", "Rs.99.00 debited via UPI to TEA STALL", DAY);

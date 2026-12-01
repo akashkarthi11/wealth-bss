@@ -149,8 +149,9 @@ public class SmsServiceImple implements IfSmsService {
 		result.setRead(messages.size());
 		List<BankLineDto> lines = new ArrayList<>();
 		LocalDate today = LocalDate.now(clock);
+		List<WealthBankSenderEntity> known = senderDao.findUsable(device.getUserId());
 		for (SmsMessageDto message : messages) {
-			BankLineDto line = lineOf(message, today);
+			BankLineDto line = lineOf(message, today, known);
 			if (line == null) {
 				result.setSkipped(result.getSkipped() + 1);
 			} else {
@@ -395,17 +396,28 @@ public class SmsServiceImple implements IfSmsService {
 
 	// One SMS as a bank line, or null when it is not a bank transaction (or its fields are not usable). The reference is made from the sender, the arrival time and the text, so the same SMS
 	// sent twice (a retry, or an app that was reinstalled) is the same line. A line the reader is not sure of is held for review.
-	private BankLineDto lineOf(SmsMessageDto message, LocalDate today) {
+	private BankLineDto lineOf(SmsMessageDto message, LocalDate today, List<WealthBankSenderEntity> known) {
 		if (message == null || message.getSender() == null || message.getBody() == null || message.getSender().length() > WealthServiceConstants.SMS_SENDER_MAX
 				|| message.getBody().length() > WealthServiceConstants.SMS_BODY_MAX || message.getBody().isBlank()) {
+			LOGGER.info("push skipped | sender=" + (message == null ? "" : message.getSender()) + " | not usable");
 			return null;
 		}
 		LocalDate received = message.getAt() <= 0 ? today : LocalDate.ofInstant(Instant.ofEpochMilli(message.getAt()), ZONE);
 		if (received.isAfter(today.plusDays(1))) {
+			LOGGER.info("push skipped | sender=" + message.getSender() + " | dated in the future");
 			return null;
 		}
-		SmsAlertParser.Alert alert = SmsAlertParser.parse(message.getSender(), message.getBody(), received);
+		String bank = sharedBankOf(message.getSender(), known);
+		if (bank == null) {
+			bank = SmsAlertParser.bankOf(message.getSender());
+		}
+		if (bank == null) {
+			LOGGER.info("push skipped | sender=" + message.getSender() + " | not a known sender name");
+			return null;
+		}
+		SmsAlertParser.Alert alert = SmsAlertParser.parseAs(bank, message.getBody(), received);
 		if (alert == null) {
+			LOGGER.info("push skipped | sender=" + message.getSender() + " | not a transaction");
 			return null;
 		}
 		BankLineDto line = new BankLineDto();
@@ -421,6 +433,17 @@ public class SmsServiceImple implements IfSmsService {
 		line.setSure(alert.sure());
 		line.setSuspicious(LocalDate.parse(alert.date()).isAfter(today.plusDays(1)));
 		return line;
+	}
+
+	// The bank of the first shared sender name (approved, or pending from this user) the sender id holds, or null: the bank name is the one on the user's accounts.
+	private static String sharedBankOf(String sender, List<WealthBankSenderEntity> known) {
+		String upper = sender.toUpperCase(Locale.ROOT);
+		for (WealthBankSenderEntity row : known) {
+			if (row.getSenderName() != null && !row.getSenderName().isBlank() && row.getBankName() != null && upper.contains(row.getSenderName().trim().toUpperCase(Locale.ROOT))) {
+				return row.getBankName().trim();
+			}
+		}
+		return null;
 	}
 
 	// A card repayment SMS has no card digits: it goes to the owner's one active credit card of that bank. With none or several it is held for review instead.
