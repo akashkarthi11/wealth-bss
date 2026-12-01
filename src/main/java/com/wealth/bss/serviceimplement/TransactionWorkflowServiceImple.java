@@ -11,15 +11,26 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionWorkflowEntity;
+import com.wealth.bss.config.AiAgentClient;
+import com.wealth.bss.config.AiAgentClient.AgentFailure;
+import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBankImportService;
@@ -31,6 +42,8 @@ import com.wealth.common.model.dto.transaction.BankImportResultDto;
 import com.wealth.common.model.dto.transaction.BankLineDto;
 import com.wealth.common.model.dto.transaction.TransactionDto;
 import com.wealth.common.model.dto.transaction.WorkflowDecisionRequestDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeRequestDto;
 import com.wealth.common.model.dto.transaction.WorkflowItemDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
@@ -47,13 +60,86 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 	private final IfWealthTransactionWorkflowDao workflowDao;
 	private final IfWealthAccountDao accountDao;
 	private final IfNexusReadService nexusReadService;
+	private final IfWealthConnectionDao connectionDao;
+	private final SettingsCipher cipher;
+	private final AiAgentClient agent;
+	private static final ObjectMapper MAPPER = new ObjectMapper();
 
+	// The import alone (no AI suggestions): for the services and tests that only import lines.
+	TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao, IfNexusReadService nexusReadService) {
+		this(transactionDao, workflowDao, accountDao, nexusReadService, null, null, null);
+	}
+
+	@Autowired
 	public TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao,
-			IfNexusReadService nexusReadService) {
+			IfNexusReadService nexusReadService, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
 		this.transactionDao = transactionDao;
 		this.workflowDao = workflowDao;
 		this.accountDao = accountDao;
 		this.nexusReadService = nexusReadService;
+		this.connectionDao = connectionDao;
+		this.cipher = cipher;
+		this.agent = agent;
+	}
+
+	// The AI agent's suggestion for one open line (the Review tab): is it the same payment as one of its candidates? Only the text, the amount, the day and the direction leave the server (never an account
+	// number or a name). Nothing is changed or stored; the user decides. No agent, or an agent that is busy, gives a note and no verdict.
+	@Override
+	public WorkflowJudgeDto judge(WorkflowJudgeRequestDto request) {
+		String userId = RequestHeaderUtil.getUserId();
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		WealthTransactionWorkflowEntity row = workflowDao.find(userId, request.getId());
+		if (row == null || !WealthServiceConstants.WORKFLOW_OPEN.equals(row.getStatus())) {
+			throw new KarthiException(BaseError.WORKFLOW_NOT_FOUND);
+		}
+		List<WealthTransactionEntity> candidates = transactionDao.findByIds(userId, ids(row.getCandidateIds()));
+		if (candidates.isEmpty()) {
+			throw new KarthiException(BaseError.WORKFLOW_DECISION_INVALID);
+		}
+		WorkflowJudgeDto out = new WorkflowJudgeDto();
+		WealthConnectionEntity connection = connectionDao == null ? null : connectionDao.findAll().stream().filter(c -> WealthServiceConstants.AI_AGENT_PROVIDER.equals(c.getProvider()) && c.isEnabled() && !blank(c.getCredentialEnc()) && !blank(c.getBaseUrl()))
+				.findFirst().orElse(null);
+		if (connection == null) {
+			out.setNote("The AI agent is not set up. Add it in Connections (provider ai-agent) and turn it on.");
+			return out;
+		}
+		ObjectNode body = MAPPER.createObjectNode();
+		ObjectNode line = body.putObject("line");
+		line.put("description", cut(row.getDescription(), WealthServiceConstants.STATEMENT_DESCRIPTION_MAX_LENGTH));
+		line.put("source", row.getSource() == null ? "" : row.getSource());
+		line.put("amount", row.getAmount());
+		line.put("day", row.getOccurredOn());
+		line.put("direction", row.getDirection());
+		line.put("reason", row.getReason() == null ? "" : row.getReason());
+		ArrayNode list = body.putArray("candidates");
+		for (WealthTransactionEntity candidate : candidates) {
+			ObjectNode item = list.addObject();
+			item.put("id", candidate.getId());
+			item.put("description", cut(candidate.getDescription(), WealthServiceConstants.STATEMENT_DESCRIPTION_MAX_LENGTH));
+			item.put("amount", candidate.getAmount());
+			item.put("day", candidate.getOccurredOn());
+			item.put("sameAccount", row.getAccountId() != null && row.getAccountId().equals(candidate.getAccountId()));
+			item.put("category", candidate.getCategory() == null ? "" : candidate.getCategory());
+		}
+		try {
+			JsonNode answer = agent.judgeMatch(connection.getBaseUrl(), cipher.decrypt(connection.getCredentialEnc()), body);
+			out.setVerdict(answer.path("verdict").asText("unsure"));
+			String suggested = answer.path("candidateId").isNull() ? null : answer.path("candidateId").asText(null);
+			// a stored transaction that was not asked about is never suggested
+			boolean known = suggested != null && candidates.stream().anyMatch(c -> suggested.equals(c.getId()));
+			out.setCandidateId(known ? suggested : null);
+			if (!known && "same".equals(out.getVerdict())) {
+				out.setVerdict("unsure");
+			}
+			out.setReason(answer.path("reason").asText(""));
+			out.setConfidence(answer.path("confidence").isNumber() ? answer.path("confidence").asInt() : null);
+		} catch (AgentFailure failure) {
+			LOGGER.warn("The AI agent could not judge a held line: " + failure.getCode());
+			out.setNote("AI_DEFERRED".equals(failure.getCode()) ? "The AI is busy. Try again in a few seconds." : "The AI agent could not answer (" + failure.getCode() + "). Decide it yourself.");
+		}
+		return out;
 	}
 
 	@Override

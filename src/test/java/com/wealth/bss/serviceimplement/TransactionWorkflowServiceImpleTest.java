@@ -21,16 +21,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao;
+import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionWorkflowEntity;
+import com.wealth.bss.config.AiAgentClient;
+import com.wealth.bss.config.AiAgentClient.AgentFailure;
+import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.transaction.BankImportResultDto;
 import com.wealth.common.model.dto.transaction.BankLineDto;
 import com.wealth.common.model.dto.transaction.WorkflowDecisionRequestDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeRequestDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 class TransactionWorkflowServiceImpleTest {
@@ -43,6 +50,9 @@ class TransactionWorkflowServiceImpleTest {
 	private IfWealthTransactionDao transactions;
 	private IfWealthTransactionWorkflowDao workflow;
 	private IfNexusReadService nexus;
+	private IfWealthConnectionDao connections;
+	private SettingsCipher cipher;
+	private AiAgentClient agent;
 	private TransactionWorkflowServiceImple service;
 
 	@BeforeEach
@@ -50,7 +60,10 @@ class TransactionWorkflowServiceImpleTest {
 		transactions = mock(IfWealthTransactionDao.class);
 		workflow = mock(IfWealthTransactionWorkflowDao.class);
 		nexus = mock(IfNexusReadService.class);
-		service = new TransactionWorkflowServiceImple(transactions, workflow, mock(IfWealthAccountDao.class), nexus);
+		connections = mock(IfWealthConnectionDao.class);
+		cipher = mock(SettingsCipher.class);
+		agent = mock(AiAgentClient.class);
+		service = new TransactionWorkflowServiceImple(transactions, workflow, mock(IfWealthAccountDao.class), nexus, connections, cipher, agent);
 		RequestHeaderUtil.setUserId(USER);
 		when(transactions.findAccountIdsByDigits(USER, "4521")).thenReturn(List.of(ACCOUNT));
 		when(transactions.insert(any())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -279,6 +292,94 @@ class TransactionWorkflowServiceImpleTest {
 		assertFalse(TransactionWorkflowServiceImple.similar("ORACLE SINGAPORE", "GROCERY MART"));
 		assertTrue(TransactionWorkflowServiceImple.similar("", "ANYTHING"));
 		assertTrue(TransactionWorkflowServiceImple.similar(null, null));
+	}
+
+	private void agentOn() {
+		WealthConnectionEntity row = new WealthConnectionEntity();
+		row.setProvider("ai-agent");
+		row.setBaseUrl("https://ai-agent.test");
+		row.setEnabled(true);
+		row.setCredentialEnc("enc");
+		when(connections.findAll()).thenReturn(List.of(row));
+		when(cipher.decrypt("enc")).thenReturn("agent-secret");
+	}
+
+	private static WorkflowJudgeRequestDto judgeRequest(String id) {
+		WorkflowJudgeRequestDto request = new WorkflowJudgeRequestDto();
+		request.setId(id);
+		return request;
+	}
+
+	private static com.fasterxml.jackson.databind.JsonNode json(String text) {
+		try {
+			return new com.fasterxml.jackson.databind.ObjectMapper().readTree(text);
+		} catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	@Test
+	void theAiAgentIsAskedAboutAnOpenLineWithTextAmountDayAndDirectionOnlyAndItsSuggestionIsReturned() {
+		agentOn();
+		WealthTransactionEntity candidate = existing(CANDIDATE, "ORACLE SINGAPORE");
+		candidate.setAccountId(ACCOUNT);
+		when(workflow.find(USER, ITEM)).thenReturn(open(CANDIDATE));
+		when(transactions.findByIds(USER, List.of(CANDIDATE))).thenReturn(List.of(candidate));
+		when(agent.judgeMatch(eq("https://ai-agent.test"), eq("agent-secret"), any())).thenReturn(json("{\"ok\":true,\"verdict\":\"same\",\"candidateId\":\"" + CANDIDATE + "\",\"reason\":\"Same shop.\",\"confidence\":91}"));
+
+		WorkflowJudgeDto out = service.judge(judgeRequest(ITEM));
+
+		assertEquals("same", out.getVerdict());
+		assertEquals(CANDIDATE, out.getCandidateId());
+		assertEquals("Same shop.", out.getReason());
+		assertEquals(91, out.getConfidence());
+		verify(agent).judgeMatch(eq("https://ai-agent.test"), eq("agent-secret"), argThat(body -> {
+			String text = body.toString();
+			return body.path("line").path("amount").decimalValue().compareTo(new BigDecimal("99.65")) == 0 && "2026-11-20".equals(body.path("line").path("day").asText())
+					&& "debit".equals(body.path("line").path("direction").asText()) && "ORACLE SINGAPORE".equals(body.path("line").path("description").asText())
+					&& body.path("candidates").get(0).path("sameAccount").asBoolean() && !text.contains(ACCOUNT) && !text.contains(USER);
+		}));
+		verify(workflow, never()).insert(any());
+		verify(transactions, never()).insert(any());
+	}
+
+	@Test
+	void aSuggestionForATransactionThatWasNotAskedAboutIsNotUsedAndTroubleWithTheAgentGivesANoteNotAnError() {
+		agentOn();
+		when(workflow.find(USER, ITEM)).thenReturn(open(CANDIDATE));
+		when(transactions.findByIds(USER, List.of(CANDIDATE))).thenReturn(List.of(existing(CANDIDATE, "ORACLE SINGAPORE")));
+		when(agent.judgeMatch(any(), any(), any())).thenReturn(json("{\"ok\":true,\"verdict\":\"same\",\"candidateId\":\"cccccccc-2222-3333-4444-555555555555\",\"reason\":\"x\"}"));
+		WorkflowJudgeDto invented = service.judge(judgeRequest(ITEM));
+		assertEquals("unsure", invented.getVerdict());
+		assertEquals(null, invented.getCandidateId());
+
+		org.mockito.Mockito.doThrow(new AgentFailure("AI_DEFERRED", 5000, "busy")).when(agent).judgeMatch(any(), any(), any());
+		WorkflowJudgeDto busy = service.judge(judgeRequest(ITEM));
+		assertEquals(null, busy.getVerdict());
+		assertTrue(busy.getNote().contains("busy"));
+		org.mockito.Mockito.doThrow(new AgentFailure("UNREACHABLE", 0)).when(agent).judgeMatch(any(), any(), any());
+		assertTrue(service.judge(judgeRequest(ITEM)).getNote().contains("Decide it yourself"));
+	}
+
+	@Test
+	void withoutAnAgentACandidateOrAnOpenLineOfTheUsersThereIsNoSuggestion() {
+		when(workflow.find(USER, ITEM)).thenReturn(open(CANDIDATE));
+		when(transactions.findByIds(USER, List.of(CANDIDATE))).thenReturn(List.of(existing(CANDIDATE, "X")));
+		when(connections.findAll()).thenReturn(List.of());
+		assertTrue(service.judge(judgeRequest(ITEM)).getNote().contains("not set up"));
+		verify(agent, never()).judgeMatch(any(), any(), any());
+
+		when(transactions.findByIds(USER, List.of(CANDIDATE))).thenReturn(List.of());
+		assertEquals(BaseError.WORKFLOW_DECISION_INVALID, assertThrows(KarthiException.class, () -> service.judge(judgeRequest(ITEM))).getMessage());
+
+		when(workflow.find(USER, ITEM)).thenReturn(null);
+		assertEquals(BaseError.WORKFLOW_NOT_FOUND, assertThrows(KarthiException.class, () -> service.judge(judgeRequest(ITEM))).getMessage());
+		WealthTransactionWorkflowEntity decided = open(CANDIDATE);
+		decided.setStatus("merged");
+		when(workflow.find(USER, ITEM)).thenReturn(decided);
+		assertEquals(BaseError.WORKFLOW_NOT_FOUND, assertThrows(KarthiException.class, () -> service.judge(judgeRequest(ITEM))).getMessage());
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.judge(judgeRequest("not-an-id"))).getMessage());
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.judge(null)).getMessage());
 	}
 
 	private WealthTransactionWorkflowEntity open(String candidates) {

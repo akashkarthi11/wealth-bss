@@ -177,6 +177,7 @@ public final class WealthServiceConstants {
 	public static final String TRANSACTIONS_DELETE = "/delete";
 	public static final String TRANSACTIONS_WORKFLOW_LIST = "/workflow/list";
 	public static final String TRANSACTIONS_WORKFLOW_DECIDE = "/workflow/decide";
+	public static final String TRANSACTIONS_WORKFLOW_JUDGE = "/workflow/judge";
 	// statement lines: where a transaction came from, what it is called when nothing better is known, and how alike two descriptions must be to be the same payment
 	public static final String STATEMENT_REF_PREFIX = "stmt:";
 	public static final String STATEMENT_CATEGORY = "Bank statement";

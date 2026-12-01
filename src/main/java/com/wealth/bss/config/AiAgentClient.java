@@ -134,6 +134,13 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "extract_statement", STEP_SECONDS);
 	}
 
+	// Is a bank line held for review the same payment as one of its stored candidates? One model call in the agent; the answer is a suggestion (verdict, candidate_id, reason, confidence).
+	public JsonNode judgeMatch(String baseUrl, String secret, JsonNode request) {
+		ObjectNode body = request.deepCopy();
+		body.put("action", "judge_match");
+		return call(baseUrl, secret, body, "judge_match", STEP_SECONDS);
+	}
+
 	// One step on the agent's own made-up company: proves the whole path to the model without any stored evidence.
 	public JsonNode selftest(String baseUrl, String secret, int step) {
 		ObjectNode body = mapper.createObjectNode();

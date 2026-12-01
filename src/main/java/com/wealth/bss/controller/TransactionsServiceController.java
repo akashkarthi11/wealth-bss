@@ -16,6 +16,8 @@ import com.wealth.common.model.dto.transaction.TransactionDto;
 import com.wealth.common.model.dto.transaction.TransactionPageDto;
 import com.wealth.common.model.dto.transaction.TransactionPageRequestDto;
 import com.wealth.common.model.dto.transaction.WorkflowDecisionRequestDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeRequestDto;
 import com.wealth.common.model.dto.transaction.WorkflowItemDto;
 import com.wealth.bss.serviceinterface.IfTransactionWorkflowService;
 import java.util.List;
@@ -69,6 +71,12 @@ public class TransactionsServiceController implements IfTransactionsServiceContr
 	public ResponseEntity<ApiResponse<Boolean, Void>> workflowDecide(WorkflowDecisionRequestDto request) throws KarthiException {
 		LOGGER.info("Entering workflowDecide");
 		return responseTemplate.apires(workflowService.decide(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<WorkflowJudgeDto, Void>> workflowJudge(WorkflowJudgeRequestDto request) throws KarthiException {
+		LOGGER.info("Entering workflowJudge");
+		return responseTemplate.apires(workflowService.judge(request), BaseError.Success);
 	}
 
 	@Override

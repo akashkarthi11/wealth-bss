@@ -14,6 +14,8 @@ import com.wealth.common.model.dto.transaction.TransactionDto;
 import com.wealth.common.model.dto.transaction.TransactionPageDto;
 import com.wealth.common.model.dto.transaction.TransactionPageRequestDto;
 import com.wealth.common.model.dto.transaction.WorkflowDecisionRequestDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeDto;
+import com.wealth.common.model.dto.transaction.WorkflowJudgeRequestDto;
 import com.wealth.common.model.dto.transaction.WorkflowItemDto;
 import java.util.List;
 
@@ -38,6 +40,9 @@ public interface IfTransactionsServiceContract {
 
 	@PostMapping(WealthServiceConstants.TRANSACTIONS_WORKFLOW_DECIDE)
 	ResponseEntity<ApiResponse<Boolean, Void>> workflowDecide(@RequestBody WorkflowDecisionRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.TRANSACTIONS_WORKFLOW_JUDGE)
+	ResponseEntity<ApiResponse<WorkflowJudgeDto, Void>> workflowJudge(@RequestBody WorkflowJudgeRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.TRANSACTIONS_DELETE)
 	ResponseEntity<ApiResponse<Boolean, Void>> delete(@RequestBody IdRequestDto request) throws KarthiException;
