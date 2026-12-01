@@ -183,6 +183,28 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		return started;
 	}
 
+	// The agent does the searching and the saving; it works within a time budget, so it is asked again while it says stocks are left (a few times at most).
+	@Override
+	public int researchHeldStocks() {
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return -1;
+		}
+		int stored = 0;
+		try {
+			for (int call = 0; call < WealthServiceConstants.WEB_RESEARCH_MAX_CALLS; call++) {
+				JsonNode out = agent.research(connection.get()[0], connection.get()[1]);
+				stored += out.path("stored").asInt(0);
+				if (out.path("remaining").asInt(0) <= 0) {
+					break;
+				}
+			}
+		} catch (AgentFailure failure) {
+			LOGGER.warn("The news research could not finish: " + failure.getCode());
+		}
+		return stored;
+	}
+
 	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.
 	private void runQueued(String userId, String symbol, String base, String key, WealthAdvisorStockEntity latest) {
 		try {

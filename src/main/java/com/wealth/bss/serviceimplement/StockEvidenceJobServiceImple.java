@@ -100,7 +100,23 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			worker.execute(this::runNewStocks);
 			return 1;
 		}
+		// Every 3 hours, any day and hour: the news research of every held stock (the same on/off as the daily job). The lock lasts the 3 hours, so a restart or a second instance does not repeat it.
+		if (nexusCache.tryLock(WealthServiceConstants.WEB_RESEARCH_LOCK, Duration.ofHours(WealthServiceConstants.WEB_RESEARCH_HOURS))) {
+			worker.execute(this::runResearch);
+			return 1;
+		}
 		return 0;
+	}
+
+	// The news research, on the job's own thread: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence.
+	private void runResearch() {
+		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob.research");
+		try {
+			int stored = advisor.researchHeldStocks();
+			LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.research | " + (stored < 0 ? "the AI agent is not set up" : stored + " new headlines stored"));
+		} catch (RuntimeException e) {
+			LOGGER.warn("The news research stopped (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	// New stocks, on the job's own thread: the price history and the evidence (each fetches only what is not stored yet), then the Stock Advisor run of each new stock, which everyone then sees.

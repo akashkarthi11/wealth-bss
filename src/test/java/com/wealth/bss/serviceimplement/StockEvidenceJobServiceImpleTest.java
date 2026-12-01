@@ -62,6 +62,7 @@ class StockEvidenceJobServiceImpleTest {
 		usage = mock(IfApiUsageService.class);
 		settings = new EvidenceJobSettings();
 		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(true);
+		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(false);
 		org.mockito.Mockito.doAnswer(i -> {
 			((BooleanSupplier) i.getArgument(1)).getAsBoolean();
 			return null;
@@ -127,7 +128,7 @@ class StockEvidenceJobServiceImpleTest {
 		assertEquals(0, at("2026-12-05T18:00:00").runDue(KEY), "Saturday");
 		assertEquals(0, at("2026-12-06T18:00:00").runDue(KEY), "Sunday");
 		assertEquals(0, at("2026-12-01T16:59:00").runDue(KEY), "before 17:00");
-		verify(nexusCache, never()).tryLock(any(), any(Duration.class));
+		verify(nexusCache, never()).tryLock(eq("wealth:evidence-new-stocks"), any(Duration.class));
 		verify(broker, never()).priceHistoryStartAs(any());
 		verify(evidence, never()).collectAs(any());
 	}
@@ -240,13 +241,39 @@ class StockEvidenceJobServiceImpleTest {
 		verify(advisor).runNewStocks();
 	}
 
+
+	@Test
+	void everyThreeHoursTheNewsResearchRunsOnAnyDayAndHourOnceUnderItsLock() {
+		when(nexusCache.tryLock(eq("wealth:stock-web-research"), eq(Duration.ofHours(3)))).thenReturn(true);
+		when(advisor.researchHeldStocks()).thenReturn(12);
+
+		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+
+		verify(advisor).researchHeldStocks();
+		verify(broker, never()).priceHistoryStartAs(any());
+	}
+
+	@Test
+	void theNewsResearchIsNotRepeatedWhileItsLockIsTakenOrWhileTheJobIsOffAndAFailureIsNeverThrown() {
+		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
+		verify(advisor, never()).researchHeldStocks();
+
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(true);
+		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
+		verify(advisor, never()).researchHeldStocks();
+
+		settings.set(new EvidenceJobSettings.Values(true, 17, 0));
+		when(advisor.researchHeldStocks()).thenThrow(new IllegalStateException("boom"));
+		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+	}
 	@Test
 	void withNoNewStockNothingExtraRunsAndNoLockIsTaken() {
 		when(advisor.newStockCount()).thenReturn(0);
 
 		assertEquals(0, at("2026-12-05T11:00:00").runDue(KEY));
 
-		verify(nexusCache, never()).tryLock(any(), any(Duration.class));
+		verify(nexusCache, never()).tryLock(eq("wealth:evidence-new-stocks"), any(Duration.class));
 		verify(advisor, never()).runNewStocks();
 	}
 

@@ -214,6 +214,27 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
+	void theNewsResearchIsAskedAgainWhileTheAgentSaysStocksAreLeftAndTheStoredHeadlinesAreCounted() {
+		agentOn();
+		when(agent.research("https://ai-agent.test", "agent-secret")).thenReturn(json("{\"ok\":true,\"stored\":7,\"remaining\":3}"), json("{\"ok\":true,\"stored\":4,\"remaining\":0}"));
+
+		assertEquals(11, service.researchHeldStocks());
+
+		verify(agent, times(2)).research("https://ai-agent.test", "agent-secret");
+	}
+
+	@Test
+	void theNewsResearchDoesNothingWhenTheAgentIsNotSetUpAndKeepsWhatItStoredWhenTheAgentFailsLater() {
+		when(connections.findAll()).thenReturn(List.of());
+		assertEquals(-1, service.researchHeldStocks());
+		verify(agent, never()).research(anyString(), anyString());
+
+		agentOn();
+		when(agent.research(anyString(), anyString())).thenReturn(json("{\"ok\":true,\"stored\":5,\"remaining\":2}")).thenThrow(new AgentFailure("UNREACHABLE", 0));
+		assertEquals(5, service.researchHeldStocks());
+	}
+
+	@Test
 	void runAllQueuesEveryStockNotAlreadyRunningOrDoneTodayAndEachIsStartedAndDrivenOnTheWorker() {
 		agentOn();
 		WealthAdvisorStockEntity today = row("BEL", RUN, "completed", 9, "HOLD");

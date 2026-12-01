@@ -27,4 +27,7 @@ public interface IfStockAdvisorService {
 
 	// The job's call, with no signed-in user: runs, one after another, the stocks that have no run yet. Returns how many were run; 0 when the agent is not set up.
 	int runNewStocks();
+
+	// The job's 3 hourly call: the agent researches the news of every held stock and saves the fresh headlines as unverified evidence. Returns how many headlines were stored; -1 when the agent is not set up.
+	int researchHeldStocks();
 }

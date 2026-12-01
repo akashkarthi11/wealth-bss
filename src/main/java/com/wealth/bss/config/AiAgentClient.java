@@ -119,6 +119,13 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "advance", STEP_SECONDS);
 	}
 
+
+	// The 3 hourly research: the agent searches Google News for every held stock and saves the fresh, relevant headlines as unverified evidence. The answer says how many were stored and how many stocks are left (the agent works within a time budget).
+	public JsonNode research(String baseUrl, String secret) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "research");
+		return call(baseUrl, secret, body, "research", STEP_SECONDS);
+	}
 	// The statement text (personal details already hidden) in; the model's JSON answer as text under "answer" out: the transactions and the headline figures. The caller checks every row and figure.
 	public JsonNode extractStatement(String baseUrl, String secret, String text) {
 		ObjectNode body = mapper.createObjectNode();
