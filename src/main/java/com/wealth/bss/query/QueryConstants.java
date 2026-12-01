@@ -690,6 +690,20 @@ public final class QueryConstants {
 	// the runs that are not finished and that nobody has moved for some minutes (their driver stopped, usually with a restart of this server), oldest first; a run nobody moved for a day is left alone
 	public static final String FIND_ADVISOR_STALLED_RUNS = "SELECT R.TICKER AS SYMBOL, CAST(R.ID AS TEXT) AS RUN_ID, R.STATUS AS STATUS, R.NEXT_STEP AS STEP FROM WEALTH_STOCK_ADVISOR_RUNS R "
 			+ "WHERE R.STATUS IN ('queued', 'running') AND R.UPDATED_AT < NOW() - (? * INTERVAL '1 minute') AND R.UPDATED_AT > NOW() - INTERVAL '24 hours' ORDER BY R.UPDATED_AT LIMIT 5";
+	// predictions whose horizon has passed and that have no evaluation yet, oldest first, a batch at a time; the instrument id is joined in for the price lookup
+	public static final String FIND_DUE_PREDICTIONS = "SELECT CAST(P.ID AS TEXT) AS ID, P.TICKER AS TICKER, P.ACTION AS ACTION, P.AS_OF AS AS_OF, P.REFERENCE_PRICE AS REFERENCE_PRICE, "
+			+ "P.HORIZON_DAYS AS HORIZON_DAYS, CAST(I.ID AS TEXT) AS INSTRUMENT_ID FROM WEALTH_STOCK_ADVISOR_PREDICTIONS P JOIN WEALTH_INSTRUMENTS I ON UPPER(I.SYMBOL) = UPPER(P.TICKER) "
+			+ "WHERE NOT EXISTS (SELECT 1 FROM WEALTH_STOCK_ADVISOR_EVALUATIONS E WHERE E.PREDICTION_ID = P.ID) AND P.AS_OF + (P.HORIZON_DAYS * INTERVAL '1 day') <= NOW() "
+			+ "AND P.REFERENCE_PRICE IS NOT NULL ORDER BY P.AS_OF LIMIT ?";
+	// the stored price nearest a day, within the given number of days either side; null when nothing stored is close enough
+	public static final String FIND_NEAREST_INSTRUMENT_PRICE = "SELECT PRICE FROM WEALTH_INSTRUMENT_PRICES WHERE INSTRUMENT_ID = CAST(? AS UUID) AND REJECTED_AT IS NULL "
+			+ "AND AS_OF BETWEEN CAST(? AS DATE) - (? * INTERVAL '1 day') AND CAST(? AS DATE) + (? * INTERVAL '1 day') ORDER BY ABS(CAST(AS_OF AS DATE) - CAST(? AS DATE)) ASC LIMIT 1";
+	public static final String INSERT_ADVISOR_EVALUATION = "INSERT INTO WEALTH_STOCK_ADVISOR_EVALUATIONS (PREDICTION_ID, OBSERVED_PRICE, STOCK_RETURN_PCT, OUTCOME, NOTES) VALUES (CAST(? AS UUID), ?, ?, ?, ?)";
+	// every prediction with its run's company and debate length, and its evaluation once there is one (null fields while still pending), newest first, a generous cap
+	public static final String FIND_ADVISOR_SCORECARD = "SELECT P.TICKER AS TICKER, R.STOCK_NAME AS COMPANY, P.ACTION AS ACTION, P.AS_OF AS AS_OF, P.REFERENCE_PRICE AS REFERENCE_PRICE, "
+			+ "P.HORIZON_DAYS AS HORIZON_DAYS, R.TOTAL_STEPS AS TOTAL_STEPS, E.OUTCOME AS OUTCOME, E.OBSERVED_PRICE AS OBSERVED_PRICE, E.STOCK_RETURN_PCT AS STOCK_RETURN_PCT, E.EVALUATED_AT AS EVALUATED_AT "
+			+ "FROM WEALTH_STOCK_ADVISOR_PREDICTIONS P JOIN WEALTH_STOCK_ADVISOR_RUNS R ON R.ID = P.RUN_ID LEFT JOIN WEALTH_STOCK_ADVISOR_EVALUATIONS E ON E.PREDICTION_ID = P.ID "
+			+ "ORDER BY P.AS_OF DESC LIMIT 1000";
 
 	// the newest announcement or news item NSE listed for a ticker, and per ticker how many are stored, the newest one's time and category
 	public static final String FIND_LATEST_ANNOUNCEMENT_AT = "SELECT MAX(PUBLISHED_AT) FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES WHERE RUN_ID IS NULL AND TICKER = ? AND PUBLISHER = 'NSE' "

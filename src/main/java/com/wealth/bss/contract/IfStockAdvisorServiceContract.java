@@ -11,6 +11,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
 import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorScorecardDto;
 
 // Admin only (the service checks the role); every call is about the caller's own holdings and runs.
 @RequestMapping(WealthServiceConstants.ADVISOR_BASE)
@@ -27,4 +28,7 @@ public interface IfStockAdvisorServiceContract {
 
 	@PostMapping(WealthServiceConstants.ADVISOR_DETAIL)
 	ResponseEntity<ApiResponse<AdvisorRunDto, Void>> detail(@RequestBody AdvisorRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ADVISOR_SCORECARD)
+	ResponseEntity<ApiResponse<AdvisorScorecardDto, Void>> scorecard() throws KarthiException;
 }

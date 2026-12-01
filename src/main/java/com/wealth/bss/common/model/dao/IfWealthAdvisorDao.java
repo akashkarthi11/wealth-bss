@@ -1,8 +1,10 @@
 package com.wealth.bss.common.model.dao;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import com.wealth.bss.common.model.entity.WealthAdvisorMessageEntity;
+import com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity;
 import com.wealth.bss.common.model.entity.WealthAdvisorStockEntity;
 
 public interface IfWealthAdvisorDao {
@@ -27,4 +29,16 @@ public interface IfWealthAdvisorDao {
 
 	// The runs that are queued or running but that nobody has moved for the given minutes (symbol, run id, status, next step), oldest first, a few at most.
 	List<WealthAdvisorStockEntity> findStalledRuns(int minutes);
+
+	// Predictions whose horizon has passed and that have no evaluation yet (ticker, action, asOf, referencePrice, horizonDays, instrumentId), oldest first, a batch at a time.
+	List<WealthAdvisorPredictionEntity> findDuePredictions(int max);
+
+	// The stored price of the instrument nearest the given day, within the given number of days either side; null when nothing stored is close enough.
+	BigDecimal findNearestPrice(String instrumentId, String day, int toleranceDays);
+
+	// Saves how a prediction turned out; the caller never calls this twice for the same prediction.
+	void insertEvaluation(String predictionId, BigDecimal observedPrice, BigDecimal stockReturnPct, String outcome, String notes);
+
+	// Every prediction with its run's company and debate length, and its evaluation once there is one (newest first, a generous cap): the data behind the scorecard.
+	List<WealthAdvisorPredictionEntity> findScorecard();
 }

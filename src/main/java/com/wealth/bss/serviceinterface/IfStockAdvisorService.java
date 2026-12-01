@@ -3,6 +3,7 @@ package com.wealth.bss.serviceinterface;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
 import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorScorecardDto;
 
 // The Stock Advisor for the stocks anyone holds, the same list and the same results for every user. The debate itself runs in the AI agent (Connections, provider ai-agent), which reads the evidence and
 // saves every step in the database; this service starts a run, keeps asking the agent for the next step in the background until the run ends, and reads the saved results. The agent starts a run only for
@@ -34,4 +35,11 @@ public interface IfStockAdvisorService {
 	// The tick's call, with no signed-in user: a run whose driver stopped (this server restarted in the middle of it) is driven again from its saved step. Returns how many were taken up; 0 when the
 	// agent is not set up or nothing has stalled.
 	int resumeStalledRuns();
+
+	// The job's daily call, with no signed-in user: judges every prediction whose horizon has passed against the stored price (no index price is stored, so against the stock's own move) and
+	// writes its evaluation. A prediction still unmatched after its grace period is marked invalid rather than retried forever. Returns how many were judged (evaluated or marked invalid).
+	int evaluatePredictions();
+
+	// How the Stock Advisor's past BUY/HOLD/SELL calls have turned out: totals, by decision, by debate length, and the calls themselves. The same for every signed-in user.
+	AdvisorScorecardDto scorecard();
 }

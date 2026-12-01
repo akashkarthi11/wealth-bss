@@ -538,6 +538,7 @@ public final class WealthServiceConstants {
 	public static final String ADVISOR_RUN = "/run";
 	public static final String ADVISOR_RUN_ALL = "/run-all";
 	public static final String ADVISOR_DETAIL = "/detail";
+	public static final String ADVISOR_SCORECARD = "/scorecard";
 	public static final String AI_AGENT_PROVIDER = "ai-agent";
 	public static final int ADVISOR_STEPS = 27;
 	public static final int ADVISOR_MAX_FAILURES = 8;
@@ -545,6 +546,12 @@ public final class WealthServiceConstants {
 	// A run nobody has moved for this many minutes has lost its driver (this server restarted); one server takes the same run up again this many times at most.
 	public static final int ADVISOR_STALLED_MINUTES = 3;
 	public static final int ADVISOR_MAX_RESUMES = 3;
+	// A completed BUY/HOLD/SELL call is judged against the stock's own move (no index price is stored): within this band either side counts as HOLD being right; a stored price within this
+	// many days of the target day is close enough to use; a call still unmatched this many days past its target day is marked invalid (not retried forever) instead of staying pending.
+	public static final double PREDICTION_BAND_PCT = 5.0;
+	public static final int PREDICTION_PRICE_TOLERANCE_DAYS = 5;
+	public static final int PREDICTION_GRACE_DAYS = 10;
+	public static final int PREDICTION_EVALUATE_BATCH_MAX = 100;
 	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
 	public static final int TECHNICAL_MIN_CLOSES = 50;
 	public static final int TECHNICAL_MAX_AGE_DAYS = 7;

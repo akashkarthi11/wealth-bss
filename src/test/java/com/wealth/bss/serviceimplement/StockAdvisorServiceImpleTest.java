@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -452,5 +453,125 @@ class StockAdvisorServiceImpleTest {
 		dto.setSymbol(symbol);
 		dto.setRunId(runId);
 		return dto;
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity due(String id, String instrumentId, java.time.LocalDate asOfDay, int horizonDays, String referencePrice) {
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity row = new com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity();
+		row.setId(id);
+		row.setInstrumentId(instrumentId);
+		row.setTicker("HAL");
+		row.setAction("BUY");
+		row.setAsOf(Timestamp.valueOf(asOfDay.atStartOfDay()));
+		row.setReferencePrice(new java.math.BigDecimal(referencePrice));
+		row.setHorizonDays(horizonDays);
+		return row;
+	}
+
+	@Test
+	void aDuePredictionWithANearbyStoredPriceIsJudgedAgainstTheBandAndNothingElseIsChanged() {
+		java.time.LocalDate today = java.time.LocalDate.now();
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity buyWin = due("p1", "inst-1", today.minusDays(30), 30, "100.00");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity sellLoss = due("p2", "inst-1", today.minusDays(30), 30, "100.00");
+		sellLoss.setAction("SELL");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity holdFlat = due("p3", "inst-1", today.minusDays(30), 30, "100.00");
+		holdFlat.setAction("HOLD");
+		when(advisor.findDuePredictions(100)).thenReturn(List.of(buyWin, sellLoss, holdFlat));
+		when(advisor.findNearestPrice(eq("inst-1"), eq(today.toString()), eq(5))).thenReturn(new java.math.BigDecimal("106.00"), new java.math.BigDecimal("94.00"), new java.math.BigDecimal("101.00"));
+
+		assertEquals(3, service.evaluatePredictions());
+
+		verify(advisor).insertEvaluation(eq("p1"), eq(new java.math.BigDecimal("106.00")), argThatReturnNear(6.0), eq("outperformed"), eq(null));
+		verify(advisor).insertEvaluation(eq("p2"), eq(new java.math.BigDecimal("94.00")), argThatReturnNear(-6.0), eq("underperformed"), eq(null));
+		verify(advisor).insertEvaluation(eq("p3"), eq(new java.math.BigDecimal("101.00")), argThatReturnNear(1.0), eq("in_line"), eq(null));
+	}
+
+	private static java.math.BigDecimal argThatReturnNear(double expected) {
+		return org.mockito.ArgumentMatchers.argThat(v -> v != null && Math.abs(v.doubleValue() - expected) < 0.01);
+	}
+
+	@Test
+	void aPredictionExactlyOnTheBandEdgeCountsAsInLineAndNothingIsEvaluatedTwice() {
+		java.time.LocalDate today = java.time.LocalDate.now();
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity edge = due("p1", "inst-1", today.minusDays(90), 90, "100.00");
+		when(advisor.findDuePredictions(100)).thenReturn(List.of(edge));
+		when(advisor.findNearestPrice("inst-1", today.toString(), 5)).thenReturn(new java.math.BigDecimal("105.00"));
+
+		assertEquals(1, service.evaluatePredictions());
+
+		verify(advisor).insertEvaluation(eq("p1"), any(), argThatReturnNear(5.0), eq("in_line"), eq(null));
+	}
+
+	@Test
+	void aDuePredictionWithNoNearbyPriceIsSkippedWithinItsGracePeriodAndMarkedInvalidOnceWellPastIt() {
+		java.time.LocalDate today = java.time.LocalDate.now();
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity withinGrace = due("p1", "inst-1", today.minusDays(33), 30, "100.00");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity pastGrace = due("p2", "inst-1", today.minusDays(60), 30, "100.00");
+		when(advisor.findDuePredictions(100)).thenReturn(List.of(withinGrace, pastGrace));
+		when(advisor.findNearestPrice(anyString(), anyString(), eq(5))).thenReturn(null);
+
+		assertEquals(1, service.evaluatePredictions());
+
+		verify(advisor, never()).insertEvaluation(eq("p1"), any(), any(), any(), any());
+		verify(advisor).insertEvaluation(eq("p2"), eq(null), eq(null), eq("invalid"), any());
+	}
+
+	@Test
+	void whenNothingIsDueNothingIsLookedUpOrWritten() {
+		when(advisor.findDuePredictions(100)).thenReturn(List.of());
+		assertEquals(0, service.evaluatePredictions());
+		verify(advisor, never()).findNearestPrice(any(), any(), anyInt());
+		verify(advisor, never()).insertEvaluation(any(), any(), any(), any(), any());
+	}
+
+	private static com.wealth.common.model.dto.advisor.AdvisorPredictionDto callOf(com.wealth.common.model.dto.advisor.AdvisorScorecardDto dto, String ticker, String action) {
+		return dto.getCalls().stream().filter(c -> ticker.equals(c.getTicker()) && action.equals(c.getAction())).findFirst().orElseThrow();
+	}
+
+	@Test
+	void theScorecardCountsJudgedCorrectPendingAndInvalidAndBreaksThemDownByActionAndByDebateLength() {
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity buyRight = scoreRow("HAL", "HAL Limited", "BUY", 27, "outperformed");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity buyWrong = scoreRow("ONGC", "ONGC Limited", "BUY", 27, "underperformed");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity holdRight = scoreRow("ITC", "ITC Limited", "HOLD", 9, "in_line");
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity stillPending = scoreRow("BEL", "BEL Limited", "SELL", 27, null);
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity neverMatched = scoreRow("TRENT", "Trent Limited", "SELL", 27, "invalid");
+		when(advisor.findScorecard()).thenReturn(List.of(buyRight, buyWrong, holdRight, stillPending, neverMatched));
+
+		com.wealth.common.model.dto.advisor.AdvisorScorecardDto dto = service.scorecard();
+
+		assertEquals(3, dto.getJudged());
+		assertEquals(2, dto.getCorrect());
+		assertEquals(1, dto.getPending());
+		assertEquals(1, dto.getInvalid());
+		assertEquals(5, dto.getCalls().size());
+		assertTrue(callOf(dto, "HAL", "BUY").isCorrect());
+		assertFalse(callOf(dto, "ONGC", "BUY").isCorrect());
+		assertTrue(callOf(dto, "ONGC", "BUY").isJudged(), "judged, just wrong");
+		assertFalse(callOf(dto, "BEL", "SELL").isJudged(), "still pending");
+		assertFalse(callOf(dto, "TRENT", "SELL").isJudged(), "could never be matched to a price");
+
+		var byAction = dto.getByAction().stream().collect(java.util.stream.Collectors.toMap(com.wealth.common.model.dto.advisor.AdvisorScorecardGroupDto::getLabel, java.util.function.Function.identity()));
+		assertEquals(2, byAction.get("BUY").getJudged());
+		assertEquals(1, byAction.get("BUY").getCorrect());
+		assertEquals(1, byAction.get("HOLD").getJudged());
+		assertTrue(byAction.get("HOLD").getCorrect() == 1);
+		assertFalse(byAction.containsKey("SELL"), "the two SELL rows are pending and invalid, neither is judged");
+
+		var byLength = dto.getByDebateLength().stream().collect(java.util.stream.Collectors.toMap(com.wealth.common.model.dto.advisor.AdvisorScorecardGroupDto::getLabel, java.util.function.Function.identity()));
+		assertEquals(2, byLength.get("27").getJudged());
+		assertEquals(1, byLength.get("27").getCorrect());
+		assertEquals(1, byLength.get("9").getJudged());
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity scoreRow(String ticker, String company, String action, int totalSteps, String outcome) {
+		com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity row = new com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity();
+		row.setTicker(ticker);
+		row.setCompany(company);
+		row.setAction(action);
+		row.setTotalSteps(totalSteps);
+		row.setOutcome(outcome);
+		row.setAsOf(Timestamp.from(Instant.now()));
+		row.setReferencePrice(new java.math.BigDecimal("100.00"));
+		row.setHorizonDays(30);
+		return row;
 	}
 }

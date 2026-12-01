@@ -13,6 +13,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
 import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorScorecardDto;
 
 @RestController
 public class StockAdvisorServiceController implements IfStockAdvisorServiceContract {
@@ -49,5 +50,11 @@ public class StockAdvisorServiceController implements IfStockAdvisorServiceContr
 	public ResponseEntity<ApiResponse<AdvisorRunDto, Void>> detail(AdvisorRequestDto request) throws KarthiException {
 		LOGGER.info("Entering stock advisor detail");
 		return responseTemplate.apires(advisorService.detail(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AdvisorScorecardDto, Void>> scorecard() throws KarthiException {
+		LOGGER.info("Entering stock advisor scorecard");
+		return responseTemplate.apires(advisorService.scorecard(), BaseError.Success);
 	}
 }

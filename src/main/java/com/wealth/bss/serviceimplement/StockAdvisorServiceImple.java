@@ -1,6 +1,12 @@
 package com.wealth.bss.serviceimplement;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthAdvisorDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthAdvisorMessageEntity;
+import com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity;
 import com.wealth.bss.common.model.entity.WealthAdvisorStockEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.AiAgentClient;
@@ -32,8 +39,11 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorMessageDto;
+import com.wealth.common.model.dto.advisor.AdvisorPredictionDto;
 import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
 import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorScorecardDto;
+import com.wealth.common.model.dto.advisor.AdvisorScorecardGroupDto;
 import com.wealth.common.model.dto.advisor.AdvisorStockDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
@@ -238,6 +248,114 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			}
 		}
 		return resumed;
+	}
+
+	// A prediction is judged against the stock's own price move (no index is stored): within the band either side is "in_line" (HOLD is right), clearly above is "outperformed" (BUY is right),
+	// clearly below is "underperformed" (SELL is right). A price near enough the target day is found with some tolerance; one still unmatched well past its target day is marked invalid so it is
+	// not retried forever.
+	@Override
+	public int evaluatePredictions() {
+		List<WealthAdvisorPredictionEntity> due = advisorDao.findDuePredictions(WealthServiceConstants.PREDICTION_EVALUATE_BATCH_MAX);
+		LocalDate today = LocalDate.now(ZoneId.of(WealthServiceConstants.BROKER_ZONE));
+		int judged = 0;
+		for (WealthAdvisorPredictionEntity row : due) {
+			LocalDate targetDay = row.getAsOf().toLocalDateTime().toLocalDate().plusDays(row.getHorizonDays());
+			BigDecimal observed = advisorDao.findNearestPrice(row.getInstrumentId(), targetDay.toString(), WealthServiceConstants.PREDICTION_PRICE_TOLERANCE_DAYS);
+			if (observed != null) {
+				BigDecimal returnPct = observed.subtract(row.getReferencePrice()).divide(row.getReferencePrice(), 6, RoundingMode.HALF_UP).multiply(BigDecimal.valueOf(100));
+				advisorDao.insertEvaluation(row.getId(), observed, returnPct, outcomeOf(returnPct), null);
+				judged++;
+			} else if (ChronoUnit.DAYS.between(targetDay, today) > WealthServiceConstants.PREDICTION_GRACE_DAYS) {
+				advisorDao.insertEvaluation(row.getId(), null, null, "invalid", "No stored price was found near the target day.");
+				judged++;
+			}
+		}
+		return judged;
+	}
+
+	private static String outcomeOf(BigDecimal returnPct) {
+		double value = returnPct.doubleValue();
+		if (value > WealthServiceConstants.PREDICTION_BAND_PCT) {
+			return "outperformed";
+		}
+		return value < -WealthServiceConstants.PREDICTION_BAND_PCT ? "underperformed" : "in_line";
+	}
+
+	// Every signed-in user sees the same scorecard (the stocks are shared, like the rest of Stock Advisor).
+	@Override
+	public AdvisorScorecardDto scorecard() {
+		AdvisorScorecardDto dto = new AdvisorScorecardDto();
+		Map<String, int[]> byAction = new LinkedHashMap<>();
+		Map<String, int[]> byDebateLength = new LinkedHashMap<>();
+		for (WealthAdvisorPredictionEntity row : advisorDao.findScorecard()) {
+			boolean pending = row.getOutcome() == null || "pending".equals(row.getOutcome());
+			boolean invalid = "invalid".equals(row.getOutcome());
+			boolean judged = !pending && !invalid;
+			boolean correct = judged && isCorrectCall(row.getAction(), row.getOutcome());
+			if (pending) {
+				dto.setPending(dto.getPending() + 1);
+			} else if (invalid) {
+				dto.setInvalid(dto.getInvalid() + 1);
+			} else {
+				dto.setJudged(dto.getJudged() + 1);
+				if (correct) {
+					dto.setCorrect(dto.getCorrect() + 1);
+				}
+				bump(byAction, row.getAction(), correct);
+				bump(byDebateLength, String.valueOf(row.getTotalSteps()), correct);
+			}
+			dto.getCalls().add(call(row, judged, correct));
+		}
+		dto.setByAction(groups(byAction));
+		dto.setByDebateLength(groups(byDebateLength));
+		return dto;
+	}
+
+	private static boolean isCorrectCall(String action, String outcome) {
+		return switch (action) {
+		case "BUY" -> "outperformed".equals(outcome);
+		case "SELL" -> "underperformed".equals(outcome);
+		case "HOLD" -> "in_line".equals(outcome);
+		default -> false;
+		};
+	}
+
+	private static void bump(Map<String, int[]> groups, String key, boolean correct) {
+		int[] counts = groups.computeIfAbsent(key, k -> new int[2]);
+		counts[0]++;
+		if (correct) {
+			counts[1]++;
+		}
+	}
+
+	private static List<AdvisorScorecardGroupDto> groups(Map<String, int[]> groups) {
+		List<AdvisorScorecardGroupDto> out = new ArrayList<>();
+		for (Map.Entry<String, int[]> entry : groups.entrySet()) {
+			AdvisorScorecardGroupDto group = new AdvisorScorecardGroupDto();
+			group.setLabel(entry.getKey());
+			group.setJudged(entry.getValue()[0]);
+			group.setCorrect(entry.getValue()[1]);
+			out.add(group);
+		}
+		return out;
+	}
+
+	private static AdvisorPredictionDto call(WealthAdvisorPredictionEntity row, boolean judged, boolean correct) {
+		AdvisorPredictionDto dto = new AdvisorPredictionDto();
+		dto.setTicker(row.getTicker());
+		dto.setCompany(row.getCompany());
+		dto.setAction(row.getAction());
+		dto.setAsOf(row.getAsOf());
+		dto.setReferencePrice(row.getReferencePrice());
+		dto.setHorizonDays(row.getHorizonDays());
+		dto.setTotalSteps(row.getTotalSteps());
+		dto.setOutcome(row.getOutcome());
+		dto.setObservedPrice(row.getObservedPrice());
+		dto.setStockReturnPct(row.getStockReturnPct());
+		dto.setEvaluatedAt(row.getEvaluatedAt());
+		dto.setJudged(judged);
+		dto.setCorrect(judged && correct);
+		return dto;
 	}
 
 	// One queued stock, on the worker thread: asks the agent to start its run, then advances it to the end before the next stock gets its turn.

@@ -1,5 +1,6 @@
 package com.wealth.bss.daoimplement;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import com.wealth.bss.common.model.dao.IfWealthAdvisorDao;
 import com.wealth.bss.common.model.entity.WealthAdvisorMessageEntity;
+import com.wealth.bss.common.model.entity.WealthAdvisorPredictionEntity;
 import com.wealth.bss.common.model.entity.WealthAdvisorStockEntity;
 import com.wealth.bss.query.QueryConstants;
 
@@ -61,5 +63,29 @@ public class WealthAdvisorDaoImple extends WealthBaseDaoImple implements IfWealt
 	@Override
 	public List<WealthAdvisorStockEntity> findStalledRuns(int minutes) {
 		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_STALLED_RUNS, new BeanPropertyRowMapper<>(WealthAdvisorStockEntity.class), minutes);
+	}
+
+	@Override
+	public List<WealthAdvisorPredictionEntity> findDuePredictions(int max) {
+		return jdbcTemplate.query(QueryConstants.FIND_DUE_PREDICTIONS, new BeanPropertyRowMapper<>(WealthAdvisorPredictionEntity.class), max);
+	}
+
+	@Override
+	public BigDecimal findNearestPrice(String instrumentId, String day, int toleranceDays) {
+		try {
+			return jdbcTemplate.queryForObject(QueryConstants.FIND_NEAREST_INSTRUMENT_PRICE, BigDecimal.class, instrumentId, day, toleranceDays, day, toleranceDays, day);
+		} catch (EmptyResultDataAccessException e) {
+			return null;
+		}
+	}
+
+	@Override
+	public void insertEvaluation(String predictionId, BigDecimal observedPrice, BigDecimal stockReturnPct, String outcome, String notes) {
+		jdbcTemplate.update(QueryConstants.INSERT_ADVISOR_EVALUATION, predictionId, observedPrice, stockReturnPct, outcome, notes);
+	}
+
+	@Override
+	public List<WealthAdvisorPredictionEntity> findScorecard() {
+		return jdbcTemplate.query(QueryConstants.FIND_ADVISOR_SCORECARD, new BeanPropertyRowMapper<>(WealthAdvisorPredictionEntity.class));
 	}
 }

@@ -184,7 +184,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 					result[0] = "Price history: " + history + " Evidence: " + collected;
 					return !history.startsWith("Not started") && !collected.startsWith("Not started");
 				});
-				note = result[0] == null ? "The run did not finish." : result[0];
+				note = (result[0] == null ? "The run did not finish." : result[0]) + " " + evaluateStep();
 			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("The stock evidence job stopped (" + e.getClass().getSimpleName() + ")");
@@ -192,6 +192,16 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		}
 		settings.finished(Instant.now(clock), note);
 		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob | " + note);
+	}
+
+	// Today's fresh prices are exactly what a maturing prediction needs; judging them here, on its own, means a failure here never stops the price and evidence steps above.
+	private String evaluateStep() {
+		try {
+			return "Predictions judged: " + advisor.evaluatePredictions() + ".";
+		} catch (RuntimeException e) {
+			LOGGER.warn("Judging Stock Advisor predictions stopped (" + e.getClass().getSimpleName() + ")");
+			return "Predictions judged: the step stopped before it finished.";
+		}
 	}
 
 	// The admin who saved the Angel One connection (the owner of its row); the price history signs in with their own saved login.

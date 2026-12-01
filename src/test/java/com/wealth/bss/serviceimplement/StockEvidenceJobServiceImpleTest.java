@@ -146,7 +146,28 @@ class StockEvidenceJobServiceImpleTest {
 		verify(usage).runJob(eq("stock-evidence"), any());
 		verify(nexusCache).tryLock(eq("wealth:evidence-job:2026-12-01"), eq(Duration.ofHours(20)));
 		assertNotNull(settings.lastRunAt());
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored.", settings.lastNote());
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: 0.", settings.lastNote());
+	}
+
+	@Test
+	void theDailyRunAlsoJudgesMaturingPredictionsAfterThePriceAndEvidenceStepsAndCountsThem() {
+		when(advisor.evaluatePredictions()).thenReturn(4);
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		InOrder order = inOrder(evidence, advisor);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(advisor).evaluatePredictions();
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: 4.", settings.lastNote());
+	}
+
+	@Test
+	void aFailureJudgingPredictionsIsNotedButDoesNotLoseThePriceAndEvidenceResult() {
+		doThrow(new IllegalStateException("database down")).when(advisor).evaluatePredictions();
+
+		at("2026-12-01T17:00:00").runDue(KEY);
+
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
 	}
 
 	@Test
@@ -172,7 +193,7 @@ class StockEvidenceJobServiceImpleTest {
 		InOrder order = inOrder(broker, evidence);
 		order.verify(broker, times(3)).priceHistoryProgress();
 		order.verify(evidence).collectAs(OWNER);
-		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored.", settings.lastNote());
+		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored. Predictions judged: 0.", settings.lastNote());
 	}
 
 	@Test
@@ -194,7 +215,7 @@ class StockEvidenceJobServiceImpleTest {
 
 		verify(evidence).collectAs(OWNER);
 		assertTrue(settings.lastNote().startsWith("Price history: Not started (" + BaseError.CREDENTIALS_INCOMPLETE + ")."), settings.lastNote());
-		assertTrue(settings.lastNote().endsWith("Evidence: 2 stocks: 1 statements stored."), settings.lastNote());
+		assertTrue(settings.lastNote().contains("Evidence: 2 stocks: 1 statements stored."), settings.lastNote());
 	}
 
 	@Test
