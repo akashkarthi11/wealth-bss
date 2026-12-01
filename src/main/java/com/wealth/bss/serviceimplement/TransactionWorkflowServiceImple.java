@@ -214,6 +214,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			item.setDirection(row.getDirection());
 			item.setAccountId(row.getAccountId());
 			item.setAccount(accountLabel(userId, row.getAccountId()));
+			item.setAccountHint(row.getAccountId() == null ? row.getAccountHint() : null);
 			for (WealthTransactionEntity candidate : transactionDao.findByIds(userId, ids(row.getCandidateIds()))) {
 				TransactionDto dto = new TransactionDto();
 				dto.setId(candidate.getId());
@@ -268,13 +269,18 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			status = WealthServiceConstants.WORKFLOW_MERGED;
 		}
 		case WealthServiceConstants.DECISION_ACCEPT -> {
+			// The account the user chose on the screen (for a line the reader could not place) must be theirs; without one the line keeps what the reader found.
+			String chosen = request.getAccountId() == null ? "" : request.getAccountId().trim();
+			if (!chosen.isEmpty() && (!ID_SHAPE.matcher(chosen).matches() || !transactionDao.accountBelongsTo(userId, chosen))) {
+				throw new KarthiException(BaseError.TRANSACTION_INVALID);
+			}
 			WealthTransactionEntity entity = new WealthTransactionEntity();
 			entity.setUserId(userId);
 			entity.setKind(kindOf(row.getDirection()));
 			entity.setCategory(WealthServiceConstants.WORKFLOW_SOURCE_ALERT.equals(row.getSource()) ? WealthServiceConstants.GMAIL_CATEGORY : WealthServiceConstants.STATEMENT_CATEGORY);
 			entity.setDescription(cut(row.getDescription(), WealthServiceConstants.TRANSACTION_DESCRIPTION_MAX_LENGTH));
 			entity.setAmount(row.getAmount());
-			entity.setAccountId(row.getAccountId());
+			entity.setAccountId(chosen.isEmpty() ? row.getAccountId() : chosen);
 			entity.setOccurredOn(row.getOccurredOn());
 			entity.setExternalRef(row.getSourceRef());
 			entity.setReviewStatus(WealthServiceConstants.REVIEW_ACCEPTED);

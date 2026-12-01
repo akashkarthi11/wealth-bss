@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -252,6 +253,23 @@ class TransactionWorkflowServiceImpleTest {
 		verify(transactions).insert(argThat(e -> "stmt:4".equals(e.getExternalRef()) && "expense".equals(e.getKind()) && ACCOUNT.equals(e.getAccountId()) && "accepted".equals(e.getReviewStatus())));
 		verify(workflow).decide(USER, ITEM, "accepted");
 		verify(nexus).evict("transactions", USER);
+	}
+
+	@Test
+	void onAcceptTheUserMayChooseTheAccountAndOnlyTheirOwnIsTaken() {
+		when(workflow.decide(any(), any(), any())).thenReturn(true);
+		when(workflow.find(USER, ITEM)).thenReturn(open(""));
+		WorkflowDecisionRequestDto chosen = decision("accept");
+		chosen.setAccountId(CANDIDATE);
+		when(transactions.accountBelongsTo(USER, CANDIDATE)).thenReturn(true);
+		assertTrue(service.decide(chosen));
+		verify(transactions).insert(argThat(e -> CANDIDATE.equals(e.getAccountId())));
+
+		when(transactions.accountBelongsTo(USER, CANDIDATE)).thenReturn(false);
+		assertEquals(BaseError.TRANSACTION_INVALID, assertThrows(KarthiException.class, () -> service.decide(chosen)).getMessage());
+		chosen.setAccountId("nope");
+		assertEquals(BaseError.TRANSACTION_INVALID, assertThrows(KarthiException.class, () -> service.decide(chosen)).getMessage());
+		verify(workflow, times(1)).decide(USER, ITEM, "accepted");
 	}
 
 	@Test
