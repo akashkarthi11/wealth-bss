@@ -59,6 +59,7 @@ class BrokerSyncServiceImpleTest {
 	private com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao balances;
 	private BrokerSyncServiceImple service;
 	private com.wealth.bss.serviceinterface.IfZerodhaService zerodha;
+	private com.wealth.bss.serviceinterface.IfUpstoxService upstox;
 	private com.wealth.bss.common.model.dao.IfWealthUserConnectionDao users;
 	private final java.util.Map<String, com.wealth.bss.common.model.entity.WealthUserConnectionEntity> store = new java.util.HashMap<>();
 
@@ -87,6 +88,8 @@ class BrokerSyncServiceImpleTest {
 		balances = mock(com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao.class);
 		zerodha = mock(com.wealth.bss.serviceinterface.IfZerodhaService.class);
 		when(zerodha.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
+		upstox = mock(com.wealth.bss.serviceinterface.IfUpstoxService.class);
+		when(upstox.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
 		users = mock(com.wealth.bss.common.model.dao.IfWealthUserConnectionDao.class);
 		store.clear();
 		when(users.find(any(), any())).thenAnswer(i -> store.get(i.getArgument(0) + "|" + i.getArgument(1)));
@@ -107,7 +110,7 @@ class BrokerSyncServiceImpleTest {
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
 		moving = new Moving(java.time.ZonedDateTime.parse("2026-12-01T10:00:00+05:30[Asia/Kolkata]").toInstant());
 		jobs = new com.wealth.bss.config.JobSettings();
-		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, jobs, moving, 0L,
+		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, jobs, moving, 0L,
 				new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
 	}
 
@@ -400,6 +403,20 @@ class BrokerSyncServiceImpleTest {
 		when(nexusCache.tryLock(eq("wealth:broker-fetch:lock"), any(java.time.Duration.class))).thenReturn(true);
 		assertEquals(1, service.syncDue(SERVICE_KEY));
 		verify(angel).portfolio(any(), any());
+	}
+
+	@Test
+	void theTickAlsoRunsTheUpstoxTasksInsideTheWindowAndNotOutsideIt() {
+		java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
+		when(upstox.dueTasks(any(Integer.class))).thenAnswer(i -> new java.util.ArrayList<>(List.of((java.util.function.BooleanSupplier) () -> ran.incrementAndGet() > 0)));
+		when(nexusCache.tryLock(eq("wealth:broker-fetch:lock"), any(java.time.Duration.class))).thenReturn(true);
+
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+		assertEquals(1, ran.get());
+
+		moving.plusMinutes(6 * 60);
+		assertEquals(0, service.syncDue(SERVICE_KEY), "after the market closes");
+		assertEquals(1, ran.get());
 	}
 
 	@Test
@@ -723,7 +740,7 @@ class BrokerSyncServiceImpleTest {
 
 	private BrokerSyncServiceImple historyService(String isoIstTime) {
 		java.time.Clock clock = java.time.Clock.fixed(java.time.ZonedDateTime.parse(isoIstTime + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, jobs, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
+		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, jobs, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
 	}
 
 	private BrokerSyncServiceImple readyForHistory(String isoIstTime) {

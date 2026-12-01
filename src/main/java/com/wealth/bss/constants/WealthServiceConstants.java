@@ -432,6 +432,22 @@ public final class WealthServiceConstants {
 	public static final int ZERODHA_TOKEN_MAX = 100;
 	// Zerodha ends every sign-in at this hour (India time) the next morning.
 	public static final int ZERODHA_SESSION_END_HOUR = 6;
+
+	// Upstox: the user's own connection, the paths called at Upstox, its demat account and where the user signs in. Upstox ends every sign-in at 3:30 (India time) the next morning.
+	public static final String UPSTOX = "upstox";
+	public static final String UPSTOX_BASE = "/wealth-service/api/v1/upstox";
+	public static final String UPSTOX_SESSION = "/session";
+	public static final String UPSTOX_SESSION_PATH = "/v2/login/authorization/token";
+	public static final String UPSTOX_HOLDINGS_PATH = "/v2/portfolio/long-term-holdings";
+	public static final String UPSTOX_MARGINS_PATH = "/v2/user/get-funds-and-margin?segment=SEC";
+	public static final String UPSTOX_LOGIN_URL = "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=";
+	public static final String UPSTOX_ACCOUNT_KEY = "upstox-demat";
+	public static final String UPSTOX_BANK_NAME = "Upstox";
+	public static final String UPSTOX_CASH_NOTE = "Upstox funds: available cash";
+	public static final int UPSTOX_TOKEN_MAX = 200;
+	public static final int UPSTOX_REDIRECT_MAX = 300;
+	public static final int UPSTOX_SESSION_END_HOUR = 3;
+	public static final int UPSTOX_SESSION_END_MINUTE = 30;
 	public static final String PROFILE_SAVE = "/profile/save";
 	public static final String PASSWORD_CHANGE = "/password/change";
 	public static final int PROFILE_NAME_MAX = 60;
