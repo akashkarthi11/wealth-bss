@@ -78,7 +78,14 @@ public final class WealthServiceConstants {
 	public static final String EVIDENCE_NEW_STOCKS_LOCK = "wealth:evidence-new-stocks";
 	public static final int EVIDENCE_NEW_STOCKS_LOCK_MINUTES = 30;
 	public static final String WEB_RESEARCH_LOCK = "wealth:stock-web-research";
-	public static final int WEB_RESEARCH_HOURS = 3;
+	// The news research job: its settings row (wealth_settings), admin routes, deployed interval and allowed range in hours.
+	public static final String SETTING_JOB_RESEARCH = "job_research";
+	public static final String ENV_RESEARCH_JOBS_GET = "/jobs/research/get";
+	public static final String ENV_RESEARCH_JOBS_UPDATE = "/jobs/research/update";
+	public static final String ENV_RESEARCH_JOBS_RESET = "/jobs/research/reset";
+	public static final int RESEARCH_JOB_DEFAULT_HOURS = 3;
+	public static final int RESEARCH_JOB_MIN_HOURS = 1;
+	public static final int RESEARCH_JOB_MAX_HOURS = 24;
 	public static final int WEB_RESEARCH_MAX_CALLS = 5;
 	public static final String USAGE_JOB_EVIDENCE = "stock-evidence";
 	// The default start time (IST) and the earliest and latest an admin may choose: after the market's final minutes, so a half-finished day is never stored.

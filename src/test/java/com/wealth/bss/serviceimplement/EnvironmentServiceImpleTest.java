@@ -37,6 +37,7 @@ class EnvironmentServiceImpleTest {
 	private com.wealth.bss.config.GmailJobSettings gmailJobs;
 	private com.wealth.bss.config.EvidenceJobSettings evidenceJob;
 	private com.wealth.bss.config.InterestJobSettings interestJob;
+	private com.wealth.bss.config.ResearchJobSettings researchJob;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -50,7 +51,8 @@ class EnvironmentServiceImpleTest {
 		gmailJobs = new com.wealth.bss.config.GmailJobSettings();
 		evidenceJob = new com.wealth.bss.config.EvidenceJobSettings();
 		interestJob = new com.wealth.bss.config.InterestJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, "the-service-key", "deployed-code");
+		researchJob = new com.wealth.bss.config.ResearchJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -290,6 +292,60 @@ class EnvironmentServiceImpleTest {
 		verify(settings, never()).resetInterestJob();
 	}
 
+
+	private com.wealth.common.model.dto.admin.ResearchJobSettingsDto researchRequest(boolean enabled, int hours) {
+		com.wealth.common.model.dto.admin.ResearchJobSettingsDto r = new com.wealth.common.model.dto.admin.ResearchJobSettingsDto();
+		r.setEnabled(enabled);
+		r.setIntervalHours(hours);
+		return r;
+	}
+
+	@Test
+	void theNewsResearchRunsEveryThreeHoursAnUpdateIsSavedBeforeItIsUsedAndTheLastRunIsShown() {
+		var now = service.researchJobGet();
+		assertTrue(now.isEnabled() && !now.isCustomised());
+		assertEquals(3, now.getIntervalHours());
+		assertEquals(null, now.getLastRunAt());
+
+		var changed = service.researchJobUpdate(researchRequest(false, 6));
+		verify(settings).saveResearchJob(new com.wealth.bss.config.ResearchJobSettings.Values(false, 6));
+		assertTrue(!changed.isEnabled() && changed.isCustomised());
+		assertEquals(new com.wealth.bss.config.ResearchJobSettings.Values(false, 6), researchJob.current());
+
+		researchJob.finished(java.time.Instant.parse("2026-12-01T10:05:00Z"), "6 new headlines stored.");
+		var shown = service.researchJobGet();
+		assertEquals("2026-12-01T10:05:00Z", shown.getLastRunAt());
+		assertEquals("6 new headlines stored.", shown.getLastNote());
+
+		var back = service.researchJobReset();
+		verify(settings).resetResearchJob();
+		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	@Test
+	void aNewsResearchIntervalOutsideOneToTwentyFourHoursIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.researchJobUpdate(null)));
+		for (int bad : new int[] { 0, -1, 25, 100 }) {
+			assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.researchJobUpdate(researchRequest(true, bad))), "hours " + bad);
+		}
+		verify(settings, never()).saveResearchJob(any());
+		assertEquals(com.wealth.bss.config.ResearchJobSettings.defaults(), researchJob.current());
+		service.researchJobUpdate(researchRequest(true, 1));
+		service.researchJobUpdate(researchRequest(true, 24));
+	}
+
+	@Test
+	void theNewsResearchSettingsAreForAnAdminOnlyAndAFailedSaveChangesNothing() {
+		doThrow(new IllegalStateException("violates check constraint")).when(settings).saveResearchJob(any());
+		assertThrows(IllegalStateException.class, () -> service.researchJobUpdate(researchRequest(false, 3)));
+		assertTrue(researchJob.current().enabled(), "not saved, so not used");
+
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::researchJobGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.researchJobUpdate(researchRequest(true, 3))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::researchJobReset));
+		verify(settings, never()).resetResearchJob();
+	}
 	@Test
 	void theJobSettingsAreForAnAdminOnly() {
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
@@ -540,7 +596,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

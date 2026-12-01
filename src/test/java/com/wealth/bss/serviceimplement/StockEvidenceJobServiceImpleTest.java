@@ -28,6 +28,7 @@ import org.mockito.InOrder;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.EvidenceJobSettings;
+import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
@@ -51,6 +52,7 @@ class StockEvidenceJobServiceImpleTest {
 	private IfNexusCacheService nexusCache;
 	private IfApiUsageService usage;
 	private EvidenceJobSettings settings;
+	private ResearchJobSettings researchSettings;
 
 	@BeforeEach
 	void setUp() {
@@ -61,6 +63,7 @@ class StockEvidenceJobServiceImpleTest {
 		nexusCache = mock(IfNexusCacheService.class);
 		usage = mock(IfApiUsageService.class);
 		settings = new EvidenceJobSettings();
+		researchSettings = new ResearchJobSettings();
 		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(true);
 		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(false);
 		org.mockito.Mockito.doAnswer(i -> {
@@ -108,7 +111,7 @@ class StockEvidenceJobServiceImpleTest {
 
 	private StockEvidenceJobServiceImple at(String isoIst, long pollMillis, long maxWaitMillis) {
 		Clock clock = Clock.fixed(ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, nexusCache, usage, settings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
+		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, nexusCache, usage, settings, researchSettings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
 	}
 
 	@Test
@@ -258,14 +261,34 @@ class StockEvidenceJobServiceImpleTest {
 		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
 		verify(advisor, never()).researchHeldStocks();
 
-		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		researchSettings.set(new ResearchJobSettings.Values(false, 3));
 		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(true);
 		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
 		verify(advisor, never()).researchHeldStocks();
 
-		settings.set(new EvidenceJobSettings.Values(true, 17, 0));
+		researchSettings.set(new ResearchJobSettings.Values(true, 3));
 		when(advisor.researchHeldStocks()).thenThrow(new IllegalStateException("boom"));
 		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+		assertEquals("The run stopped before it finished.", researchSettings.lastNote());
+	}
+
+	@Test
+	void theNewsResearchUsesItsOwnIntervalAsTheLockAndKeepsHowTheRunEndedWhileTheEvidenceJobStaysSeparate() {
+		researchSettings.set(new ResearchJobSettings.Values(true, 6));
+		when(nexusCache.tryLock(eq("wealth:stock-web-research"), eq(Duration.ofHours(6)))).thenReturn(true);
+		when(advisor.researchHeldStocks()).thenReturn(9);
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+
+		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+
+		verify(advisor).researchHeldStocks();
+		assertEquals("9 new headlines stored.", researchSettings.lastNote());
+		assertTrue(researchSettings.lastRunAt() != null);
+		verify(broker, never()).priceHistoryStartAs(any());
+
+		when(advisor.researchHeldStocks()).thenReturn(-1);
+		assertEquals(1, at("2026-12-05T06:10:00").runDue(KEY));
+		assertEquals("Nothing ran: the AI agent is not set up (Connections, provider ai-agent).", researchSettings.lastNote());
 	}
 	@Test
 	void withNoNewStockNothingExtraRunsAndNoLockIsTaken() {

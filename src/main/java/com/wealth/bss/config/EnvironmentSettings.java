@@ -19,6 +19,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
+import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -40,11 +41,13 @@ public class EnvironmentSettings {
 	private final GmailJobSettings gmailJobs;
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
+	private final ResearchJobSettings researchJob;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
+		this.researchJob = researchJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
@@ -65,6 +68,7 @@ public class EnvironmentSettings {
 			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
 			pickEvidenceJob(find(rows, WealthServiceConstants.SETTING_JOB_EVIDENCE));
 			pickInterestJob(find(rows, WealthServiceConstants.SETTING_JOB_INTEREST));
+			pickResearchJob(find(rows, WealthServiceConstants.SETTING_JOB_RESEARCH));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -183,6 +187,44 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The interest job settings could not be written", e);
+		}
+	}
+
+	// Same again for the news research job: on its own, so a missing migration or a row that is not valid leaves the deployed defaults in use.
+	private void pickResearchJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_RESEARCH, researchJson(ResearchJobSettings.defaults()), null, null)));
+				return;
+			}
+			ResearchJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), ResearchJobSettingsDto.class);
+			ResearchJobSettings.Values values = new ResearchJobSettings.Values(saved.isEnabled(), saved.getIntervalHours());
+			if (ResearchJobSettings.valid(values)) {
+				researchJob.set(values);
+			} else {
+				LOGGER.warn("The saved news research job settings are not valid; the deployed ones are used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The news research job settings could not be picked from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveResearchJob(ResearchJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_RESEARCH, researchJson(values), null, null));
+	}
+
+	public void resetResearchJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_RESEARCH, researchJson(ResearchJobSettings.defaults()), null, null));
+	}
+
+	private static String researchJson(ResearchJobSettings.Values values) {
+		ResearchJobSettingsDto dto = new ResearchJobSettingsDto();
+		dto.setEnabled(values.enabled());
+		dto.setIntervalHours(values.intervalHours());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The news research job settings could not be written", e);
 		}
 	}
 

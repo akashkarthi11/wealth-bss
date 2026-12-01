@@ -4,6 +4,7 @@ import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
+import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -73,6 +74,15 @@ public interface IfEnvironmentService {
 	InterestJobSettingsDto interestJobUpdate(InterestJobSettingsDto request);
 
 	InterestJobSettingsDto interestJobReset();
+
+	// Admin: the news research job's settings (on or off and how often, in hours) and how its last run ended.
+	ResearchJobSettingsDto researchJobGet();
+
+	// Admin: saves the news research job's settings (an interval of 1 to 24 hours) and uses them at once.
+	ResearchJobSettingsDto researchJobUpdate(ResearchJobSettingsDto request);
+
+	// Admin: back to the deployed news research settings.
+	ResearchJobSettingsDto researchJobReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);

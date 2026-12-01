@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import com.wealth.bss.config.EnvironmentSettings;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.InterestJobSettings;
+import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
@@ -28,6 +29,7 @@ import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
+import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -49,13 +51,15 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final GmailJobSettings gmailJobs;
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
+	private final ResearchJobSettings researchJob;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
+		this.researchJob = researchJob;
 		this.jobs = jobs;
 		this.gmailJobs = gmailJobs;
 		this.requestContextService = requestContextService;
@@ -312,6 +316,46 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(interestJob.isCustomised());
 		dto.setLastRunAt(interestJob.lastRunAt() == null ? null : interestJob.lastRunAt().toString());
 		dto.setLastNote(interestJob.lastNote());
+		return dto;
+	}
+
+	@Override
+	public ResearchJobSettingsDto researchJobGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		return researchJobInfo();
+	}
+
+	@Override
+	public ResearchJobSettingsDto researchJobUpdate(ResearchJobSettingsDto request) {
+		String methodName = "researchJobUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		ResearchJobSettings.Values values = request == null ? null : new ResearchJobSettings.Values(request.isEnabled(), request.getIntervalHours());
+		if (!ResearchJobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveResearchJob(values);
+		researchJob.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return researchJobInfo();
+	}
+
+	@Override
+	public ResearchJobSettingsDto researchJobReset() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		settings.resetResearchJob();
+		researchJob.reset();
+		return researchJobInfo();
+	}
+
+	private ResearchJobSettingsDto researchJobInfo() {
+		ResearchJobSettings.Values now = researchJob.current();
+		ResearchJobSettingsDto dto = new ResearchJobSettingsDto();
+		dto.setEnabled(now.enabled());
+		dto.setIntervalHours(now.intervalHours());
+		dto.setCustomised(researchJob.isCustomised());
+		dto.setLastRunAt(researchJob.lastRunAt() == null ? null : researchJob.lastRunAt().toString());
+		dto.setLastNote(researchJob.lastNote());
 		return dto;
 	}
 

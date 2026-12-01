@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.EvidenceJobSettings;
+import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -44,6 +45,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	private final IfNexusCacheService nexusCache;
 	private final IfApiUsageService usage;
 	private final EvidenceJobSettings settings;
+	private final ResearchJobSettings researchSettings;
 	private final String serviceKey;
 	private final Clock clock;
 	private final Executor worker;
@@ -52,8 +54,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 
 	@Autowired
 	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
-			IfApiUsageService usage, EvidenceJobSettings settings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(connectionDao, broker, evidence, advisor, nexusCache, usage, settings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+			IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(connectionDao, broker, evidence, advisor, nexusCache, usage, settings, researchSettings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "stock-evidence-job");
 					thread.setDaemon(true);
@@ -62,7 +64,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	}
 
 	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
-			IfApiUsageService usage, EvidenceJobSettings settings, String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
+			IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
 		this.connectionDao = connectionDao;
 		this.broker = broker;
 		this.evidence = evidence;
@@ -70,6 +72,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		this.nexusCache = nexusCache;
 		this.usage = usage;
 		this.settings = settings;
+		this.researchSettings = researchSettings;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
 		this.worker = worker;
@@ -83,6 +86,21 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
+		int started = evidenceDue();
+		if (started > 0) {
+			return started;
+		}
+		// The news research of every held stock, every N hours (its own on/off and interval in Settings > Environment), any day and hour. The lock lasts the interval, so a restart or a second instance does not repeat it.
+		ResearchJobSettings.Values research = researchSettings.current();
+		if (research.enabled() && nexusCache.tryLock(WealthServiceConstants.WEB_RESEARCH_LOCK, Duration.ofHours(research.intervalHours()))) {
+			worker.execute(this::runResearch);
+			return 1;
+		}
+		return 0;
+	}
+
+	// The daily evidence run and the chain for new stocks; nothing when the evidence job is switched off.
+	private int evidenceDue() {
 		EvidenceJobSettings.Values now = settings.current();
 		if (!now.enabled()) {
 			return 0;
@@ -100,23 +118,22 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			worker.execute(this::runNewStocks);
 			return 1;
 		}
-		// Every 3 hours, any day and hour: the news research of every held stock (the same on/off as the daily job). The lock lasts the 3 hours, so a restart or a second instance does not repeat it.
-		if (nexusCache.tryLock(WealthServiceConstants.WEB_RESEARCH_LOCK, Duration.ofHours(WealthServiceConstants.WEB_RESEARCH_HOURS))) {
-			worker.execute(this::runResearch);
-			return 1;
-		}
 		return 0;
 	}
 
-	// The news research, on the job's own thread: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence.
+	// The news research, on the job's own thread: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence. How it ended is kept for the Environment screen.
 	private void runResearch() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob.research");
+		String note;
 		try {
 			int stored = advisor.researchHeldStocks();
-			LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.research | " + (stored < 0 ? "the AI agent is not set up" : stored + " new headlines stored"));
+			note = stored < 0 ? "Nothing ran: the AI agent is not set up (Connections, provider ai-agent)." : stored + " new headlines stored.";
 		} catch (RuntimeException e) {
 			LOGGER.warn("The news research stopped (" + e.getClass().getSimpleName() + ")");
+			note = "The run stopped before it finished.";
 		}
+		researchSettings.finished(Instant.now(clock), note);
+		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.research | " + note);
 	}
 
 	// New stocks, on the job's own thread: the price history and the evidence (each fetches only what is not stored yet), then the Stock Advisor run of each new stock, which everyone then sees.
