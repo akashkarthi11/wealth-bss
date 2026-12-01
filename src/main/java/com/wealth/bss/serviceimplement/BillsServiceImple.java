@@ -3,6 +3,7 @@ package com.wealth.bss.serviceimplement;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
@@ -28,7 +29,9 @@ import com.wealth.bss.common.model.entity.WealthBillOccurrenceEntity;
 import com.wealth.bss.common.model.entity.WealthSubscriptionEntity;
 import com.wealth.bss.common.model.entity.WealthSubscriptionSuggestionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBillsService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -56,14 +59,17 @@ public class BillsServiceImple implements IfBillsService {
 	private final IfWealthAccountDao accountDao;
 	private final IfWealthTransactionDao transactionDao;
 	private final IfWealthAccountBalanceDao balanceDao;
+	private final IfNexusReadService nexusReadService;
 	private final Clock clock;
 
 	@Autowired
-	public BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao) {
-		this(billDao, accountDao, transactionDao, balanceDao, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
+	public BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao, IfNexusReadService nexusReadService) {
+		this(billDao, accountDao, transactionDao, balanceDao, nexusReadService, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)));
 	}
 
-	BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao, Clock clock) {
+	BillsServiceImple(IfWealthBillDao billDao, IfWealthAccountDao accountDao, IfWealthTransactionDao transactionDao, IfWealthAccountBalanceDao balanceDao, IfNexusReadService nexusReadService,
+			Clock clock) {
+		this.nexusReadService = nexusReadService;
 		this.balanceDao = balanceDao;
 		this.billDao = billDao;
 		this.accountDao = accountDao;
@@ -75,6 +81,13 @@ public class BillsServiceImple implements IfBillsService {
 
 	@Override
 	public AlertsDto alerts() {
+		// Not built on every call (it reads and writes about twenty times): kept for hours, one copy a day, and dropped when the accounts, transactions or subscriptions change (rules 10).
+		return nexusReadService.remember(WealthServiceConstants.NEXUS_READ_ALERTS, LocalDate.now(clock).toString(), Duration.ofHours(WealthServiceConstants.NEXUS_MEMO_ALERTS_INTEREST_HOURS),
+				new TypeReference<AlertsDto>() {
+				}, this::buildAlerts);
+	}
+
+	private AlertsDto buildAlerts() {
 		String methodName = "alerts";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = RequestHeaderUtil.getUserId();
@@ -128,6 +141,7 @@ public class BillsServiceImple implements IfBillsService {
 		if (!link(userId, waiting, found.get(0).getId(), found.get(0).getAmount(), subscriptions)) {
 			throw new KarthiException(BaseError.BILL_ALERT_NOT_FOUND);
 		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return alerts();
 	}
@@ -384,6 +398,7 @@ public class BillsServiceImple implements IfBillsService {
 			}
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, RequestHeaderUtil.getUserId());
 		return subscriptions();
 	}
 
@@ -395,6 +410,7 @@ public class BillsServiceImple implements IfBillsService {
 		if (!billDao.setSubscriptionStatus(RequestHeaderUtil.getUserId(), request.getId(), request.getStatus())) {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, RequestHeaderUtil.getUserId());
 		return subscriptions();
 	}
 

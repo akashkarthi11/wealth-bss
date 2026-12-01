@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.function.Supplier;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +33,7 @@ import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
 import com.wealth.bss.config.InterestEngine;
+import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfInterestAccrualService;
 import com.wealth.bss.serviceinterface.IfInterestAccrualService.Outcome;
@@ -64,6 +68,8 @@ class InterestServiceImpleTest {
 		accounts = mock(IfWealthAccountDao.class);
 		accrual = mock(IfInterestAccrualService.class);
 		nexus = mock(IfNexusReadService.class);
+		// a read runs its loader, as a cache miss does
+		when(nexus.remember(anyString(), anyString(), any(), any(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
 		service = new InterestServiceImple(dao, accounts, accrual, nexus, NOW);
 		when(dao.createSource(any())).thenReturn(true);
 	}
@@ -261,6 +267,13 @@ class InterestServiceImpleTest {
 		compounding.getFdTerms().setCompounding("daily");
 		code(BaseError.FD_TERMS_INVALID, () -> service.updateAccount(compounding));
 		verify(dao, never()).createSource(any());
+	}
+
+	@Test
+	void theViewIsReadThroughTheNexusSoARepeatViewDoesNotQueryTheDatabase() {
+		service.view();
+
+		verify(nexus).remember(eq(WealthServiceConstants.NEXUS_READ_INTEREST), anyString(), eq(java.time.Duration.ofHours(4)), any(), any());
 	}
 
 	@Test

@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.function.Supplier;
+
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -59,6 +63,7 @@ class BillsServiceImpleTest {
 	private IfWealthAccountDao accounts;
 	private IfWealthTransactionDao transactions;
 	private IfWealthAccountBalanceDao balances;
+	private IfNexusReadService nexus;
 	private BillsServiceImple service;
 
 	@BeforeEach
@@ -69,7 +74,10 @@ class BillsServiceImpleTest {
 		transactions = mock(IfWealthTransactionDao.class);
 		balances = mock(IfWealthAccountBalanceDao.class);
 		Clock clock = Clock.fixed(Instant.parse("2026-12-01T05:00:00Z"), ZoneId.of("Asia/Kolkata"));
-		service = new BillsServiceImple(bills, accounts, transactions, balances, clock);
+		// the nexus is not under test here: every read runs its loader, as a cache miss does
+		nexus = mock(IfNexusReadService.class);
+		when(nexus.remember(anyString(), anyString(), any(), any(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(4)).get());
+		service = new BillsServiceImple(bills, accounts, transactions, balances, nexus, clock);
 		WealthAccountSubtypeEntity card = new WealthAccountSubtypeEntity();
 		card.setCode("credit_card");
 		card.setCategory("LIABILITY");
@@ -173,6 +181,26 @@ class BillsServiceImpleTest {
 		assertEquals(1, result.getLinked());
 		assertTrue(result.getItems().isEmpty());
 		assertEquals(5, result.getWindowDays());
+	}
+
+	@Test
+	void theAlertsAreReadThroughTheNexusSoARepeatViewDoesNotQueryTheDatabase() {
+		service.alerts();
+
+		verify(nexus).remember(eq(WealthServiceConstants.NEXUS_READ_ALERTS), eq("2026-12-01"), eq(java.time.Duration.ofHours(4)), any(), any());
+	}
+
+	@Test
+	void changingASubscriptionDropsTheStoredAlerts() {
+		when(bills.findSubscription(USER, SUB)).thenReturn(new WealthSubscriptionEntity());
+		when(bills.setSubscriptionStatus(USER, SUB, "paused")).thenReturn(true);
+
+		SubscriptionStatusRequestDto request = new SubscriptionStatusRequestDto();
+		request.setId(SUB);
+		request.setStatus("paused");
+		service.setSubscriptionStatus(request);
+
+		verify(nexus).evict(WealthServiceConstants.NEXUS_READ_ALERTS, USER);
 	}
 
 	@Test

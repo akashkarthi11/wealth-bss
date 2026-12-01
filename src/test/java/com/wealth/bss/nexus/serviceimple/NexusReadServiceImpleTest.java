@@ -294,6 +294,29 @@ class NexusReadServiceImpleTest {
 	}
 
 	@Test
+	void changingTheTransactionsOrTheAccountsMovesTheVersionOfThePaymentAlertsAndTheInterestView() throws Exception {
+		for (String source : new String[] { WealthServiceConstants.NEXUS_READ_TRANSACTIONS, WealthServiceConstants.NEXUS_READ_ACCOUNTS, WealthServiceConstants.NEXUS_READ_ALERTS }) {
+			loads.set(0);
+			now.addAndGet(5);
+			nexus.evict(WealthServiceConstants.NEXUS_READ_ALERTS, USER);
+			nexus.evict(WealthServiceConstants.NEXUS_READ_INTEREST, USER);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_ALERTS, "day", TTL, LIST, this::loadList);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_INTEREST, "day", TTL, LIST, this::loadList);
+			settle();
+			nexus.remember(WealthServiceConstants.NEXUS_READ_ALERTS, "day", TTL, LIST, this::loadList);
+			assertEquals(2, loads.get(), "each read is loaded once and then comes from the cache");
+
+			now.addAndGet(5);
+			nexus.evict(source, USER);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_ALERTS, "day", TTL, LIST, this::loadList);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_INTEREST, "day", TTL, LIST, this::loadList);
+			settle();
+
+			assertEquals(source.equals(WealthServiceConstants.NEXUS_READ_ALERTS) ? 3 : 4, loads.get(), "built again after a change to " + source);
+		}
+	}
+
+	@Test
 	void aRememberedReadIsStoredInTheBackgroundAndAStoreFailureNeverReachesTheCaller() throws Exception {
 		java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
 		executor.execute(() -> {

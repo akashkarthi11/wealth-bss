@@ -3,6 +3,7 @@ package com.wealth.bss.serviceimplement;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -23,6 +24,7 @@ import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
 import com.wealth.bss.config.InterestEngine;
 import com.wealth.bss.config.InterestEngine.Period;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfInterestAccrualService;
@@ -81,6 +83,13 @@ public class InterestServiceImple implements IfInterestService {
 
 	@Override
 	public InterestViewDto view() {
+		// Not worked out on every call: kept for hours, one copy a day, and dropped when the accounts, transactions or an interest source change (rules 10).
+		return nexusReadService.remember(WealthServiceConstants.NEXUS_READ_INTEREST, InterestEngine.istDay(clock.instant()).toString(),
+				Duration.ofHours(WealthServiceConstants.NEXUS_MEMO_ALERTS_INTEREST_HOURS), new TypeReference<InterestViewDto>() {
+				}, this::buildView);
+	}
+
+	private InterestViewDto buildView() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "view");
 		String userId = RequestHeaderUtil.getUserId();
 		LocalDate today = InterestEngine.istDay(clock.instant());

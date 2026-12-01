@@ -110,12 +110,21 @@ public class NexusReadServiceImple implements IfNexusReadService {
 			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name)) {
 				cache.remove(key(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId));
 			}
-			// the remembered variants of this user are found through a version: a new one leaves the old copies unread until they expire
-			try {
-				cache.put(versionKey(name, userId), String.valueOf(clock.getAsLong()), Duration.ofDays(WealthServiceConstants.NEXUS_MEMO_VERSION_DAYS));
-			} catch (RuntimeException e) {
-				LOGGER.warn("A cache version could not be moved (" + e.getClass().getSimpleName() + ")");
+			// the payment alerts and the interest view are kept for hours and read the accounts and their transactions, so a change to either moves their version
+			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name) || WealthServiceConstants.NEXUS_READ_ACCOUNTS.equals(name)) {
+				moveVersion(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
+				moveVersion(WealthServiceConstants.NEXUS_READ_INTEREST, userId);
 			}
+			moveVersion(name, userId);
+		}
+	}
+
+	// The remembered variants of this user are found through a version: a new one leaves the old copies unread until they expire.
+	private void moveVersion(String name, String userId) {
+		try {
+			cache.put(versionKey(name, userId), String.valueOf(clock.getAsLong()), Duration.ofDays(WealthServiceConstants.NEXUS_MEMO_VERSION_DAYS));
+		} catch (RuntimeException e) {
+			LOGGER.warn("A cache version could not be moved (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 

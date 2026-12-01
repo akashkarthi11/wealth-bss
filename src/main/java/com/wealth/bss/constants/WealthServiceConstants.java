@@ -619,6 +619,10 @@ public final class WealthServiceConstants {
 	public static final String NEXUS_READ_ACCOUNTS = "accounts-overview";
 	public static final String NEXUS_READ_INVESTMENTS = "investments";
 	public static final String NEXUS_READ_PEOPLE = "people";
+	// Kept for hours, one copy a day: dropped (their version moves) when the accounts, the transactions or the thing itself change.
+	public static final int NEXUS_MEMO_ALERTS_INTEREST_HOURS = 4;
+	public static final String NEXUS_READ_ALERTS = "bill-alerts";
+	public static final String NEXUS_READ_INTEREST = "interest-view";
 	// Reads kept for a short while (nexus remember): the account types, a role's menus, the dashboard summary.
 	public static final String NEXUS_READ_SUBTYPES = "account-subtypes";
 	public static final String NEXUS_READ_NAV = "nav";
