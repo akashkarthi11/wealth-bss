@@ -110,8 +110,9 @@ public class NexusReadServiceImple implements IfNexusReadService {
 			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name)) {
 				cache.remove(key(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId));
 			}
-			// the payment alerts and the interest view are kept for hours and read the accounts and their transactions, so a change to either moves their version
-			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name) || WealthServiceConstants.NEXUS_READ_ACCOUNTS.equals(name)) {
+			// the payment alerts and the interest view are kept for hours and are built from the transactions, so a change to them moves their version;
+			// a change to the accounts alone (a broker fetch moves holdings, not card bills or interest) does not: the services that change what these two read drop them themselves
+			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name)) {
 				moveVersion(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
 				moveVersion(WealthServiceConstants.NEXUS_READ_INTEREST, userId);
 			}

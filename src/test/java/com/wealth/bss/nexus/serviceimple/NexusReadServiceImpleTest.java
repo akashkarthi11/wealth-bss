@@ -294,7 +294,7 @@ class NexusReadServiceImpleTest {
 	}
 
 	@Test
-	void changingTheTransactionsOrTheAccountsMovesTheVersionOfThePaymentAlertsAndTheInterestView() throws Exception {
+	void changingTheTransactionsMovesTheVersionOfThePaymentAlertsAndTheInterestViewButAnAccountsChangeAloneDoesNot() throws Exception {
 		for (String source : new String[] { WealthServiceConstants.NEXUS_READ_TRANSACTIONS, WealthServiceConstants.NEXUS_READ_ACCOUNTS, WealthServiceConstants.NEXUS_READ_ALERTS }) {
 			loads.set(0);
 			now.addAndGet(5);
@@ -312,7 +312,8 @@ class NexusReadServiceImpleTest {
 			nexus.remember(WealthServiceConstants.NEXUS_READ_INTEREST, "day", TTL, LIST, this::loadList);
 			settle();
 
-			assertEquals(source.equals(WealthServiceConstants.NEXUS_READ_ALERTS) ? 3 : 4, loads.get(), "built again after a change to " + source);
+			int expected = source.equals(WealthServiceConstants.NEXUS_READ_TRANSACTIONS) ? 4 : source.equals(WealthServiceConstants.NEXUS_READ_ALERTS) ? 3 : 2;
+			assertEquals(expected, loads.get(), "the copies after a change to " + source);
 		}
 	}
 

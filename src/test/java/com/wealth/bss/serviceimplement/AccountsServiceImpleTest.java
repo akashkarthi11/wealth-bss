@@ -430,6 +430,8 @@ class AccountsServiceImpleTest {
 		verify(accounts).insert(argThat(e -> USER_ID.equals(e.getUserId()) && "hdfc-bank-savings-main-account-1234".equals(e.getAccountKey()) && "HDFC Bank".equals(e.getBankName())
 				&& "Main account".equals(e.getAccountName()) && "INR".equals(e.getCurrency()) && "1234".equals(e.getMaskedIdentifier())));
 		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("bill-alerts", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
 		verify(nexus).evict("investments", USER_ID);
 		assertEquals("CASA", created.getCategory());
 		assertEquals("new-id", created.getId());
@@ -535,6 +537,8 @@ class AccountsServiceImpleTest {
 		verify(balances).insert(argThat(e -> "verified".equals(e.getStatus()) && "owner".equals(e.getEnteredBy()) && USER_ID.equals(e.getUserId()) && ACCOUNT_ID.equals(e.getAccountId())));
 		verify(balances, never()).updateAccountCopy(any());
 		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("bill-alerts", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
 	}
 
 	@Test
@@ -616,6 +620,8 @@ class AccountsServiceImpleTest {
 
 		verify(accounts).updateFdTerms(argThat(e -> USER_ID.equals(e.getUserId()) && ACCOUNT_ID.equals(e.getId()) && e.getFdPrincipal() == null && e.getFdMaturityOn() != null));
 		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("bill-alerts", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
 
 		depositAccount("savings", "active");
 		assertEquals(BaseError.FD_TERMS_INVALID, assertThrows(KarthiException.class, () -> service.updateFdTerms(request)).getMessage());
@@ -646,6 +652,8 @@ class AccountsServiceImpleTest {
 
 		verify(accounts).updateBilling(org.mockito.ArgumentMatchers.argThat(e -> USER_ID.equals(e.getUserId()) && CARD_ID.equals(e.getId()) && Integer.valueOf(5).equals(e.getBillDay()) && Integer.valueOf(25).equals(e.getDueDay())));
 		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("bill-alerts", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
 		assertEquals(5, dto.getBillDay());
 		assertEquals(25, dto.getDueDay());
 		org.junit.jupiter.api.Assertions.assertNotNull(dto.getNextBillOn());
@@ -715,6 +723,8 @@ class AccountsServiceImpleTest {
 		verify(accounts).updateCard(org.mockito.ArgumentMatchers.argThat(e -> USER_ID.equals(e.getUserId()) && CARD_ID.equals(e.getId()) && new BigDecimal("100000").equals(e.getCreditLimit())
 				&& new BigDecimal("12000.50").equals(e.getBilledAmount()) && new BigDecimal("3400").equals(e.getUnbilledAmount())));
 		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("bill-alerts", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
 		verify(context, org.mockito.Mockito.never()).requireAdmin();
 		assertEquals(new BigDecimal("12000.50"), dto.getBilledAmount());
 		assertEquals(new BigDecimal("100000"), dto.getCreditLimit());

@@ -218,7 +218,7 @@ public class AccountsServiceImple implements IfAccountsService {
 		if (saved == null) {
 			throw new KarthiException(BaseError.ACCOUNT_EXISTS);
 		}
-		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, entity.getUserId());
+		evictAccountViews(entity.getUserId());
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, entity.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtype, null);
@@ -279,7 +279,7 @@ public class AccountsServiceImple implements IfAccountsService {
 		if (WealthServiceConstants.SUBTYPES_WITH_ACCOUNT_COPY.contains(account.getSubtypeCode()) && WealthServiceConstants.BALANCE_VERIFIED.equals(status)) {
 			wealthAccountBalanceDao.updateAccountCopy(entity);
 		}
-		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, entity.getUserId());
+		evictAccountViews(entity.getUserId());
 		result.setStored(true);
 		result.setBalance(GenericAssembler.toDTO(saved, AccountBalanceDto.class));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
@@ -316,9 +316,16 @@ public class AccountsServiceImple implements IfAccountsService {
 		if (saved == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
-		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, change.getUserId());
+		evictAccountViews(change.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
+	}
+
+	// What a user's own change to an account can alter: the overview, the card payment alerts and the interest view (the last two are kept for hours).
+	private void evictAccountViews(String userId) {
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INTEREST, userId);
 	}
 
 	private static String clean(String value, int max) {
@@ -371,7 +378,7 @@ public class AccountsServiceImple implements IfAccountsService {
 		if (saved == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
-		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, change.getUserId());
+		evictAccountViews(change.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtype, null);
 	}
@@ -409,7 +416,7 @@ public class AccountsServiceImple implements IfAccountsService {
 		if (saved == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
-		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, change.getUserId());
+		evictAccountViews(change.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
 	}

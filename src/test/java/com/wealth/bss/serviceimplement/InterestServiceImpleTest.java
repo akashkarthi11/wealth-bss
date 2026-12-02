@@ -126,6 +126,7 @@ class InterestServiceImpleTest {
 		assertEquals("calculated", result.getPreviewStatus());
 		assertEquals(3, result.getPreviewRows());
 		verify(nexus).evict("accounts-overview", USER);
+		verify(nexus).evict("interest-view", USER);
 	}
 
 	@Test

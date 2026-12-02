@@ -83,7 +83,7 @@ public class InterestServiceImple implements IfInterestService {
 
 	@Override
 	public InterestViewDto view() {
-		// Not worked out on every call: kept for hours, one copy a day, and dropped when the accounts, transactions or an interest source change (rules 10).
+		// Not worked out on every call: kept for hours, one copy a day, and dropped when the transactions, a balance or an interest source change (rules 10).
 		return nexusReadService.remember(WealthServiceConstants.NEXUS_READ_INTEREST, InterestEngine.istDay(clock.instant()).toString(),
 				Duration.ofHours(WealthServiceConstants.NEXUS_MEMO_ALERTS_INTEREST_HOURS), new TypeReference<InterestViewDto>() {
 				}, this::buildView);
@@ -310,6 +310,7 @@ public class InterestServiceImple implements IfInterestService {
 			interestDao.updateSource(setup);
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INTEREST, userId);
 		preview(userId, account.getId(), setup.isPaused(), result);
 		return result;
 	}
