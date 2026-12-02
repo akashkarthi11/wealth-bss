@@ -78,9 +78,9 @@ public final class QueryConstants {
 			+ " A ON A.ID = B.ACCOUNT_ID WHERE A.USER_ID = CAST(? AS UUID)";
 
 	// What one transaction does to its account's balance (rules 13). Bank account: income adds, money out subtracts. Card or loan: spends and investments add; refunds, cashback and bill payments
-	// (a transfer whose category or text says payment) subtract. A transfer on a bank account moves nothing here (it has no counter account), except an own transfer (both sides are the user's): received adds, sent subtracts.
+	// (a transfer whose category or text says payment) subtract. A transfer on a bank account moves nothing here (it has no counter account), except an own payment (both sides are the user's): received adds, sent subtracts.
 	private static final String BALANCE_EFFECT = "CASE WHEN S.CATEGORY = 'CASA' THEN CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT "
-			+ "WHEN 'investment' THEN -T.AMOUNT WHEN 'liability' THEN -T.AMOUNT WHEN 'transfer' THEN CASE T.CATEGORY WHEN 'Own transfer received' THEN T.AMOUNT WHEN 'Own transfer sent' THEN -T.AMOUNT ELSE 0 END ELSE 0 END WHEN S.CATEGORY = 'LIABILITY' THEN CASE WHEN T.KIND IN ('expense', 'investment') THEN T.AMOUNT "
+			+ "WHEN 'investment' THEN -T.AMOUNT WHEN 'liability' THEN -T.AMOUNT WHEN 'own_payment' THEN CASE T.CATEGORY WHEN 'Own payment received' THEN T.AMOUNT ELSE -T.AMOUNT END ELSE 0 END WHEN S.CATEGORY = 'LIABILITY' THEN CASE WHEN T.KIND = 'own_payment' THEN CASE T.CATEGORY WHEN 'Own payment received' THEN -T.AMOUNT ELSE T.AMOUNT END WHEN T.KIND IN ('expense', 'investment') THEN T.AMOUNT "
 			+ "WHEN T.KIND = 'income' THEN -T.AMOUNT WHEN T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment') THEN -T.AMOUNT ELSE 0 END "
 			+ "ELSE 0 END";
 
@@ -454,7 +454,7 @@ public final class QueryConstants {
 			+ "WHERE T.USER_ID = CAST(? AS UUID) AND (? = '' OR T.KIND = ?) AND (? = '' OR T.ACCOUNT_ID = CAST(NULLIF(?, '') AS UUID)) "
 			+ "AND (? = '' OR T.OCCURRED_ON >= CAST(NULLIF(?, '') AS DATE)) AND (? = '' OR T.OCCURRED_ON <= CAST(NULLIF(?, '') AS DATE)) "
 			+ "AND (? = '' OR LOWER(T.DESCRIPTION || ' ' || T.CATEGORY || ' ' || COALESCE(A.ACCOUNT_NAME, '') || ' ' || COALESCE(T.ACCOUNT, '')) LIKE ? ESCAPE '\\') "
-			+ "AND T.KIND <> 'transfer' AND T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Lend repayment'";
+			+ "AND T.KIND NOT IN ('transfer', 'own_payment') AND T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Lend repayment'";
 
 	private static final String SUMMARY_SUMS = "SUM(CASE WHEN T.KIND = 'income' THEN T.AMOUNT ELSE 0 END) AS INCOMING, SUM(CASE WHEN T.KIND <> 'income' THEN T.AMOUNT ELSE 0 END) AS OUTGOING, "
 			+ "COUNT(*) AS COUNT";
@@ -551,7 +551,7 @@ public final class QueryConstants {
 	public static final String FIND_STATEMENT_MATCHES = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? AND T.DUPLICATE_OF IS NULL "
 			+ "AND T.REVIEW_STATUS <> 'dismissed' AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) - 1 AND CAST(? AS DATE) + 1 "
-			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.OCCURRED_ON, T.CREATED_AT";
+			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' OR (T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment')) THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.OCCURRED_ON, T.CREATED_AT";
 
 	public static final String FIND_TRANSACTIONS_BY_IDS = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND T.ID = ANY (CAST(STRING_TO_ARRAY(?, ',') AS UUID[])) ORDER BY T.OCCURRED_ON, T.CREATED_AT";
@@ -564,16 +564,16 @@ public final class QueryConstants {
 	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? "
 			+ "AND T.DUPLICATE_OF IS NULL AND T.REVIEW_STATUS <> 'dismissed' AND DATE_TRUNC('second', T.OCCURRED_AT) = DATE_TRUNC('second', CAST(? AS TIMESTAMPTZ)) "
-			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.CREATED_AT";
+			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' OR (T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment')) THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.CREATED_AT";
 	// the details a statement or alert line may give a transaction that is already stored: each is written only where the stored value is empty
 	public static final String ASSIGN_TRANSACTION_ACCOUNT_BY_ID = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND ACCOUNT_ID IS NULL";
-	// Own transfers: an expense and an income of the same amount on two different accounts of the user within N minutes, each with exactly one partner, become kind transfer. Parameters: user, user, minutes, minutes, user.
+	// Own payments: an expense and an income of the same amount on two different accounts of the user within N minutes, each with exactly one partner, become kind own_payment. Parameters: user, user, minutes, minutes, user.
 	public static final String MARK_SELF_TRANSFERS = "WITH D AS (SELECT ID, ACCOUNT_ID, AMOUNT, OCCURRED_AT FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND KIND = 'expense' AND ACCOUNT_ID IS NOT NULL AND OCCURRED_AT IS NOT NULL "
 			+ "AND DUPLICATE_OF IS NULL AND COALESCE(REVIEW_STATUS, '') <> 'dismissed'), C AS (SELECT ID, ACCOUNT_ID, AMOUNT, OCCURRED_AT FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND KIND = 'income' "
 			+ "AND ACCOUNT_ID IS NOT NULL AND OCCURRED_AT IS NOT NULL AND DUPLICATE_OF IS NULL AND COALESCE(REVIEW_STATUS, '') <> 'dismissed'), P AS (SELECT D.ID AS DEBIT_ID, C.ID AS CREDIT_ID FROM D JOIN C ON C.AMOUNT = D.AMOUNT "
 			+ "AND C.ACCOUNT_ID <> D.ACCOUNT_ID AND C.OCCURRED_AT BETWEEN D.OCCURRED_AT - CAST(? AS INTEGER) * INTERVAL '1 minute' AND D.OCCURRED_AT + CAST(? AS INTEGER) * INTERVAL '1 minute'), U AS (SELECT DEBIT_ID, CREDIT_ID FROM P "
 			+ "WHERE DEBIT_ID IN (SELECT DEBIT_ID FROM P GROUP BY DEBIT_ID HAVING COUNT(*) = 1) AND CREDIT_ID IN (SELECT CREDIT_ID FROM P GROUP BY CREDIT_ID HAVING COUNT(*) = 1)) "
-			+ "UPDATE WEALTH_TRANSACTIONS T SET KIND = 'transfer', CATEGORY = CASE WHEN T.ID IN (SELECT CREDIT_ID FROM U) THEN 'Own transfer received' ELSE 'Own transfer sent' END "
+			+ "UPDATE WEALTH_TRANSACTIONS T SET KIND = 'own_payment', CATEGORY = CASE WHEN T.ID IN (SELECT CREDIT_ID FROM U) THEN 'Own payment received' ELSE 'Own payment sent' END "
 			+ "WHERE T.USER_ID = CAST(? AS UUID) AND (T.ID IN (SELECT DEBIT_ID FROM U) OR T.ID IN (SELECT CREDIT_ID FROM U))";
 	public static final String FILL_TRANSACTION_TIME = "UPDATE WEALTH_TRANSACTIONS SET OCCURRED_AT = CAST(? AS TIMESTAMPTZ) WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND OCCURRED_AT IS NULL";
 	public static final String FILL_TRANSACTION_DESCRIPTION = "UPDATE WEALTH_TRANSACTIONS SET DESCRIPTION = ? WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND (DESCRIPTION IS NULL OR BTRIM(DESCRIPTION) = '')";

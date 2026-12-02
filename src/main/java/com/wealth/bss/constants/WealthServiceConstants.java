@@ -183,7 +183,7 @@ public final class WealthServiceConstants {
 	public static final String STATEMENT_CATEGORY = "Bank statement";
 	public static final String STATEMENT_KIND_DEBIT = "expense";
 	public static final String STATEMENT_KIND_INCOME = "income";
-	// A debit and a credit of the same amount on two of the user's accounts within this many minutes are one self transfer.
+	// A debit and a credit of the same amount on two of the user's accounts within this many minutes are one own payment (kind own_payment).
 	public static final int SELF_TRANSFER_WINDOW_MINUTES = 10;
 	public static final String DIRECTION_DEBIT = "debit";
 	public static final String DIRECTION_CREDIT = "credit";
@@ -215,7 +215,7 @@ public final class WealthServiceConstants {
 	public static final int TRANSACTION_REFERENCE_MAX_LENGTH = 120;
 	public static final double TRANSACTION_AMOUNT_MAX = 1e12;
 	public static final String DAY_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
-	public static final List<String> TRANSACTION_KINDS = List.of("income", "expense", "transfer", "investment", "liability");
+	public static final List<String> TRANSACTION_KINDS = List.of("income", "expense", "transfer", "own_payment", "investment", "liability");
 	public static final String INVESTMENTS_HOLDING_SAVE = "/holdings/save";
 	public static final String PRICE_SOURCE_MANUAL = "manual";
 	public static final String BROKER_CASH_NOTE = "Angel One funds: available cash (may include margin)";
