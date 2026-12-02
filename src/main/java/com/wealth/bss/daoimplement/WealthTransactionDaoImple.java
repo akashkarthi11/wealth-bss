@@ -33,6 +33,11 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		jdbcTemplate.update(QueryConstants.WRITE_BALANCE_FOR_TRANSACTION, (removing ? "Transaction removed [txn:" : "Transaction added [txn:") + transactionId + "]", removing, userId, transactionId);
 	}
 
+	// A new expense on an account records the account's matching automatic offers as expected earnings, in the same database transaction.
+	private void applyOffers(String userId, String transactionId) {
+		jdbcTemplate.update(QueryConstants.APPLY_OFFERS_TO_TRANSACTION, transactionId, userId);
+	}
+
 	// The search words are matched as text: the characters LIKE treats as wildcards are escaped.
 	private static String like(String searchText) {
 		return text(searchText).isEmpty() ? "" : "%" + searchText.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
@@ -71,6 +76,7 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 				entity.getKind(), entity.getCategory(), entity.getDescription(), entity.getAmount(), entity.getAccountId(), entity.getOccurredOn(), entity.getOccurredAt(), entity.getExternalRef(), entity.getReviewStatus());
 		if (!rows.isEmpty() && rows.get(0).getAccountId() != null) {
 			writeBalance(entity.getUserId(), rows.get(0).getId(), false);
+			applyOffers(entity.getUserId(), rows.get(0).getId());
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | inserted=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
@@ -93,6 +99,7 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		int filled = 0;
 		if (accountId != null && stored.getAccountId() == null && jdbcTemplate.update(QueryConstants.ASSIGN_TRANSACTION_ACCOUNT_BY_ID, accountId, userId, stored.getId()) > 0) {
 			writeBalance(userId, stored.getId(), false);
+			applyOffers(userId, stored.getId());
 			filled++;
 		}
 		if (at != null && stored.getOccurredAt() == null && jdbcTemplate.update(QueryConstants.FILL_TRANSACTION_TIME, at, userId, stored.getId()) > 0) {

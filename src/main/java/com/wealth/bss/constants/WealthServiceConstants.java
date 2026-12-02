@@ -427,6 +427,11 @@ public final class WealthServiceConstants {
 	public static final String ZERODHA_SESSION_PATH = "/session/token";
 	public static final String ZERODHA_HOLDINGS_PATH = "/portfolio/holdings";
 	public static final String ZERODHA_MARGINS_PATH = "/user/margins";
+	// Rewards: the signed-in user's credited and expected cashback, read in India time.
+	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";
+	public static final String REWARDS_VIEW = "/view";
+	public static final String REWARD_ZONE = "Asia/Kolkata";
+
 	public static final String ZERODHA_LOGIN_URL = "https://kite.zerodha.com/connect/login?v=3&api_key=";
 	public static final String ZERODHA_ACCOUNT_KEY = "zerodha-demat";
 	public static final String ZERODHA_BANK_NAME = "Zerodha";
