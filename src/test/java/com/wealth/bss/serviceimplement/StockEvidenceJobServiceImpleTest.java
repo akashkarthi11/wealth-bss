@@ -65,7 +65,6 @@ class StockEvidenceJobServiceImpleTest {
 		settings = new EvidenceJobSettings();
 		researchSettings = new ResearchJobSettings();
 		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(true);
-		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(false);
 		org.mockito.Mockito.doAnswer(i -> {
 			((BooleanSupplier) i.getArgument(1)).getAsBoolean();
 			return null;
@@ -146,7 +145,7 @@ class StockEvidenceJobServiceImpleTest {
 		verify(usage).runJob(eq("stock-evidence"), any());
 		verify(nexusCache).tryLock(eq("wealth:evidence-job:2026-12-01"), eq(Duration.ofHours(20)));
 		assertNotNull(settings.lastRunAt());
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
 	}
 
 	@Test
@@ -158,7 +157,7 @@ class StockEvidenceJobServiceImpleTest {
 		InOrder order = inOrder(evidence, advisor);
 		order.verify(evidence).collectAs(OWNER);
 		order.verify(advisor).evaluatePredictions();
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: 4.", settings.lastNote());
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 4.", settings.lastNote());
 	}
 
 	@Test
@@ -167,7 +166,7 @@ class StockEvidenceJobServiceImpleTest {
 
 		at("2026-12-01T17:00:00").runDue(KEY);
 
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
+		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
 	}
 
 	@Test
@@ -193,7 +192,7 @@ class StockEvidenceJobServiceImpleTest {
 		InOrder order = inOrder(broker, evidence);
 		order.verify(broker, times(3)).priceHistoryProgress();
 		order.verify(evidence).collectAs(OWNER);
-		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
 	}
 
 	@Test
@@ -250,7 +249,7 @@ class StockEvidenceJobServiceImpleTest {
 		order.verify(evidence).collectAs(OWNER);
 		order.verify(advisor).runNewStocks();
 		verify(nexusCache).tryLock(eq("wealth:evidence-new-stocks"), eq(Duration.ofMinutes(30)));
-		assertEquals("New stocks. Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. Stock Advisor runs: 2.", settings.lastNote());
+		assertEquals("New stocks. Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Stock Advisor runs: 2.", settings.lastNote());
 	}
 
 	@Test
@@ -267,49 +266,53 @@ class StockEvidenceJobServiceImpleTest {
 
 
 	@Test
-	void everyThreeHoursTheNewsResearchRunsOnAnyDayAndHourOnceUnderItsLock() {
-		when(nexusCache.tryLock(eq("wealth:stock-web-research"), eq(Duration.ofHours(3)))).thenReturn(true);
+	void theNewsHeadlinesAreAStepOfTheOneEvidenceJobAfterTheEvidenceAndNeverRunOnTheirOwn() {
 		when(advisor.researchHeldStocks()).thenReturn(12);
 
-		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY), "a weekend night: nothing is due, the news has no timer of its own");
+		verify(advisor, never()).researchHeldStocks();
 
-		verify(advisor).researchHeldStocks();
-		verify(broker, never()).priceHistoryStartAs(any());
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		InOrder order = inOrder(broker, evidence, advisor);
+		order.verify(broker).priceHistoryStartAs(OWNER);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(advisor).researchHeldStocks();
+		order.verify(advisor).evaluatePredictions();
+		assertTrue(settings.lastNote().contains("News: 12 new headlines stored."), settings.lastNote());
+		assertEquals("12 new headlines stored.", researchSettings.lastNote());
+		assertNotNull(researchSettings.lastRunAt());
 	}
 
 	@Test
-	void theNewsResearchIsNotRepeatedWhileItsLockIsTakenOrWhileTheJobIsOffAndAFailureIsNeverThrown() {
-		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
-		verify(advisor, never()).researchHeldStocks();
-
+	void theNewsStepIsSkippedWhenItsSwitchIsOffNotSetUpOrFailsAndTheOtherStepsStillRun() {
 		researchSettings.set(new ResearchJobSettings.Values(false, 3));
-		when(nexusCache.tryLock(eq("wealth:stock-web-research"), any(Duration.class))).thenReturn(true);
-		assertEquals(0, at("2026-12-05T03:10:00").runDue(KEY));
+		at("2026-12-01T17:00:00").runDue(KEY);
 		verify(advisor, never()).researchHeldStocks();
+		assertTrue(settings.lastNote().contains("News: switched off."), settings.lastNote());
 
 		researchSettings.set(new ResearchJobSettings.Values(true, 3));
+		when(advisor.researchHeldStocks()).thenReturn(-1);
+		at("2026-12-01T17:00:00").runDue(KEY);
+		assertTrue(settings.lastNote().contains("News: Not run: the AI agent is not set up (Connections, provider ai-agent)."), settings.lastNote());
+
 		when(advisor.researchHeldStocks()).thenThrow(new IllegalStateException("boom"));
-		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
-		assertEquals("The run stopped before it finished.", researchSettings.lastNote());
+		at("2026-12-01T17:00:00").runDue(KEY);
+		assertTrue(settings.lastNote().contains("News: The step stopped before it finished. Predictions judged: 0."), settings.lastNote());
+		verify(advisor, times(3)).evaluatePredictions();
 	}
 
 	@Test
-	void theNewsResearchUsesItsOwnIntervalAsTheLockAndKeepsHowTheRunEndedWhileTheEvidenceJobStaysSeparate() {
-		researchSettings.set(new ResearchJobSettings.Values(true, 6));
-		when(nexusCache.tryLock(eq("wealth:stock-web-research"), eq(Duration.ofHours(6)))).thenReturn(true);
-		when(advisor.researchHeldStocks()).thenReturn(9);
-		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+	void aNewStockAlsoGetsItsNewsBeforeItsDebate() {
+		when(advisor.newStockCount()).thenReturn(1);
+		when(advisor.researchHeldStocks()).thenReturn(5);
 
-		assertEquals(1, at("2026-12-05T03:10:00").runDue(KEY));
+		at("2026-12-05T11:00:00").runDue(KEY);
 
-		verify(advisor).researchHeldStocks();
-		assertEquals("9 new headlines stored.", researchSettings.lastNote());
-		assertTrue(researchSettings.lastRunAt() != null);
-		verify(broker, never()).priceHistoryStartAs(any());
-
-		when(advisor.researchHeldStocks()).thenReturn(-1);
-		assertEquals(1, at("2026-12-05T06:10:00").runDue(KEY));
-		assertEquals("Nothing ran: the AI agent is not set up (Connections, provider ai-agent).", researchSettings.lastNote());
+		InOrder order = inOrder(evidence, advisor);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(advisor).researchHeldStocks();
+		order.verify(advisor).runNewStocks();
 	}
 
 	@Test

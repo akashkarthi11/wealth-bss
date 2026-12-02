@@ -87,17 +87,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
 		resumeStalledDebates();
-		int started = evidenceDue();
-		if (started > 0) {
-			return started;
-		}
-		// The news research of every held stock, every N hours (its own on/off and interval in Settings > Environment), any day and hour. The lock lasts the interval, so a restart or a second instance does not repeat it.
-		ResearchJobSettings.Values research = researchSettings.current();
-		if (research.enabled() && nexusCache.tryLock(WealthServiceConstants.WEB_RESEARCH_LOCK, Duration.ofHours(research.intervalHours()))) {
-			worker.execute(this::runResearch);
-			return 1;
-		}
-		return 0;
+		return evidenceDue();
 	}
 
 	// Every tick, whatever the job settings say: a Stock Advisor debate whose driver stopped (a restart of this server in the middle of it) is continued. Never stops the tick.
@@ -131,19 +121,22 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		return 0;
 	}
 
-	// The news research, on the job's own thread: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence. How it ended is kept for the Environment screen.
-	private void runResearch() {
-		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob.research");
+	// The news step of the one evidence job: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence. Skipped when its switch in Settings > Environment is off;
+	// a failure here never stops the other steps. How it ended is kept for the Environment screen.
+	private String newsStep() {
+		if (!researchSettings.current().enabled()) {
+			return "switched off.";
+		}
 		String note;
 		try {
 			int stored = advisor.researchHeldStocks();
-			note = stored < 0 ? "Nothing ran: the AI agent is not set up (Connections, provider ai-agent)." : stored + " new headlines stored.";
+			note = stored < 0 ? "Not run: the AI agent is not set up (Connections, provider ai-agent)." : stored + " new headlines stored.";
 		} catch (RuntimeException e) {
 			LOGGER.warn("The news research stopped (" + e.getClass().getSimpleName() + ")");
-			note = "The run stopped before it finished.";
+			note = "The step stopped before it finished.";
 		}
 		researchSettings.finished(Instant.now(clock), note);
-		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.research | " + note);
+		return note;
 	}
 
 	// New stocks, on the job's own thread: the price history and the evidence (each fetches only what is not stored yet), then the Stock Advisor run of each new stock, which everyone then sees.
@@ -157,8 +150,9 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			} else {
 				String history = historyStep(owner);
 				String collected = collectStep(owner);
+				String news = newsStep();
 				int debated = advisor.runNewStocks();
-				note = "New stocks. Price history: " + history + " Evidence: " + collected + " Stock Advisor runs: " + debated + ".";
+				note = "New stocks. Price history: " + history + " Evidence: " + collected + " News: " + news + " Stock Advisor runs: " + debated + ".";
 			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("The run for the new stocks stopped (" + e.getClass().getSimpleName() + ")");
@@ -181,7 +175,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				usage.runJob(WealthServiceConstants.USAGE_JOB_EVIDENCE, (BooleanSupplier) () -> {
 					String history = historyStep(owner);
 					String collected = collectStep(owner);
-					result[0] = "Price history: " + history + " Evidence: " + collected;
+					result[0] = "Price history: " + history + " Evidence: " + collected + " News: " + newsStep();
 					return !history.startsWith("Not started") && !collected.startsWith("Not started");
 				});
 				note = (result[0] == null ? "The run did not finish." : result[0]) + " " + evaluateStep();
