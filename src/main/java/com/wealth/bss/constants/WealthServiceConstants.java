@@ -581,6 +581,7 @@ public final class WealthServiceConstants {
 	public static final int ANNOUNCEMENT_FIRST_DAYS = 120;
 	public static final String SOURCE_TYPE_SHAREHOLDING = "shareholding_pattern";
 	public static final String SOURCE_TYPE_BOARD_MEETING = "board_meeting";
+	public static final String SOURCE_TYPE_SEGMENTS = "segment_results";
 	public static final int BOARD_MEETING_BACK_DAYS = 30;
 	public static final int BOARD_MEETING_AHEAD_DAYS = 120;
 	public static final int TECHNICAL_YEAR_CLOSES = 252;

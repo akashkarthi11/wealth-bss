@@ -64,7 +64,15 @@ public final class NseXbrlParser {
 	private NseXbrlParser() {
 	}
 
-	public static Statement parse(String xmlText) {
+	// One business segment of the reporting quarter as the company filed it: revenue, the result before tax and finance costs.
+	public record Segment(String name, BigDecimal revenue, BigDecimal result) {
+	}
+
+	// What the shareholding filing says about promoter shares that are pledged: pledged = the filed yes/no declaration (null when the filing has none), figures = any filed pledge numbers by element.
+	public record Pledge(Boolean pledged, Map<String, BigDecimal> figures) {
+	}
+
+	private static Element rootOf(String xmlText) {
 		String xml = xmlText == null ? "" : xmlText;
 		if (xml.isBlank() || xml.length() > MAX_CHARS) {
 			throw new IllegalArgumentException("XBRL document is empty or exceeds the 5 MB safety limit.");
@@ -78,10 +86,103 @@ public final class NseXbrlParser {
 		if (root == null || !"xbrl".equalsIgnoreCase(local(root))) {
 			throw new IllegalArgumentException("Response is not an XBRL instance document (xbrl root not found).");
 		}
+		return root;
+	}
+
+	// The segment table of the quarter: the segments of the financial filing that carry a name and a revenue or a result, in the order the company filed them. Empty for a company that reports one segment.
+	public static List<Segment> segments(String xmlText) {
+		Element root = rootOf(xmlText);
+		Map<String, Context> contexts = new HashMap<>();
+		List<Fact> facts = new ArrayList<>();
+		List<Fact> texts = new ArrayList<>();
+		walk(root, contexts, facts, new HashMap<>(), texts);
+		Context current = facts.isEmpty() ? null : currentDuration(contexts, facts);
+		if (current == null) {
+			return List.of();
+		}
+		Map<Integer, String> names = new java.util.TreeMap<>();
+		for (Fact text : texts) {
+			if ("DescriptionOfReportableSegment".equals(text.name()) && index(text.context()) > 0) {
+				names.putIfAbsent(index(text.context()), text.raw());
+			}
+		}
+		Map<Integer, BigDecimal> revenue = new HashMap<>();
+		Map<Integer, BigDecimal> result = new HashMap<>();
+		for (Fact fact : facts) {
+			Context context = contexts.get(fact.context());
+			int index = index(fact.context());
+			if (context == null || !context.dimensional() || index <= 0) {
+				continue;
+			}
+			boolean quarter = !context.instant() && current.start().equals(context.start()) && current.end().equals(context.end());
+			switch (fact.name()) {
+			case "SegmentRevenue" -> {
+				if (quarter) {
+					revenue.putIfAbsent(index, fact.value());
+				}
+			}
+			case "SegmentProfitLossBeforeTaxAndFinanceCosts" -> {
+				if (quarter) {
+					result.putIfAbsent(index, fact.value());
+				}
+			}
+			default -> {
+			}
+			}
+		}
+		List<Segment> found = new ArrayList<>();
+		for (Map.Entry<Integer, String> name : names.entrySet()) {
+			BigDecimal sales = revenue.get(name.getKey());
+			BigDecimal profit = result.get(name.getKey());
+			if (sales != null && sales.signum() != 0 || profit != null && profit.signum() != 0) {
+				found.add(new Segment(name.getValue(), sales, profit));
+			}
+		}
+		return found;
+	}
+
+	// The number a segment context id ends with ("OneReportable3D" is 3), 0 when it has none.
+	private static int index(String contextId) {
+		String id = contextId == null ? "" : contextId;
+		int end = id.length();
+		while (end > 0 && (id.charAt(end - 1) == 'D' || id.charAt(end - 1) == 'I')) {
+			end--;
+		}
+		int start = end;
+		while (start > 0 && Character.isDigit(id.charAt(start - 1))) {
+			start--;
+		}
+		return start == end || end - start > 3 ? 0 : Integer.parseInt(id.substring(start, end));
+	}
+
+	// The pledge declaration of a shareholding filing. Empty figures and a null declaration when the filing says nothing about pledges.
+	public static Pledge pledge(String xmlText) {
+		Element root = rootOf(xmlText);
+		List<Fact> facts = new ArrayList<>();
+		List<Fact> texts = new ArrayList<>();
+		walk(root, new HashMap<>(), facts, new HashMap<>(), texts);
+		Boolean pledged = null;
+		for (Fact text : texts) {
+			if (text.name().startsWith("WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged")) {
+				boolean yes = "true".equalsIgnoreCase(text.raw());
+				pledged = pledged == null ? yes : pledged || yes;
+			}
+		}
+		Map<String, BigDecimal> figures = new LinkedHashMap<>();
+		for (Fact fact : facts) {
+			if (fact.name().toLowerCase(Locale.ROOT).contains("pledg") && figures.size() < 12) {
+				figures.putIfAbsent(fact.name() + "@" + fact.context(), fact.value());
+			}
+		}
+		return new Pledge(pledged, figures);
+	}
+
+	public static Statement parse(String xmlText) {
+		Element root = rootOf(xmlText);
 		Map<String, Context> contexts = new HashMap<>();
 		List<Fact> facts = new ArrayList<>();
 		Map<String, String> symbolFacts = new HashMap<>();
-		walk(root, contexts, facts, symbolFacts);
+		walk(root, contexts, facts, symbolFacts, new ArrayList<>());
 		if (contexts.isEmpty() || facts.isEmpty()) {
 			throw new IllegalArgumentException("XBRL structure changed: no usable contexts or numeric facts were found.");
 		}
@@ -139,7 +240,7 @@ public final class NseXbrlParser {
 		return colon >= 0 ? name.substring(colon + 1) : name;
 	}
 
-	private static void walk(Element element, Map<String, Context> contexts, List<Fact> facts, Map<String, String> symbolFacts) {
+	private static void walk(Element element, Map<String, Context> contexts, List<Fact> facts, Map<String, String> symbolFacts, List<Fact> texts) {
 		if ("context".equals(local(element)) && element.hasAttribute("id")) {
 			contexts.put(element.getAttribute("id"), context(element));
 			return;
@@ -167,13 +268,15 @@ public final class NseXbrlParser {
 						value = value.abs().negate();
 					}
 					facts.add(new Fact(name, element.getNodeName(), element.getAttribute("contextRef"), blankToNull(element.getAttribute("unitRef")), blankToNull(element.getAttribute("decimals")), raw, value));
+				} else {
+					texts.add(new Fact(name, element.getNodeName(), element.getAttribute("contextRef"), null, null, raw, null));
 				}
 			}
 		}
 		NodeList children = element.getChildNodes();
 		for (int i = 0; i < children.getLength(); i++) {
 			if (children.item(i) instanceof Element child) {
-				walk(child, contexts, facts, symbolFacts);
+				walk(child, contexts, facts, symbolFacts, texts);
 			}
 		}
 	}

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class NseXbrlParserTest {
 
 	private static final String HEAD = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xbrli:xbrl xmlns:xbrli=\"http://www.xbrl.org/2003/instance\" xmlns:in-capmkt=\"http://www.sebi.gov.in/xbrl/in-capmkt\" "
-			+ "xmlns:xbrldi=\"http://xbrl.org/2006/xbrldi\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">";
+			+ "xmlns:in-bse-shp=\"http://www.sebi.gov.in/xbrl/in-bse-shp\" xmlns:xbrldi=\"http://xbrl.org/2006/xbrldi\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">";
 	private static final String CONTEXTS = "<xbrli:context id=\"OneD\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate>"
 			+ "<xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>"
 			+ "<xbrli:context id=\"FourD\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-04-01</xbrli:startDate>"
@@ -106,5 +106,57 @@ class NseXbrlParserTest {
 		assertThrows(IllegalArgumentException.class, () -> NseXbrlParser.parse("<xbrli:xbrl xmlns:xbrli=\"http://www.xbrl.org/2003/instance\"><broken>"), "not well formed");
 		assertThrows(IllegalArgumentException.class, () -> NseXbrlParser.parse(HEAD + CONTEXTS + "</xbrli:xbrl>"), "no numeric facts");
 		assertThrows(IllegalArgumentException.class, () -> NseXbrlParser.parse(filing("<in-capmkt:SomethingElse contextRef=\"OneD\">5</in-capmkt:SomethingElse>")), "none of the headline facts");
+	}
+
+	private static String segContext(String id, String start, String end) {
+		return "<xbrli:context id=\"" + id + "\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier><xbrli:segment><xbrldi:explicitMember dimension=\"d\">m</xbrldi:explicitMember></xbrli:segment></xbrli:entity>"
+				+ "<xbrli:period><xbrli:startDate>" + start + "</xbrli:startDate><xbrli:endDate>" + end + "</xbrli:endDate></xbrli:period></xbrli:context>";
+	}
+
+	@Test
+	void theSegmentTableOfTheQuarterIsReadByNameWithRevenueAndResultAndEmptyRowsAndOtherPeriodsAreLeftOut() {
+		String xml = HEAD + CONTEXTS + segContext("OneReportable1D", "2026-07-01", "2026-09-30") + segContext("OneReportable2D", "2026-07-01", "2026-09-30") + segContext("OneReportable3D", "2026-07-01", "2026-09-30")
+				+ segContext("TwoReportable1D", "2025-07-01", "2025-09-30") + segContext("OneReportableFinance1D", "2026-07-01", "2026-09-30") + segContext("OneReportableFinance2D", "2026-07-01", "2026-09-30")
+				+ FACTS
+				+ "<in-capmkt:DescriptionOfReportableSegment contextRef=\"FourReportable1D\">Retail</in-capmkt:DescriptionOfReportableSegment>"
+				+ "<in-capmkt:DescriptionOfReportableSegment contextRef=\"FourReportable2D\">Digital</in-capmkt:DescriptionOfReportableSegment>"
+				+ "<in-capmkt:DescriptionOfReportableSegment contextRef=\"FourReportable3D\">Unused</in-capmkt:DescriptionOfReportableSegment>"
+				+ "<in-capmkt:SegmentRevenue contextRef=\"OneReportable1D\" unitRef=\"INR\">917170000000</in-capmkt:SegmentRevenue>"
+				+ "<in-capmkt:SegmentRevenue contextRef=\"OneReportable2D\" unitRef=\"INR\">484860000000</in-capmkt:SegmentRevenue>"
+				+ "<in-capmkt:SegmentRevenue contextRef=\"OneReportable3D\" unitRef=\"INR\">0</in-capmkt:SegmentRevenue>"
+				+ "<in-capmkt:SegmentRevenue contextRef=\"TwoReportable1D\" unitRef=\"INR\">1</in-capmkt:SegmentRevenue>"
+				+ "<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef=\"OneReportableFinance1D\" unitRef=\"INR\">43000000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts>"
+				+ "<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef=\"OneReportableFinance2D\" unitRef=\"INR\">142490000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts></xbrli:xbrl>";
+
+		var found = NseXbrlParser.segments(xml);
+
+		assertEquals(2, found.size(), "the empty third row and the other quarter are not segments of this quarter");
+		assertEquals("Retail", found.get(0).name());
+		assertEquals(new BigDecimal("917170000000"), found.get(0).revenue());
+		assertEquals(new BigDecimal("43000000000"), found.get(0).result());
+		assertEquals("Digital", found.get(1).name());
+		assertEquals(new BigDecimal("142490000000"), found.get(1).result());
+	}
+
+	@Test
+	void aSingleSegmentCompanyHasNoSegmentTableAndAFilingWithoutFactsHasNoSegmentsEither() {
+		assertTrue(NseXbrlParser.segments(filing(FACTS + "<in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment contextRef=\"OneD\">Single segment</in-capmkt:IsCompanyReportingMultisegmentOrSingleSegment>")).isEmpty());
+		assertTrue(NseXbrlParser.segments(HEAD + CONTEXTS + "</xbrli:xbrl>").isEmpty());
+		assertThrows(IllegalArgumentException.class, () -> NseXbrlParser.segments("<html>Access Denied</html>"));
+	}
+
+	@Test
+	void thePledgeDeclarationOfAShareholdingFilingIsReadAsFiledAndAnyPledgeFigureIsKept() {
+		String no = filing("<in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged contextRef=\"OneI\">false</in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged>"
+				+ "<in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledgedForPromoterAndPromoterGroup contextRef=\"OneI\">false</in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledgedForPromoterAndPromoterGroup>");
+		assertEquals(Boolean.FALSE, NseXbrlParser.pledge(no).pledged());
+		assertTrue(NseXbrlParser.pledge(no).figures().isEmpty());
+
+		String yes = filing("<in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged contextRef=\"OneI\">true</in-bse-shp:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged>"
+				+ "<in-bse-shp:PercentageOfSharesPledgedAsAPercentageOfTotalShares contextRef=\"OneI\" unitRef=\"pure\">0.1234</in-bse-shp:PercentageOfSharesPledgedAsAPercentageOfTotalShares>");
+		assertEquals(Boolean.TRUE, NseXbrlParser.pledge(yes).pledged());
+		assertEquals(new BigDecimal("0.1234"), NseXbrlParser.pledge(yes).figures().get("PercentageOfSharesPledgedAsAPercentageOfTotalShares@OneI"));
+
+		assertNull(NseXbrlParser.pledge(filing("<in-capmkt:Other contextRef=\"OneD\">5</in-capmkt:Other>")).pledged(), "a filing that says nothing about pledges");
 	}
 }

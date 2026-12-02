@@ -52,6 +52,8 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(StockEvidenceServiceImple.class);
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 	private static final String STATUS_STORED = "stored";
+	private static final String SEGMENTS_MARK = "#segments";
+	private static final java.util.regex.Pattern AMOUNT = java.util.regex.Pattern.compile("(?i)(?<![a-z])(?:rs[.]?|inr|₹)[ ]?[0-9][0-9,]*(?:[.][0-9]+)?(?:[ ]?(?:crore|crores|cr|lakh|lakhs|million|billion|mn|bn))?");
 	private static final String STATUS_NONE = "none";
 	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 	// Routine filings an agent gains nothing from; matched against the NSE category, lower case.
@@ -361,31 +363,96 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		}
 	}
 
-	// One stock: "stored" (a new statement saved), "skipped" (the newest one is already stored, nothing downloaded), "none" (NSE lists no financial statement for it) or "failed".
+	// One stock: "stored" (a new statement saved), "skipped" (the newest statement and its segment table are already stored, nothing downloaded), "none" (NSE lists no financial statement for it) or "failed".
+	// A statement stored before the segment table existed is downloaded once more for its segments only.
 	private String one(String symbol) {
 		try {
 			Filing filing = nse.latestFiling(symbol).orElse(null);
 			if (filing == null) {
 				return "none";
 			}
-			if (sourceDao.existsShared(symbol, filing.xbrlUrl())) {
+			boolean haveStatement = sourceDao.existsShared(symbol, filing.xbrlUrl());
+			boolean haveSegments = sourceDao.existsShared(symbol, filing.xbrlUrl() + SEGMENTS_MARK);
+			if (haveStatement && haveSegments) {
 				return "skipped";
 			}
-			NseXbrlParser.Statement statement = NseXbrlParser.parse(nse.xbrl(filing.xbrlUrl()));
-			if (!statement.period().equals(filing.period())) {
-				LOGGER.warn("A filing's period does not match NSE's index for one stock");
-				return "failed";
+			String xml = nse.xbrl(filing.xbrlUrl());
+			String outcome = "skipped";
+			if (!haveStatement) {
+				NseXbrlParser.Statement statement = NseXbrlParser.parse(xml);
+				if (!statement.period().equals(filing.period())) {
+					LOGGER.warn("A filing's period does not match NSE's index for one stock");
+					return "failed";
+				}
+				if (statement.symbol() != null && !statement.symbol().equalsIgnoreCase(symbol)) {
+					LOGGER.warn("A filing's symbol does not match the stock asked for");
+					return "failed";
+				}
+				sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, source(symbol, filing, statement));
+				outcome = "stored";
 			}
-			if (statement.symbol() != null && !statement.symbol().equalsIgnoreCase(symbol)) {
-				LOGGER.warn("A filing's symbol does not match the stock asked for");
-				return "failed";
+			if (!haveSegments) {
+				segments(symbol, filing, xml);
 			}
-			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, source(symbol, filing, statement));
-			return "stored";
+			return outcome;
 		} catch (IllegalStateException | IllegalArgumentException e) {
 			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
 			return "failed";
 		}
+	}
+
+	// The segment table of the filing, stored as its own row (also when the company reports one segment, so the filing is not downloaded again). A failure here never fails the statement.
+	private void segments(String symbol, Filing filing, String xml) {
+		try {
+			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, segmentSource(symbol, filing, NseXbrlParser.segments(xml)));
+		} catch (IllegalArgumentException e) {
+			LOGGER.warn("A segment table could not be read: " + e.getMessage());
+		}
+	}
+
+	private static BigDecimal crore(BigDecimal value) {
+		return value == null ? null : value.divide(BigDecimal.valueOf(10_000_000L), 1, RoundingMode.HALF_UP);
+	}
+
+	private static WealthResearchSourceEntity segmentSource(String symbol, Filing filing, List<NseXbrlParser.Segment> list) {
+		ArrayNode rows = MAPPER.createArrayNode();
+		StringBuilder text = new StringBuilder();
+		for (NseXbrlParser.Segment segment : list) {
+			ObjectNode node = MAPPER.createObjectNode();
+			node.put("segment", segment.name());
+			node.put("revenue_crore", crore(segment.revenue()));
+			node.put("result_before_tax_and_finance_costs_crore", crore(segment.result()));
+			if (segment.revenue() != null && segment.result() != null && segment.revenue().signum() > 0) {
+				node.put("result_margin_percent", segment.result().multiply(BigDecimal.valueOf(100)).divide(segment.revenue(), 1, RoundingMode.HALF_UP));
+			}
+			rows.add(node);
+			if (text.length() < 420) {
+				text.append(text.length() == 0 ? "" : "; ").append(segment.name()).append(" revenue ").append(crore(segment.revenue())).append(" cr, result ").append(crore(segment.result())).append(" cr");
+				if (node.has("result_margin_percent")) {
+					text.append(" (").append(node.get("result_margin_percent").asText()).append("%)");
+				}
+			}
+		}
+		ObjectNode evidence = MAPPER.createObjectNode();
+		evidence.put("nse_symbol", symbol);
+		evidence.put("company", filing.company());
+		evidence.put("reporting_period", filing.period());
+		evidence.put("consolidated", filing.consolidated());
+		evidence.set("segments", rows);
+		evidence.put("source", "NSE Integrated Filing - Financials");
+		evidence.put("note", list.isEmpty() ? "The filing carries no segment table (one reporting segment). Amounts in crore of rupees, as filed for the quarter."
+				: "Segment figures for the quarter as filed in the XBRL document, in crore of rupees. The result is before tax and finance costs.");
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(WealthServiceConstants.SOURCE_TYPE_SEGMENTS);
+		row.setTitle("Segment results " + filing.period() + " - " + (filing.company().isBlank() ? symbol : filing.company()));
+		row.setUrl(filing.xbrlUrl() + SEGMENTS_MARK);
+		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
+		row.setPublishedAt(filing.filedAt() == null ? null : Timestamp.from(Instant.parse(filing.filedAt())));
+		row.setExcerpt(list.isEmpty() ? "No segment table: the company reports one segment." : "Quarter " + filing.period() + ": " + text + ".");
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_VERIFIED);
+		return row;
 	}
 
 	// The technical figures of one stock from its stored daily closes (Angel One, no call to anyone): stored as one shared row per stock that is refreshed on every collection. false when fewer than 50 closes
@@ -546,7 +613,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			if (quarters.isEmpty() || sourceDao.existsShared(symbol, quarters.get(0).fileUrl())) {
 				return 0;
 			}
-			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, holdingSource(symbol, quarters));
+			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, holdingSource(symbol, quarters, pledge(quarters.get(0))));
 			return 1;
 		} catch (IllegalStateException | IllegalArgumentException e) {
 			LOGGER.warn("A shareholding pattern could not be collected: " + e.getMessage());
@@ -554,7 +621,17 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		}
 	}
 
-	private static WealthResearchSourceEntity holdingSource(String symbol, List<Holding> quarters) {
+	// The promoter pledge declaration read from the filed shareholding XBRL; null when the document cannot be fetched or read (the pattern is stored without it).
+	private NseXbrlParser.Pledge pledge(Holding latest) {
+		try {
+			return NseXbrlParser.pledge(nse.xbrl(latest.fileUrl()));
+		} catch (IllegalStateException | IllegalArgumentException e) {
+			LOGGER.warn("A pledge declaration could not be read: " + e.getMessage());
+			return null;
+		}
+	}
+
+	private static WealthResearchSourceEntity holdingSource(String symbol, List<Holding> quarters, NseXbrlParser.Pledge pledge) {
 		Holding latest = quarters.get(0);
 		ArrayNode trend = MAPPER.createArrayNode();
 		for (Holding quarter : quarters) {
@@ -576,7 +653,19 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		evidence.set("last_quarters", trend);
 		evidence.put("filed_at", latest.filedAt());
 		evidence.put("source", "nse-share-holdings-master");
-		evidence.put("note", "Promoter and public percentages as NSE lists them for the filed pattern. Pledged shares and the individual holders were not read.");
+		String pledgeText;
+		if (pledge == null || pledge.pledged() == null && pledge.figures().isEmpty()) {
+			evidence.putNull("promoter_shares_pledged");
+			pledgeText = "Promoter pledge declaration not read.";
+		} else {
+			boolean yes = Boolean.TRUE.equals(pledge.pledged()) || pledge.figures().values().stream().anyMatch(v -> v.signum() > 0);
+			evidence.put("promoter_shares_pledged", yes);
+			ObjectNode figures = MAPPER.createObjectNode();
+			pledge.figures().forEach((name, value) -> figures.put(name, value));
+			evidence.set("promoter_pledge_figures", figures);
+			pledgeText = yes ? "Promoter shares are pledged or encumbered (see the filed figures)." : "The filing declares no promoter shares pledged.";
+		}
+		evidence.put("note", "Promoter and public percentages as NSE lists them; the pledge declaration is read from the filed shareholding XBRL. The individual holders were not read.");
 		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
 		row.setTicker(symbol);
 		row.setSourceType(WealthServiceConstants.SOURCE_TYPE_SHAREHOLDING);
@@ -585,7 +674,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
 		row.setPublishedAt(Timestamp.from(Instant.parse(latest.filedAt())));
 		row.setExcerpt("Promoter " + latest.promoter().toPlainString() + "%, public " + latest.publicShare().toPlainString() + "% at " + latest.periodEnd()
-				+ (quarters.size() > 1 ? "; promoter " + latest.promoter().subtract(quarters.get(1).promoter()).toPlainString() + " points against " + quarters.get(1).periodEnd() : "") + ".");
+				+ (quarters.size() > 1 ? "; promoter " + latest.promoter().subtract(quarters.get(1).promoter()).toPlainString() + " points against " + quarters.get(1).periodEnd() : "") + ". " + pledgeText);
 		row.setEvidence(evidence.toString());
 		row.setVerificationStatus(WealthServiceConstants.SOURCE_UNVERIFIED);
 		return row;
@@ -647,6 +736,16 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		return true;
 	}
 
+	// The rupee amounts the one-line listing names ("Rs. 2,210 crore", "INR 500 million"), at most five, as written. Empty when the text names none.
+	static List<String> amounts(String text) {
+		List<String> found = new ArrayList<>();
+		java.util.regex.Matcher matcher = AMOUNT.matcher(text == null ? "" : text);
+		while (matcher.find() && found.size() < 5) {
+			found.add(matcher.group().trim());
+		}
+		return found;
+	}
+
 	static String announcementType(Announcement item) {
 		String category = item.category().toLowerCase(Locale.ROOT);
 		return NEWS.stream().anyMatch(category::contains) ? WealthServiceConstants.SOURCE_TYPE_NEWS : WealthServiceConstants.SOURCE_TYPE_ANNOUNCEMENT;
@@ -660,6 +759,9 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		evidence.put("nse_seq_id", item.sequenceId());
 		evidence.put("file_size", item.fileSize());
 		evidence.put("filed_at", item.filedAt());
+		ArrayNode amounts = MAPPER.createArrayNode();
+		amounts(item.text()).forEach(amounts::add);
+		evidence.set("amounts_mentioned", amounts);
 		evidence.put("source", "nse-corporate-announcements");
 		evidence.put("content_kind", "exchange_listing_text");
 		evidence.put("note", "The one-line listing NSE gives for the filing. The filed document was not read.");

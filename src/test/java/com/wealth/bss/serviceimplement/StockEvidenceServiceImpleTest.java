@@ -100,8 +100,8 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(1, run.getStored());
 		assertEquals("1 stock: 1 statements stored; no technical figures for HAL (needs fresh price history)", run.getNote());
 		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
-		verify(sources).saveShared(eq("owner"), saved.capture());
-		WealthResearchSourceEntity row = saved.getValue();
+		verify(sources, org.mockito.Mockito.times(2)).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getAllValues().get(0);
 		assertEquals("HAL", row.getTicker());
 		assertEquals("financial_statement", row.getSourceType());
 		assertEquals("NSE", row.getPublisher());
@@ -124,6 +124,7 @@ class StockEvidenceServiceImpleTest {
 		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
 		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
 		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/x.xml")).thenReturn(true);
+		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/x.xml#segments")).thenReturn(true);
 
 		var run = service.collect();
 
@@ -154,7 +155,7 @@ class StockEvidenceServiceImpleTest {
 		assertEquals(1, run.getNone());
 		assertEquals(3, run.getFailed());
 		assertEquals("5 stocks: 1 statements stored; NSE lists no statement for TATAGOLD; failed: BAD, OTHER, LATE. Collect again to try them again; no technical figures for TATAGOLD, BAD, OTHER, LATE, HAL (needs fresh price history)", run.getNote());
-		verify(sources, org.mockito.Mockito.times(1)).saveShared(any(), any());
+		verify(sources, org.mockito.Mockito.times(2)).saveShared(any(), any());
 	}
 
 	private static Announcement announcement(String category, String text, String url, String filedAt) {
@@ -322,6 +323,88 @@ class StockEvidenceServiceImpleTest {
 		assertTrue(figures.path("macd").asDouble() > 0, "a steady rise puts the fast average above the slow one");
 		assertTrue(row.getExcerpt().contains("SMA200 not available"), row.getExcerpt());
 		assertTrue(new ObjectMapper().readTree(row.getEvidence()).path("no_intraday_data").asBoolean());
+	}
+
+	private static final String SEGMENTED = XBRL.replace("</xbrli:xbrl>",
+			"<xbrli:context id=\"OneReportable1D\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier><xbrli:segment><xbrldi:explicitMember xmlns:xbrldi=\"http://xbrl.org/2006/xbrldi\" dimension=\"d\">m</xbrldi:explicitMember></xbrli:segment></xbrli:entity>"
+					+ "<xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>"
+					+ "<xbrli:context id=\"OneReportableFinance1D\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier><xbrli:segment><xbrldi:explicitMember xmlns:xbrldi=\"http://xbrl.org/2006/xbrldi\" dimension=\"d\">m</xbrldi:explicitMember></xbrli:segment></xbrli:entity>"
+					+ "<xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>"
+					+ "<in-capmkt:DescriptionOfReportableSegment contextRef=\"FourReportable1D\">Retail</in-capmkt:DescriptionOfReportableSegment>"
+					+ "<in-capmkt:SegmentRevenue contextRef=\"OneReportable1D\" unitRef=\"INR\">917170000000</in-capmkt:SegmentRevenue>"
+					+ "<in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts contextRef=\"OneReportableFinance1D\" unitRef=\"INR\">43000000000</in-capmkt:SegmentProfitLossBeforeTaxAndFinanceCosts></xbrli:xbrl>");
+
+	@Test
+	void aStatementIsAlsoStoredWithItsSegmentTableAsVerifiedEvidenceWithTheMarginPerSegment() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/x.xml")).thenReturn(SEGMENTED);
+
+		service.collect();
+
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.times(2)).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getAllValues().get(1);
+		assertEquals("segment_results", row.getSourceType());
+		assertEquals("verified", row.getVerificationStatus());
+		assertEquals("https://nsearchives.nseindia.in/x.xml#segments", row.getUrl());
+		assertEquals("Quarter 2026-09: Retail revenue 91717.0 cr, result 4300.0 cr (4.7%).", row.getExcerpt());
+		JsonNode segment = new ObjectMapper().readTree(row.getEvidence()).path("segments").get(0);
+		assertEquals("Retail", segment.path("segment").asText());
+		assertEquals("4.7", segment.path("result_margin_percent").asText());
+	}
+
+	@Test
+	void aSingleSegmentCompanyStillGetsAMarkerRowSoItsFilingIsNotDownloadedAgain() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/x.xml")).thenReturn(XBRL);
+
+		service.collect();
+
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.times(2)).saveShared(eq("owner"), saved.capture());
+		assertEquals("No segment table: the company reports one segment.", saved.getAllValues().get(1).getExcerpt());
+	}
+
+	@Test
+	void aStatementStoredBeforeTheSegmentTableExistedIsDownloadedOnceMoreForItsSegmentsOnly() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
+		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/x.xml")).thenReturn(true);
+		when(nse.xbrl("https://nsearchives.nseindia.in/x.xml")).thenReturn(SEGMENTED);
+
+		var run = service.collect();
+
+		assertEquals(1, run.getSkipped());
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources).saveShared(eq("owner"), saved.capture());
+		assertEquals("segment_results", saved.getValue().getSourceType());
+	}
+
+	@Test
+	void theShareholdingRowCarriesThePledgeDeclarationReadFromTheFiledXbrl() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(nse.shareholdings("HAL")).thenReturn(List.of(holding("2026-09-30", "71.60", "https://nsearchives.nseindia.in/s2.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/s2.xml")).thenReturn("<?xml version=\"1.0\"?><xbrli:xbrl xmlns:xbrli=\"http://www.xbrl.org/2003/instance\" xmlns:s=\"http://x/shp\">"
+				+ "<s:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged contextRef=\"MainI\">false</s:WhetherAnySharesHeldByPromotersAreEncumberedUnderPledged></xbrli:xbrl>");
+
+		service.collect();
+
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.atLeastOnce()).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getAllValues().stream().filter(r -> "shareholding_pattern".equals(r.getSourceType())).findFirst().orElseThrow();
+		assertTrue(row.getExcerpt().endsWith("The filing declares no promoter shares pledged."), row.getExcerpt());
+		assertFalse(new ObjectMapper().readTree(row.getEvidence()).path("promoter_shares_pledged").asBoolean(true));
+	}
+
+	@Test
+	void rupeeAmountsTheListingNamesAreKeptAsWrittenOnTheAnnouncement() {
+		assertEquals(List.of("Rs. 2,210 crore", "INR 500 million"), StockEvidenceServiceImple.amounts("Received orders worth Rs. 2,210 crore and a contract of INR 500 million from a customer; fares 20 apply"));
+		assertEquals(List.of("₹1,200 Cr"), StockEvidenceServiceImple.amounts("order of ₹1,200 Cr"));
+		assertTrue(StockEvidenceServiceImple.amounts("dividend of 5 per share, no amount in rupees named").isEmpty());
+		assertTrue(StockEvidenceServiceImple.amounts(null).isEmpty());
 	}
 
 	@Test
