@@ -65,10 +65,79 @@ class NseFilingClientTest {
 			annQuery.set(exchange.getRequestURI().getRawQuery());
 			reply(exchange, 200, annAnswer);
 		});
+		server.createContext("/api/shareholdings", exchange -> {
+			listQuery.set(exchange.getRequestURI().getRawQuery());
+			reply(exchange, 200, holdAnswer);
+		});
+		server.createContext("/api/meetings", exchange -> {
+			listQuery.set(exchange.getRequestURI().getRawQuery());
+			reply(exchange, 200, meetAnswer);
+		});
 		server.start();
 		base = "http://127.0.0.1:" + server.getAddress().getPort();
 		usage = mock(IfApiUsageService.class);
-		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", base + "/old/api/corporate-announcements", uri -> uri != null && "127.0.0.1".equals(uri.getHost()));
+		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", base + "/old/api/corporate-announcements", base + "/api/shareholdings", base + "/api/meetings",
+				uri -> uri != null && "127.0.0.1".equals(uri.getHost()));
+	}
+
+	private final AtomicReference<String> listQuery = new AtomicReference<>();
+	private volatile String holdAnswer = "[]";
+	private volatile String meetAnswer = "[]";
+
+	private String hold(String symbol, String date, String promoter, String publicShare, String broadcast, String file) {
+		return "{\"symbol\":\"" + symbol + "\",\"name\":\"Hindustan Aeronautics Limited\",\"date\":\"" + date + "\",\"pr_and_prgrp\":\"" + promoter + "\",\"public_val\":\"" + publicShare + "\",\"broadcastDate\":\"" + broadcast
+				+ "\",\"xbrl\":\"" + file + "\"}";
+	}
+
+	private String meet(String symbol, String day, String purpose, String filed, String file) {
+		return "{\"bm_symbol\":\"" + symbol + "\",\"sm_name\":\"Hindustan Aeronautics Limited\",\"bm_date\":\"" + day + "\",\"bm_purpose\":\"" + purpose + "\",\"bm_desc\":\"<b>Board</b>   meeting\",\"bm_timestamp\":\"" + filed
+				+ "\",\"attachment\":\"" + file + "\",\"ixbrl\":\"\"}";
+	}
+
+	@Test
+	void shareholdingsComeBackNewestPeriodFirstOnePerPeriodWithTheLatestFilingAndOnlyTheLastFour() {
+		holdAnswer = "[" + hold("HAL", "30-JUN-2026", "71.64", "28.36", "16-Jul-2026 10:00:00", base + "/xbrl/jun.xml") + "," + hold("HAL", "30-SEP-2026", "71.64", "28.36", "21-Oct-2026 10:00:00", base + "/xbrl/sep1.xml") + ","
+				+ hold("HAL", "30-SEP-2026", "71.60", "28.40", "25-Oct-2026 10:00:00", base + "/xbrl/sep2.xml") + "," + hold("HAL", "31-MAR-2026", "71.64", "28.36", "20-Apr-2026 10:00:00", base + "/xbrl/mar.xml") + ","
+				+ hold("HAL", "31-DEC-2025", "71.64", "28.36", "20-Jan-2026 10:00:00", base + "/xbrl/dec.xml") + "," + hold("HAL", "30-SEP-2025", "71.64", "28.36", "20-Oct-2025 10:00:00", base + "/xbrl/old.xml") + ","
+				+ hold("OTHER", "30-SEP-2026", "50", "50", "25-Oct-2026 10:00:00", base + "/xbrl/x.xml") + "," + hold("HAL", "30-SEP-2026", "abc", "28", "25-Oct-2026 10:00:00", base + "/xbrl/bad.xml") + ","
+				+ hold("HAL", "30-SEP-2026", "71", "29", "25-Oct-2026 10:00:00", "https://evil.example.com/a.xml") + "]";
+
+		var found = client.shareholdings("hal");
+
+		assertEquals(4, found.size());
+		assertEquals(java.time.LocalDate.of(2026, 9, 30), found.get(0).periodEnd());
+		assertEquals(base + "/xbrl/sep2.xml", found.get(0).fileUrl(), "the later filing of the same period");
+		assertEquals(new java.math.BigDecimal("71.60"), found.get(0).promoter());
+		assertEquals(java.time.LocalDate.of(2026, 6, 30), found.get(1).periodEnd());
+		assertEquals(java.time.LocalDate.of(2025, 12, 31), found.get(3).periodEnd());
+		assertEquals("2026-10-25T04:30:00Z", found.get(0).filedAt(), "10:00 Indian time");
+		assertTrue(listQuery.get().contains("symbol=hal") && listQuery.get().contains("index=equities"), listQuery.get());
+	}
+
+	@Test
+	void boardMeetingsComeBackNewestDayFirstOnePerDayWithTheLatestFilingAndTheDescriptionAsPlainText() {
+		meetAnswer = "[" + meet("HAL", "30-Oct-2026", "Board Meeting Intimation", "27-Oct-2026 19:20:14", base + "/xbrl/a.xml") + "," + meet("HAL", "30-Oct-2026", "Financial Results", "28-Oct-2026 10:00:00", base + "/xbrl/b.xml") + ","
+				+ meet("HAL", "15-Dec-2026", "Dividend", "01-Dec-2026 10:00:00", base + "/xbrl/c.xml") + "," + meet("OTHER", "20-Dec-2026", "x", "01-Dec-2026 10:00:00", base + "/xbrl/d.xml") + ","
+				+ meet("HAL", "21-Dec-2026", "x", "01-Dec-2026 10:00:00", "https://evil.example.com/e.xml") + "]";
+
+		var found = client.boardMeetings("HAL", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2027, 3, 31));
+
+		assertEquals(2, found.size());
+		assertEquals(java.time.LocalDate.of(2026, 12, 15), found.get(0).meetingOn());
+		assertEquals("Financial Results", found.get(1).purpose());
+		assertEquals(base + "/xbrl/b.xml", found.get(1).fileUrl());
+		assertEquals("Board meeting", found.get(1).text(), "markup removed");
+		assertTrue(listQuery.get().contains("from_date=01-10-2026") && listQuery.get().contains("to_date=31-03-2027"), listQuery.get());
+	}
+
+	@Test
+	void anotherShapeFromTheNewListsIsAFailureAndAnEmptyListIsFine() {
+		assertTrue(client.shareholdings("TATAGOLD").isEmpty());
+		assertTrue(client.boardMeetings("TATAGOLD", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2027, 3, 31)).isEmpty());
+		holdAnswer = "{\"error\":\"blocked\"}";
+		meetAnswer = "{\"error\":\"blocked\"}";
+		assertThrows(IllegalStateException.class, () -> client.shareholdings("HAL"));
+		assertThrows(IllegalStateException.class, () -> client.boardMeetings("HAL", java.time.LocalDate.of(2026, 10, 1), java.time.LocalDate.of(2027, 3, 31)));
 	}
 
 	@AfterEach

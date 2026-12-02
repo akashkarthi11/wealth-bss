@@ -124,8 +124,8 @@ class StockAdvisorPackServiceImpleTest {
 	@Test
 	void announcementsAndNewsAreLeftOutWhenTheyAreOlderThanTheirLimit() {
 		price(1);
-		source("corporate_announcement", "unverified", 24 * 46, 1, "{}");
-		source("corporate_announcement", "unverified", 24 * 44, 1, "{}");
+		source("corporate_announcement", "unverified", 24 * 121, 1, "{}");
+		source("corporate_announcement", "unverified", 24 * 119, 1, "{}");
 		source("news", "unverified", 24 * 15, 1, "{}");
 		source("news", "unverified", 24 * 13, 1, "{}");
 		source("financial_statement", "verified", 24 * 399, 24 * 399, "{}");

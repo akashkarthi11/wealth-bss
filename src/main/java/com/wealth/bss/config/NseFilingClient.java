@@ -2,6 +2,7 @@ package com.wealth.bss.config;
 
 import java.io.IOException;
 import java.net.URI;
+import java.math.BigDecimal;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -37,6 +38,9 @@ public class NseFilingClient {
 	private static final String PROVIDER = "nse-filings";
 	private static final String INDEX = "https://www.nseindia.com/api/integrated-filing-results";
 	private static final String ANNOUNCEMENTS = "https://www.nseindia.com/api/corporate-announcements";
+	private static final String SHAREHOLDINGS = "https://www.nseindia.com/api/corporate-share-holdings-master";
+	private static final String BOARD_MEETINGS = "https://www.nseindia.com/api/corporate-board-meetings";
+	private static final int HOLDINGS_KEPT = 4;
 	private static final String FILING_TYPE = "Integrated Filing- Financials";
 	private static final String AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 	private static final String REFERER = "https://www.nseindia.com/companies-listing/corporate-integrated-filing";
@@ -44,6 +48,7 @@ public class NseFilingClient {
 	private static final int SECONDS = 20;
 	private static final int XBRL_MAX_BYTES = 5 * 1024 * 1024;
 	private static final int ANNOUNCEMENTS_MAX_BYTES = 2 * 1024 * 1024;
+	private static final int LIST_MAX_BYTES = 2 * 1024 * 1024;
 	private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd-MM-uuuu", Locale.ENGLISH);
 	private static final DateTimeFormatter QUARTER_END = DateTimeFormatter.ofPattern("d-MMM-uuuu", Locale.ENGLISH);
 	private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("d-MMM-uuuu HH:mm:ss", Locale.ENGLISH);
@@ -58,11 +63,21 @@ public class NseFilingClient {
 	public record Announcement(String symbol, String company, String category, String text, String fileUrl, String filedAt, String sequenceId, String fileSize) {
 	}
 
+	// One quarter's shareholding pattern from NSE's listing: the promoter and public shares in percent, when NSE got it (ISO instant) and the filed XBRL document.
+	public record Holding(String symbol, String company, LocalDate periodEnd, BigDecimal promoter, BigDecimal publicShare, String filedAt, String fileUrl) {
+	}
+
+	// One board meeting NSE lists for a company: the meeting day, NSE's purpose and text, when it was filed (ISO instant) and the filed document.
+	public record BoardMeeting(String symbol, String company, LocalDate meetingOn, String purpose, String text, String filedAt, String fileUrl) {
+	}
+
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final IfApiUsageService usage;
 	private final String indexAddress;
 	private final String announcementsAddress;
+	private final String shareholdingsAddress;
+	private final String boardMeetingsAddress;
 	private final Predicate<URI> allowed;
 
 	public NseFilingClient() {
@@ -79,9 +94,15 @@ public class NseFilingClient {
 	}
 
 	NseFilingClient(IfApiUsageService usage, String indexAddress, String announcementsAddress, Predicate<URI> allowed) {
+		this(usage, indexAddress, announcementsAddress, SHAREHOLDINGS, BOARD_MEETINGS, allowed);
+	}
+
+	NseFilingClient(IfApiUsageService usage, String indexAddress, String announcementsAddress, String shareholdingsAddress, String boardMeetingsAddress, Predicate<URI> allowed) {
 		this.usage = usage;
 		this.indexAddress = indexAddress;
 		this.announcementsAddress = announcementsAddress;
+		this.shareholdingsAddress = shareholdingsAddress;
+		this.boardMeetingsAddress = boardMeetingsAddress;
 		this.allowed = allowed;
 	}
 
@@ -147,6 +168,77 @@ public class NseFilingClient {
 		}
 		found.sort(Comparator.comparing(Announcement::filedAt).reversed());
 		return found;
+	}
+
+	// The last four quarterly shareholding patterns NSE lists for the symbol, newest period first (one per period, the latest filing of it), only rows that name this symbol, carry percentages, a period
+	// and an NSE-hosted document. Empty for a fund; IllegalStateException when NSE cannot be reached or answers with another shape than a list.
+	public List<Holding> shareholdings(String symbol) {
+		JsonNode rows = list(shareholdingsAddress + "?index=equities&symbol=" + enc(symbol), "shareholdings");
+		java.util.Map<LocalDate, Holding> byPeriod = new java.util.TreeMap<>(Comparator.reverseOrder());
+		for (JsonNode row : rows) {
+			LocalDate period = quarterEnd(row.path("date").asText(""));
+			BigDecimal promoter = percent(row.path("pr_and_prgrp").asText(""));
+			BigDecimal publicShare = percent(row.path("public_val").asText(""));
+			String file = row.path("xbrl").asText("").trim();
+			String filed = firstNonNull(stamp(row.path("broadcastDate").asText("")), stamp(row.path("systemDate").asText("")));
+			if (!symbol.equalsIgnoreCase(row.path("symbol").asText("").trim()) || period == null || promoter == null || publicShare == null || filed == null || file.isEmpty() || !allowed.test(safeUri(file))) {
+				continue;
+			}
+			Holding held = new Holding(symbol.toUpperCase(Locale.ROOT), row.path("name").asText("").trim(), period, promoter, publicShare, filed, file);
+			byPeriod.merge(period, held, (old, added) -> added.filedAt().compareTo(old.filedAt()) > 0 ? added : old);
+		}
+		return byPeriod.values().stream().limit(HOLDINGS_KEPT).toList();
+	}
+
+	// The board meetings NSE lists for the symbol between two days (both included), newest meeting first, one per meeting day (the latest filing of it), only rows that name this symbol and carry a meeting
+	// day, a filing time and an NSE-hosted document. Empty for a quiet company; IllegalStateException when NSE cannot be reached or answers with another shape than a list.
+	public List<BoardMeeting> boardMeetings(String symbol, LocalDate from, LocalDate to) {
+		JsonNode rows = list(boardMeetingsAddress + "?index=equities&symbol=" + enc(symbol) + "&from_date=" + DAY.format(from) + "&to_date=" + DAY.format(to), "board-meetings");
+		java.util.Map<LocalDate, BoardMeeting> byDay = new java.util.TreeMap<>(Comparator.reverseOrder());
+		for (JsonNode row : rows) {
+			LocalDate day = quarterEnd(row.path("bm_date").asText(""));
+			String filed = stamp(row.path("bm_timestamp").asText(""));
+			String file = row.path("attachment").asText("").trim();
+			if (file.isEmpty() || !allowed.test(safeUri(file))) {
+				file = row.path("ixbrl").asText("").trim();
+			}
+			if (!symbol.equalsIgnoreCase(row.path("bm_symbol").asText("").trim()) || day == null || filed == null || file.isEmpty() || !allowed.test(safeUri(file))) {
+				continue;
+			}
+			BoardMeeting meeting = new BoardMeeting(symbol.toUpperCase(Locale.ROOT), row.path("sm_name").asText("").trim(), day, row.path("bm_purpose").asText("").trim(), cleanText(row.path("bm_desc").asText("")), filed, file);
+			byDay.merge(day, meeting, (old, added) -> added.filedAt().compareTo(old.filedAt()) > 0 ? added : old);
+		}
+		return new ArrayList<>(byDay.values());
+	}
+
+	private JsonNode list(String address, String endpoint) {
+		String body = text(address, endpoint, "application/json, text/plain, */*");
+		if (body.length() > LIST_MAX_BYTES) {
+			throw new IllegalStateException("NSE's " + endpoint + " answer is over the 2 MB safety limit");
+		}
+		JsonNode rows;
+		try {
+			rows = mapper.readTree(body);
+		} catch (IOException e) {
+			throw new IllegalStateException("NSE did not answer with JSON");
+		}
+		if (!rows.isArray()) {
+			throw new IllegalStateException("NSE answered with another shape than expected (no list)");
+		}
+		return rows;
+	}
+
+	private static BigDecimal percent(String text) {
+		try {
+			BigDecimal value = new BigDecimal(text.trim());
+			return value.signum() < 0 || value.compareTo(BigDecimal.valueOf(100)) > 0 ? null : value;
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	private static String firstNonNull(String a, String b) {
+		return a != null ? a : b;
 	}
 
 	// The text of an XBRL document NSE filed; IllegalStateException when the address is not an NSE https address, NSE refuses, or the document is over 5 MB.

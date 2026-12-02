@@ -578,7 +578,14 @@ public final class WealthServiceConstants {
 	public static final String SOURCE_TYPE_TECHNICAL = "technical_indicator";
 	public static final int TECHNICAL_MIN_CLOSES = 50;
 	public static final int TECHNICAL_MAX_AGE_DAYS = 7;
-	public static final int ANNOUNCEMENT_FIRST_DAYS = 90;
+	public static final int ANNOUNCEMENT_FIRST_DAYS = 120;
+	public static final String SOURCE_TYPE_SHAREHOLDING = "shareholding_pattern";
+	public static final String SOURCE_TYPE_BOARD_MEETING = "board_meeting";
+	public static final int BOARD_MEETING_BACK_DAYS = 30;
+	public static final int BOARD_MEETING_AHEAD_DAYS = 120;
+	public static final int TECHNICAL_YEAR_CLOSES = 252;
+	public static final int BOLLINGER_PERIOD = 20;
+	public static final double BOLLINGER_WIDTH = 2.0;
 	public static final String BROKER_HISTORY = "/history";
 	public static final String BROKER_HISTORY_STATUS = "/history-status";
 	// About five years of daily closes (Angel One gives up to 2000 days of daily candles in one call).

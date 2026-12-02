@@ -198,7 +198,7 @@ class StockEvidenceServiceImpleTest {
 	}
 
 	@Test
-	void announcementsAreAskedFromTheNewestStoredDayOrTheLastNinetyDaysTheFirstTime() {
+	void announcementsAreAskedFromTheNewestStoredDayOrTheLastOneHundredTwentyDaysTheFirstTime() {
 		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BEL")));
 		when(nse.latestFiling(any())).thenReturn(Optional.empty());
 		when(sources.findLatestAnnouncementAt("HAL")).thenReturn(Timestamp.from(Instant.parse("2026-11-20T10:00:00Z")));
@@ -206,7 +206,7 @@ class StockEvidenceServiceImpleTest {
 		service.collect();
 
 		verify(nse).announcements("HAL", LocalDate.of(2026, 11, 19), LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
-		verify(nse).announcements("BEL", LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(90), LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+		verify(nse).announcements("BEL", LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(120), LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
 	}
 
 	@Test
@@ -322,6 +322,91 @@ class StockEvidenceServiceImpleTest {
 		assertTrue(figures.path("macd").asDouble() > 0, "a steady rise puts the fast average above the slow one");
 		assertTrue(row.getExcerpt().contains("SMA200 not available"), row.getExcerpt());
 		assertTrue(new ObjectMapper().readTree(row.getEvidence()).path("no_intraday_data").asBoolean());
+	}
+
+	@Test
+	void theTechnicalFiguresAlsoCarryTheFiftyTwoWeekRangeAndTheBollingerBands() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(investments.findDailyCloses("id-HAL", "angel-one-eod")).thenReturn(closes(300, 100, 1, Instant.now().minus(1, java.time.temporal.ChronoUnit.DAYS)));
+
+		service.collect();
+
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources).saveShared(eq("owner"), saved.capture());
+		JsonNode figures = new ObjectMapper().readTree(saved.getValue().getEvidence()).path("indicators");
+		assertEquals(399.0, figures.path("high_52w").asDouble(), 0.001);
+		assertEquals(148.0, figures.path("low_52w").asDouble(), 0.001, "the 252nd close from the end");
+		assertEquals(252, figures.path("range_observations").asInt());
+		assertEquals(0.0, figures.path("pct_from_high_52w").asDouble(), 0.001);
+		assertEquals(169.59, figures.path("pct_from_low_52w").asDouble(), 0.01);
+		assertEquals(389.5 + 2 * Math.sqrt(33.25), figures.path("bollinger_upper").asDouble(), 0.01, "mean of 380..399, population deviation");
+		assertEquals(389.5 - 2 * Math.sqrt(33.25), figures.path("bollinger_lower").asDouble(), 0.01);
+		assertTrue(saved.getValue().getExcerpt().contains("52-week high 399.00, low 148.00"), saved.getValue().getExcerpt());
+	}
+
+	private static NseFilingClient.Holding holding(String period, String promoter, String url) {
+		return new NseFilingClient.Holding("HAL", "Hindustan Aeronautics Limited", LocalDate.parse(period), new BigDecimal(promoter), new BigDecimal("100").subtract(new BigDecimal(promoter)), "2026-10-21T10:00:00Z", url);
+	}
+
+	@Test
+	void theNewestShareholdingPatternIsStoredOnceWithTheLastQuartersAsTheTrend() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(nse.shareholdings("HAL")).thenReturn(List.of(holding("2026-09-30", "71.60", "https://nsearchives.nseindia.in/s2.xml"), holding("2026-06-30", "71.64", "https://nsearchives.nseindia.in/s1.xml")));
+
+		var run = service.collect();
+
+		assertTrue(run.getNote().contains("; 1 shareholding patterns"), run.getNote());
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.atLeastOnce()).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getAllValues().stream().filter(r -> "shareholding_pattern".equals(r.getSourceType())).findFirst().orElseThrow();
+		assertEquals("https://nsearchives.nseindia.in/s2.xml", row.getUrl());
+		assertEquals("unverified", row.getVerificationStatus());
+		assertEquals("NSE", row.getPublisher());
+		assertEquals(Timestamp.from(Instant.parse("2026-10-21T10:00:00Z")), row.getPublishedAt());
+		assertTrue(row.getExcerpt().contains("Promoter 71.60%, public 28.40% at 2026-09-30; promoter -0.04 points against 2026-06-30"), row.getExcerpt());
+		JsonNode evidence = new ObjectMapper().readTree(row.getEvidence());
+		assertEquals("-0.04", evidence.path("promoter_change_points").asText());
+		assertEquals(2, evidence.path("last_quarters").size());
+	}
+
+	@Test
+	void aShareholdingPatternThatIsAlreadyStoredIsNotStoredAgainAndAFailureIsReportedWithoutStoppingTheOthers() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL"), stock("BAD")));
+		when(nse.latestFiling(any())).thenReturn(Optional.empty());
+		when(nse.shareholdings("HAL")).thenReturn(List.of(holding("2026-09-30", "71.60", "https://nsearchives.nseindia.in/s2.xml")));
+		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/s2.xml")).thenReturn(true);
+		when(nse.shareholdings("BAD")).thenThrow(new IllegalStateException("NSE refused the request (HTTP 403)"));
+		when(nse.boardMeetings(eq("BAD"), any(), any())).thenThrow(new IllegalStateException("NSE refused the request (HTTP 403)"));
+
+		var run = service.collect();
+
+		assertTrue(run.getNote().contains("; shareholding failed for BAD; board meetings failed for BAD"), run.getNote());
+		assertFalse(run.getNote().contains("shareholding patterns"), run.getNote());
+		verify(sources, never()).saveShared(any(), org.mockito.ArgumentMatchers.argThat(r -> "shareholding_pattern".equals(r.getSourceType())));
+	}
+
+	@Test
+	void boardMeetingsFromThirtyDaysBackToOneHundredTwentyAheadAreStoredOnceEach() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+		when(nse.boardMeetings("HAL", today.minusDays(30), today.plusDays(120))).thenReturn(List.of(
+				new NseFilingClient.BoardMeeting("HAL", "Hindustan Aeronautics Limited", LocalDate.parse("2026-12-15"), "Dividend", "Board to consider an interim dividend", "2026-12-01T10:00:00Z", "https://nsearchives.nseindia.in/m1.xml"),
+				new NseFilingClient.BoardMeeting("HAL", "Hindustan Aeronautics Limited", LocalDate.parse("2026-10-30"), "Financial Results", "", "2026-10-27T10:00:00Z", "https://nsearchives.nseindia.in/m2.xml")));
+		when(sources.existsShared("HAL", "https://nsearchives.nseindia.in/m2.xml")).thenReturn(true);
+
+		var run = service.collect();
+
+		assertTrue(run.getNote().contains("; 1 board meetings"), run.getNote());
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.atLeastOnce()).saveShared(eq("owner"), saved.capture());
+		WealthResearchSourceEntity row = saved.getAllValues().stream().filter(r -> "board_meeting".equals(r.getSourceType())).findFirst().orElseThrow();
+		assertEquals("Hindustan Aeronautics Limited: board meeting on 2026-12-15 - Dividend", row.getTitle());
+		assertEquals("Board to consider an interim dividend", row.getExcerpt());
+		assertEquals("unverified", row.getVerificationStatus());
+		assertEquals("2026-12-15", new ObjectMapper().readTree(row.getEvidence()).path("meeting_date").asText());
 	}
 
 	@Test

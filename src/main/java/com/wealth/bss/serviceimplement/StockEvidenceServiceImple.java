@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
@@ -31,7 +32,9 @@ import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.config.NseFilingClient;
 import com.wealth.bss.config.NseFilingClient.Announcement;
+import com.wealth.bss.config.NseFilingClient.BoardMeeting;
 import com.wealth.bss.config.NseFilingClient.Filing;
+import com.wealth.bss.config.NseFilingClient.Holding;
 import com.wealth.bss.config.NseXbrlParser;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -260,8 +263,24 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		List<String> noneNames = new ArrayList<>();
 		List<String> announcementFailed = new ArrayList<>();
 		List<String> technicalSkipped = new ArrayList<>();
+		List<String> holdingFailed = new ArrayList<>();
+		List<String> meetingFailed = new ArrayList<>();
+		int holdings = 0;
+		int meetings = 0;
 		for (WealthInstrumentEntity instrument : todo) {
 			String outcome = one(instrument.getSymbol());
+			int held = holding(instrument.getSymbol());
+			if (held < 0) {
+				holdingFailed.add(instrument.getSymbol());
+			} else {
+				holdings += held;
+			}
+			int meeting = meetings(instrument.getSymbol());
+			if (meeting < 0) {
+				meetingFailed.add(instrument.getSymbol());
+			} else {
+				meetings += meeting;
+			}
 			int news = announce(instrument.getSymbol());
 			if (news < 0) {
 				result.setAnnouncementsFailed(result.getAnnouncementsFailed() + 1);
@@ -299,6 +318,10 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				+ (failedNames.isEmpty() ? "" : "; failed: " + names(failedNames) + ". Collect again to try them again")
 				+ (result.getAnnouncements() > 0 ? "; " + result.getAnnouncements() + " new announcements" : "")
 				+ (announcementFailed.isEmpty() ? "" : "; announcements failed for " + names(announcementFailed))
+				+ (holdings > 0 ? "; " + holdings + " shareholding patterns" : "")
+				+ (holdingFailed.isEmpty() ? "" : "; shareholding failed for " + names(holdingFailed))
+				+ (meetings > 0 ? "; " + meetings + " board meetings" : "")
+				+ (meetingFailed.isEmpty() ? "" : "; board meetings failed for " + names(meetingFailed))
 				+ (result.getTechnicals() > 0 ? "; " + result.getTechnicals() + " technical figures stored" : "")
 				+ (technicalSkipped.isEmpty() ? "" : "; no technical figures for " + names(technicalSkipped) + " (needs fresh price history)"));
 		LOGGER.info("Stock evidence: " + result.getNote());
@@ -449,9 +472,30 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		figures.put("rsi14", round(rsi14(values), 2));
 		figures.put("macd", round(line.length == 0 ? null : line[line.length - 1], 4));
 		figures.put("macd_signal", round(signal.length == 0 ? null : signal[signal.length - 1], 4));
+		int yearFrom = Math.max(0, values.length - WealthServiceConstants.TECHNICAL_YEAR_CLOSES);
+		double high = Double.NEGATIVE_INFINITY;
+		double low = Double.POSITIVE_INFINITY;
+		for (int i = yearFrom; i < values.length; i++) {
+			high = Math.max(high, values[i]);
+			low = Math.min(low, values[i]);
+		}
+		figures.put("high_52w", round(high, 2));
+		figures.put("low_52w", round(low, 2));
+		figures.put("range_observations", values.length - yearFrom);
+		figures.put("pct_from_high_52w", round((values[values.length - 1] / high - 1) * 100, 2));
+		figures.put("pct_from_low_52w", round((values[values.length - 1] / low - 1) * 100, 2));
+		double middle = sma(values, WealthServiceConstants.BOLLINGER_PERIOD);
+		double spread = 0;
+		for (int i = values.length - WealthServiceConstants.BOLLINGER_PERIOD; i < values.length; i++) {
+			spread += (values[i] - middle) * (values[i] - middle);
+		}
+		spread = Math.sqrt(spread / WealthServiceConstants.BOLLINGER_PERIOD) * WealthServiceConstants.BOLLINGER_WIDTH;
+		figures.put("bollinger_upper", round(middle + spread, 2));
+		figures.put("bollinger_lower", round(middle - spread, 2));
 		ObjectNode evidence = MAPPER.createObjectNode();
 		evidence.put("provider", "Angel One daily closes, calculated by Wealth");
-		evidence.put("methodology", "SMA20/50/200 of the daily close; RSI14 from simple 14-period average gains and losses; MACD from 12 and 26 EMA with a 9 EMA signal.");
+		evidence.put("methodology", "SMA20/50/200 of the daily close; RSI14 from simple 14-period average gains and losses; MACD from 12 and 26 EMA with a 9 EMA signal; 52-week high and low of the last 252 closes; "
+				+ "Bollinger bands as SMA20 plus and minus two population standard deviations. Closes only: no intraday high or low, no volume.");
 		evidence.set("indicators", figures);
 		evidence.put("source_observations", values.length);
 		evidence.put("source_as_of", figures.path("as_of").asText());
@@ -465,7 +509,8 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		row.setPublishedAt(last);
 		String sma200 = figures.path("sma200").isNull() ? "not available" : figures.path("sma200").asText();
 		row.setExcerpt("RSI14 " + figures.path("rsi14").asText() + "; SMA20 " + figures.path("sma20").asText() + "; SMA50 " + figures.path("sma50").asText() + "; SMA200 " + sma200 + "; MACD "
-				+ figures.path("macd").asText() + ".");
+				+ figures.path("macd").asText() + "; 52-week high " + figures.path("high_52w").asText() + ", low " + figures.path("low_52w").asText() + "; Bollinger " + figures.path("bollinger_lower").asText() + " to "
+				+ figures.path("bollinger_upper").asText() + ".");
 		row.setEvidence(evidence.toString());
 		row.setVerificationStatus(WealthServiceConstants.SOURCE_VERIFIED);
 		return row;
@@ -491,6 +536,102 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("Announcements could not be collected: " + e.getMessage());
 			return -1;
 		}
+	}
+
+	// One stock's shareholding pattern: stores the newest quarter once (with the last four quarters' promoter and public shares as the trend). Returns 1 when stored, 0 when nothing new or none listed, -1 when
+	// NSE could not be asked.
+	private int holding(String symbol) {
+		try {
+			List<Holding> quarters = nse.shareholdings(symbol);
+			if (quarters.isEmpty() || sourceDao.existsShared(symbol, quarters.get(0).fileUrl())) {
+				return 0;
+			}
+			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, holdingSource(symbol, quarters));
+			return 1;
+		} catch (IllegalStateException | IllegalArgumentException e) {
+			LOGGER.warn("A shareholding pattern could not be collected: " + e.getMessage());
+			return -1;
+		}
+	}
+
+	private static WealthResearchSourceEntity holdingSource(String symbol, List<Holding> quarters) {
+		Holding latest = quarters.get(0);
+		ArrayNode trend = MAPPER.createArrayNode();
+		for (Holding quarter : quarters) {
+			ObjectNode node = MAPPER.createObjectNode();
+			node.put("period_end", quarter.periodEnd().toString());
+			node.put("promoter_percent", quarter.promoter());
+			node.put("public_percent", quarter.publicShare());
+			trend.add(node);
+		}
+		ObjectNode evidence = MAPPER.createObjectNode();
+		evidence.put("nse_symbol", symbol);
+		evidence.put("company", latest.company());
+		evidence.put("period_end", latest.periodEnd().toString());
+		evidence.put("promoter_percent", latest.promoter());
+		evidence.put("public_percent", latest.publicShare());
+		if (quarters.size() > 1) {
+			evidence.put("promoter_change_points", latest.promoter().subtract(quarters.get(1).promoter()));
+		}
+		evidence.set("last_quarters", trend);
+		evidence.put("filed_at", latest.filedAt());
+		evidence.put("source", "nse-share-holdings-master");
+		evidence.put("note", "Promoter and public percentages as NSE lists them for the filed pattern. Pledged shares and the individual holders were not read.");
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(WealthServiceConstants.SOURCE_TYPE_SHAREHOLDING);
+		row.setTitle("Shareholding pattern " + latest.periodEnd() + " - " + (latest.company().isBlank() ? symbol : latest.company()));
+		row.setUrl(latest.fileUrl());
+		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
+		row.setPublishedAt(Timestamp.from(Instant.parse(latest.filedAt())));
+		row.setExcerpt("Promoter " + latest.promoter().toPlainString() + "%, public " + latest.publicShare().toPlainString() + "% at " + latest.periodEnd()
+				+ (quarters.size() > 1 ? "; promoter " + latest.promoter().subtract(quarters.get(1).promoter()).toPlainString() + " points against " + quarters.get(1).periodEnd() : "") + ".");
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_UNVERIFIED);
+		return row;
+	}
+
+	// One stock's board meetings from the last 30 days to 120 days ahead; each filing is stored once. Returns the number newly stored, or -1 when NSE could not be asked.
+	private int meetings(String symbol) {
+		try {
+			LocalDate today = LocalDate.now(IST);
+			int added = 0;
+			for (BoardMeeting meeting : nse.boardMeetings(symbol, today.minusDays(WealthServiceConstants.BOARD_MEETING_BACK_DAYS), today.plusDays(WealthServiceConstants.BOARD_MEETING_AHEAD_DAYS))) {
+				if (sourceDao.existsShared(symbol, meeting.fileUrl())) {
+					continue;
+				}
+				sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, meetingSource(symbol, meeting));
+				added++;
+			}
+			return added;
+		} catch (IllegalStateException | IllegalArgumentException e) {
+			LOGGER.warn("Board meetings could not be collected: " + e.getMessage());
+			return -1;
+		}
+	}
+
+	private static WealthResearchSourceEntity meetingSource(String symbol, BoardMeeting meeting) {
+		ObjectNode evidence = MAPPER.createObjectNode();
+		evidence.put("nse_symbol", symbol);
+		evidence.put("company", meeting.company());
+		evidence.put("meeting_date", meeting.meetingOn().toString());
+		evidence.put("purpose", meeting.purpose());
+		evidence.put("filed_at", meeting.filedAt());
+		evidence.put("source", "nse-board-meetings");
+		evidence.put("content_kind", "exchange_listing_text");
+		evidence.put("note", "The intimation text NSE lists for the meeting. The filed document was not read.");
+		String title = (meeting.company().isBlank() ? symbol : meeting.company()) + ": board meeting on " + meeting.meetingOn() + (meeting.purpose().isBlank() ? "" : " - " + meeting.purpose());
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(WealthServiceConstants.SOURCE_TYPE_BOARD_MEETING);
+		row.setTitle(title.length() > 500 ? title.substring(0, 500) : title);
+		row.setUrl(meeting.fileUrl());
+		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
+		row.setPublishedAt(Timestamp.from(Instant.parse(meeting.filedAt())));
+		row.setExcerpt(meeting.text().isBlank() ? meeting.purpose() : meeting.text());
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_UNVERIFIED);
+		return row;
 	}
 
 	// false for the routine filings (trading window, newspaper copies, share-certificate notices) and for a vague "Updates" item whose text names nothing material.

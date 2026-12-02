@@ -156,6 +156,8 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		case "market_price", "technical_indicator" -> 36;
 		case "financial_statement", "exchange_filing", "company_filing" -> 24 * 400;
 		case "news" -> 24 * 14;
+		case "corporate_announcement" -> 24 * 120;
+		case "shareholding_pattern" -> 24 * 150;
 		default -> 24 * 45;
 		};
 		return ageMillis <= hours * HOUR;
