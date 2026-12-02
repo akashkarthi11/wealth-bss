@@ -106,6 +106,13 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	@Transactional
+	public int markSelfTransfers(String userId, int windowMinutes) {
+		setActor(new WealthTransactionEntity());
+		return jdbcTemplate.update(QueryConstants.MARK_SELF_TRANSFERS, userId, userId, windowMinutes, windowMinutes, userId);
+	}
+
+	@Override
 	public List<WealthTransactionEntity> findByIds(String userId, List<String> ids) {
 		return ids.isEmpty() ? List.of() : jdbcTemplate.query(QueryConstants.FIND_TRANSACTIONS_BY_IDS, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), userId, String.join(",", ids));
 	}

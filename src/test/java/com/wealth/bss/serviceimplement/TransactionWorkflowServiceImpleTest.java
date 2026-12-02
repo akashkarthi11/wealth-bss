@@ -109,6 +109,38 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void aStoredLineLooksForItsOtherSideOfASelfTransferWithinTenMinutes() {
+		when(transactions.markSelfTransfers(USER, 10)).thenReturn(2);
+
+		service.importLines("alert", List.of(line("sms:1", "NEFT to own account", "500", true)));
+
+		verify(transactions).markSelfTransfers(USER, 10);
+		verify(nexus).evict("transactions", USER);
+	}
+
+	@Test
+	void aLineThatOnlyFillsAStoredOneAlsoLooksForSelfTransfersBecauseItMayGiveTheTime() {
+		WealthTransactionEntity stored = existing(CANDIDATE, "UPI to self");
+		when(transactions.findStatementMatches(eq(USER), eq(ACCOUNT), any(), eq("debit"), eq("2026-11-20"))).thenReturn(List.of(stored));
+		when(transactions.fillMissing(any(), any(), any(), any(), any())).thenReturn(1);
+		when(transactions.markSelfTransfers(USER, 10)).thenReturn(1);
+
+		service.importLines("statement", List.of(line("stmt:8", "UPI to self", "99.65", true)));
+
+		verify(transactions).markSelfTransfers(USER, 10);
+		verify(nexus).evict("transactions", USER);
+	}
+
+	@Test
+	void aRepeatedLineChangesNothingSoNoSelfTransferSearchRuns() {
+		when(transactions.referenceExists(USER, "sms:1")).thenReturn(true);
+
+		service.importLines("alert", List.of(line("sms:1", "A", "10", true)));
+
+		verify(transactions, never()).markSelfTransfers(any(), org.mockito.ArgumentMatchers.anyInt());
+	}
+
+	@Test
 	void aMoneyInLineIsIncomeAndAnUnplacedAccountStillStoresIt() {
 		BankLineDto credit = line("stmt:2", "SALARY", "5000", false);
 		credit.setAccountDigits("");

@@ -27,6 +27,9 @@ public interface IfWealthTransactionDao {
 	// saved is changed). Returns how many details were filled; a new account also writes the balance row.
 	int fillMissing(String userId, WealthTransactionEntity stored, String accountId, java.sql.Timestamp at, String description);
 
+	// Marks as transfer each expense and income of the same amount on two different accounts of the user within the given minutes (exact times on both, one partner each). Returns the rows changed.
+	int markSelfTransfers(String userId, int windowMinutes);
+
 	// The caller's transactions with those ids.
 	List<WealthTransactionEntity> findByIds(String userId, List<String> ids);
 

@@ -183,6 +183,8 @@ public final class WealthServiceConstants {
 	public static final String STATEMENT_CATEGORY = "Bank statement";
 	public static final String STATEMENT_KIND_DEBIT = "expense";
 	public static final String STATEMENT_KIND_INCOME = "income";
+	// A debit and a credit of the same amount on two of the user's accounts within this many minutes are one self transfer.
+	public static final int SELF_TRANSFER_WINDOW_MINUTES = 10;
 	public static final String DIRECTION_DEBIT = "debit";
 	public static final String DIRECTION_CREDIT = "credit";
 	public static final String WORKFLOW_POSSIBLE_DUPLICATE = "possible_duplicate";

@@ -193,7 +193,8 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				result.setRepeated(result.getRepeated() + 1);
 			}
 		}
-		if (result.getStored() > 0 || result.getMapped() > 0) {
+		boolean paired = (result.getStored() > 0 || result.getMapped() > 0 || result.getFilled() > 0) && transactionDao.markSelfTransfers(userId, WealthServiceConstants.SELF_TRANSFER_WINDOW_MINUTES) > 0;
+		if (result.getStored() > 0 || result.getMapped() > 0 || paired) {
 			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + result.getStored() + " same=" + result.getSame() + " review=" + result.getReview() + " repeated=" + result.getRepeated());
