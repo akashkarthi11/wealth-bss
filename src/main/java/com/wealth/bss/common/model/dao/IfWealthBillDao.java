@@ -53,6 +53,12 @@ public interface IfWealthBillDao {
 	// Marks the waiting payment paid and links the transaction. Returns false when it was not waiting.
 	boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount);
 
+	// Closes the waiting payment as skipped. Returns false when it was not waiting.
+	boolean skipOccurrence(String userId, String occurrenceId);
+
+	// Closes the obligation's payments still waiting for a date before the given day. Returns how many.
+	int skipWaitingBefore(String userId, String obligationId, String day);
+
 	// Repeating charges since that day whose last one is on or after the second day.
 	List<WealthSubscriptionSuggestionEntity> findSuggestions(String userId, String sinceDay, String recentDay);
 }

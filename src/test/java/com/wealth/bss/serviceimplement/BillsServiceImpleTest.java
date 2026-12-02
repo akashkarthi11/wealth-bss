@@ -488,6 +488,60 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
+	void movingASubscriptionsNextDateForwardClosesItsPaymentsStillWaitingForAnEarlierDate() {
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-11-10", "monthly"));
+		when(bills.updateSubscription(any())).thenReturn(true);
+		SubscriptionRequestDto change = request("Netflix", "199", "monthly", "2026-12-10", SAVINGS);
+		change.setId(SUB);
+		when(accounts.findById(any())).thenReturn(card(5, 20));
+
+		service.saveSubscription(change);
+
+		verify(bills).skipWaitingBefore(USER, "obl-sub", "2026-12-10");
+	}
+
+	@Test
+	void savingASubscriptionWithTheSameNextDateClosesNothing() {
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-10", "monthly"));
+		when(bills.updateSubscription(any())).thenReturn(true);
+		SubscriptionRequestDto change = request("Netflix", "249", "monthly", "2026-12-10", SAVINGS);
+		change.setId(SUB);
+		when(accounts.findById(any())).thenReturn(card(5, 20));
+
+		service.saveSubscription(change);
+
+		verify(bills, never()).skipWaitingBefore(anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void skippingAWaitingPaymentClosesItMovesItsSubscriptionOnAndDropsTheStoredAlerts() {
+		when(bills.findOccurrence(USER, OCC)).thenReturn(subscriptionDue("2026-11-10"));
+		when(bills.skipOccurrence(USER, OCC)).thenReturn(true);
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-11-10", "monthly"));
+		com.wealth.common.model.dto.IdRequestDto request = new com.wealth.common.model.dto.IdRequestDto();
+		request.setId(OCC);
+
+		service.skip(request);
+
+		verify(bills).skipOccurrence(USER, OCC);
+		verify(bills).advanceSubscription(USER, SUB, "2026-12-10");
+		verify(nexus).evict(WealthServiceConstants.NEXUS_READ_ALERTS, USER);
+	}
+
+	@Test
+	void skippingAPaymentThatIsNotWaitingOrNotTheirsIsRefused() {
+		com.wealth.common.model.dto.IdRequestDto request = new com.wealth.common.model.dto.IdRequestDto();
+		request.setId(OCC);
+		assertEquals(BaseError.BILL_ALERT_NOT_FOUND, code(() -> service.skip(request)));
+		when(bills.findOccurrence(USER, OCC)).thenReturn(subscriptionDue("2026-11-10"));
+		when(bills.skipOccurrence(USER, OCC)).thenReturn(false);
+		assertEquals(BaseError.BILL_ALERT_NOT_FOUND, code(() -> service.skip(request)));
+		request.setId("not-an-id");
+		assertEquals(BaseError.INVALID_REQUEST, code(() -> service.skip(request)));
+		assertEquals(BaseError.INVALID_REQUEST, code(() -> service.skip(null)));
+	}
+
+	@Test
 	void theStatusIsChangedForTheirOwnSubscriptionOnly() {
 		SubscriptionStatusRequestDto request = new SubscriptionStatusRequestDto();
 		request.setId(SUB);

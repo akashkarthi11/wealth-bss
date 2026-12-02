@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
@@ -23,6 +24,9 @@ public interface IfBillsServiceContract {
 
 	@PostMapping(WealthServiceConstants.BILLS_ALERT_CONFIRM)
 	ResponseEntity<ApiResponse<AlertsDto, Void>> confirm(@RequestBody AlertConfirmRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.BILLS_ALERT_SKIP)
+	ResponseEntity<ApiResponse<AlertsDto, Void>> skip(@RequestBody IdRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTIONS)
 	ResponseEntity<ApiResponse<SubscriptionsDto, Void>> subscriptions() throws KarthiException;

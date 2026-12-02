@@ -1,5 +1,6 @@
 package com.wealth.bss.serviceinterface;
 
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
@@ -16,6 +17,9 @@ public interface IfBillsService {
 
 	// The user says which transaction paid an alert. BILL_ALERT_NOT_FOUND when the alert is not waiting or not theirs; TRANSACTION_INVALID for a transaction that is not theirs. Returns the alerts after.
 	AlertsDto confirm(AlertConfirmRequestDto request);
+
+	// The owner says a waiting payment needs no payment (paid another way, or no longer due): it is closed as skipped and its subscription moves to the next date.
+	AlertsDto skip(IdRequestDto request);
 
 	// The subscriptions and, from the transactions, the repeating charges that are not one yet.
 	SubscriptionsDto subscriptions();

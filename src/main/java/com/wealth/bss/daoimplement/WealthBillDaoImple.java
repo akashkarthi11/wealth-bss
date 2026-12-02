@@ -117,6 +117,20 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 	}
 
 	@Override
+	@Transactional
+	public boolean skipOccurrence(String userId, String occurrenceId) {
+		setActor(new WealthSubscriptionEntity());
+		return jdbcTemplate.update(BillQueryConstants.SKIP_OCCURRENCE, userId, occurrenceId) == 1;
+	}
+
+	@Override
+	@Transactional
+	public int skipWaitingBefore(String userId, String obligationId, String day) {
+		setActor(new WealthSubscriptionEntity());
+		return jdbcTemplate.update(BillQueryConstants.SKIP_WAITING_BEFORE, userId, obligationId, day);
+	}
+
+	@Override
 	public List<WealthSubscriptionSuggestionEntity> findSuggestions(String userId, String sinceDay, String recentDay) {
 		return jdbcTemplate.query(BillQueryConstants.FIND_SUGGESTIONS, new BeanPropertyRowMapper<>(WealthSubscriptionSuggestionEntity.class), userId, sinceDay, recentDay);
 	}

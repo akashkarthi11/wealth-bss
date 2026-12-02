@@ -783,6 +783,7 @@ public final class WealthServiceConstants {
 	public static final String BILLS_BASE = "/wealth-service/api/v1/bills";
 	public static final String BILLS_ALERTS = "/alerts";
 	public static final String BILLS_ALERT_CONFIRM = "/alerts/confirm";
+	public static final String BILLS_ALERT_SKIP = "/alerts/skip";
 	public static final String BILLS_SUBSCRIPTIONS = "/subscriptions";
 	public static final String BILLS_SUBSCRIPTION_SAVE = "/subscriptions/save";
 	public static final String BILLS_SUBSCRIPTION_STATUS = "/subscriptions/status";

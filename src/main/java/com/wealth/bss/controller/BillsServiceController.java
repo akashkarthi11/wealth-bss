@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
@@ -39,6 +40,12 @@ public class BillsServiceController implements IfBillsServiceContract {
 	public ResponseEntity<ApiResponse<AlertsDto, Void>> confirm(AlertConfirmRequestDto request) throws KarthiException {
 		LOGGER.info("Entering bills confirm");
 		return responseTemplate.apires(billsService.confirm(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AlertsDto, Void>> skip(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering bills skip");
+		return responseTemplate.apires(billsService.skip(request), BaseError.Success);
 	}
 
 	@Override

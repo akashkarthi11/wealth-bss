@@ -38,6 +38,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.bills.AlertCandidateDto;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
@@ -326,6 +327,31 @@ public class BillsServiceImple implements IfBillsService {
 	// ---- Subscriptions ----
 
 	@Override
+	public AlertsDto skip(IdRequestDto request) {
+		String methodName = "skip";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthBillOccurrenceEntity waiting = billDao.findOccurrence(userId, request.getId());
+		if (waiting == null || !billDao.skipOccurrence(userId, waiting.getId())) {
+			throw new KarthiException(BaseError.BILL_ALERT_NOT_FOUND);
+		}
+		// a subscription whose next date is the skipped one moves on, as it does when a payment is linked
+		WealthSubscriptionEntity subscription = waiting.getSubscriptionId() == null ? null : billDao.findSubscription(userId, waiting.getSubscriptionId());
+		if (subscription != null && waiting.getDueDate().equals(subscription.getNextDueDate())) {
+			LocalDate next = nextDate(LocalDate.parse(waiting.getDueDate()), subscription.getFrequency());
+			if (next != null) {
+				billDao.advanceSubscription(userId, subscription.getId(), next.toString());
+			}
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return alerts();
+	}
+
+	@Override
 	public SubscriptionsDto subscriptions() {
 		String userId = RequestHeaderUtil.getUserId();
 		LocalDate today = LocalDate.now(clock);
@@ -408,12 +434,17 @@ public class BillsServiceImple implements IfBillsService {
 				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_EXISTS);
 			}
 		} else {
-			if (!ID_SHAPE.matcher(request.getId()).matches() || billDao.findSubscription(userId, request.getId()) == null) {
+			WealthSubscriptionEntity existing = ID_SHAPE.matcher(request.getId()).matches() ? billDao.findSubscription(userId, request.getId()) : null;
+			if (existing == null) {
 				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 			}
 			entity.setId(request.getId());
 			if (!billDao.updateSubscription(entity)) {
 				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+			}
+			// the owner moved the next date: payments still waiting for an earlier date have been dealt with, so they are closed rather than left as overdue alerts
+			if (existing.getObligationId() != null && !next.toString().equals(existing.getNextDueDate())) {
+				billDao.skipWaitingBefore(userId, existing.getObligationId(), next.toString());
 			}
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
