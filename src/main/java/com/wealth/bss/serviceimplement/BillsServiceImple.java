@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
+import com.wealth.bss.config.CardCycle;
 import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
 import com.wealth.bss.common.model.dao.IfWealthBillDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
@@ -94,6 +95,14 @@ public class BillsServiceImple implements IfBillsService {
 		LocalDate today = LocalDate.now(clock);
 		LocalDate last = today.plusDays(WealthServiceConstants.BILL_ALERT_DAYS);
 		Map<String, WealthAccountEntity> accounts = accountsOf(userId);
+		// a card's billed amount is what is left after the payments since it was set (the card page shows the same), not the amount as it was saved
+		for (WealthAccountEntity account : accounts.values()) {
+			CardCycle.Amounts rolled = AccountsServiceImple.rolledAmounts(accountDao, account, today);
+			if (rolled != null) {
+				account.setBilledAmount(rolled.billed());
+				account.setUnbilledAmount(rolled.unbilled());
+			}
+		}
 		Map<String, WealthSubscriptionEntity> subscriptions = new HashMap<>();
 		for (WealthSubscriptionEntity subscription : billDao.findSubscriptions(userId)) {
 			subscriptions.put(subscription.getId(), subscription);
@@ -104,6 +113,10 @@ public class BillsServiceImple implements IfBillsService {
 		result.setWindowDays(WealthServiceConstants.BILL_ALERT_DAYS);
 		for (WealthBillOccurrenceEntity waiting : billDao.findOpenOccurrences(userId, last.toString())) {
 			if (WealthServiceConstants.BILL_KIND_CARD.equals(waiting.getKind()) && !owes(accounts.get(waiting.getAccountId()), owed)) {
+				continue;
+			}
+			// a card's total due (a subscription with no fixed amount on a card) is gone once the card's billed amount is paid
+			if (isCardTotalDue(waiting, accounts) && !owes(accounts.get(waiting.getAccountId()), owed)) {
 				continue;
 			}
 			List<WealthBillCandidateEntity> found = candidatesOf(userId, waiting, today, accounts, subscriptions);
@@ -281,14 +294,20 @@ public class BillsServiceImple implements IfBillsService {
 		return owed;
 	}
 
-	// A card has something to pay when its billed amount is above zero; with no billed amount saved, when it owes on its balance. A card that owes nothing makes no alert.
+	private static boolean isCardTotalDue(WealthBillOccurrenceEntity waiting, Map<String, WealthAccountEntity> accounts) {
+		WealthAccountEntity account = accounts.get(waiting.getAccountId());
+		return WealthServiceConstants.BILL_KIND_SUBSCRIPTION.equals(waiting.getKind()) && waiting.getExpectedAmount() != null && waiting.getExpectedAmount().compareTo(PLACEHOLDER_AMOUNT) <= 0
+				&& account != null && WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(account.getSubtypeCode()) && account.getBilledAmount() != null;
+	}
+
+	// A card has something to pay when its billed amount is at least a rupee (less is rounding left after a payment); with no billed amount saved, when it owes on its balance. A card that owes nothing makes no alert.
 	private static boolean owes(WealthAccountEntity account, Map<String, BigDecimal> owed) {
 		if (account == null) {
 			return false;
 		}
 		BigDecimal billed = account.getBilledAmount();
 		if (billed != null) {
-			return billed.signum() > 0;
+			return billed.compareTo(BigDecimal.ONE) >= 0;
 		}
 		BigDecimal balance = owed.get(account.getId());
 		return balance != null && balance.signum() > 0;

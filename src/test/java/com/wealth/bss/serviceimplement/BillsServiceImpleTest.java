@@ -342,6 +342,37 @@ class BillsServiceImpleTest {
 		verify(bills, never()).findSubscriptionPayments(any(), any(), any(), any(), any(), any());
 	}
 
+	private void totalDueAfterPayment(String paid) {
+		WealthSubscriptionEntity variable = subscription("2026-12-05", "monthly");
+		variable.setAmount(null);
+		WealthBillOccurrenceEntity waiting = subscriptionDue("2026-12-05");
+		waiting.setExpectedAmount(new BigDecimal("0.01"));
+		waiting.setTitle("Slice Credit Card - Total Due");
+		waiting.setAccountId(CARD);
+		WealthAccountEntity billed = card(5, 20);
+		billed.setBilledAmount(new BigDecimal("26132"));
+		billed.setCardAmountsAsOf(java.sql.Timestamp.from(java.time.LocalDate.of(2026, 11, 30).atTime(12, 0).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant()));
+		com.wealth.bss.common.model.entity.WealthCardDayEntity day = new com.wealth.bss.common.model.entity.WealthCardDayEntity();
+		day.setDay("2026-12-01");
+		day.setSpent(BigDecimal.ZERO);
+		day.setPaid(new BigDecimal(paid));
+		when(accounts.findByUser(any())).thenReturn(List.of(billed));
+		when(accounts.findCardDays(any(), any(), any())).thenReturn(List.of(day));
+		when(bills.findSubscriptions(USER)).thenReturn(List.of(variable));
+		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(waiting));
+	}
+
+	@Test
+	void aCardsTotalDueShowsWhatIsLeftAfterPaymentsAndIsGoneOnceItIsPaid() {
+		totalDueAfterPayment("10000");
+		AlertsDto part = service.alerts();
+		assertEquals(1, part.getItems().size());
+		assertEquals(0, new BigDecimal("16132").compareTo(part.getItems().get(0).getAmount()), "26132 less the 10000 paid since it was set");
+
+		totalDueAfterPayment("26131.69");
+		assertTrue(service.alerts().getItems().isEmpty(), "30 paise left is rounding, not a bill");
+	}
+
 	@Test
 	void aVariableSubscriptionWhoseCardHasNoBilledAmountShowsNoAmount() {
 		WealthSubscriptionEntity variable = subscription("2026-12-05", "monthly");

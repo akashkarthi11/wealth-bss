@@ -537,6 +537,11 @@ public class AccountsServiceImple implements IfAccountsService {
 
 	// The rolled amounts of a card, or null when nothing has changed since they were set (or none were set).
 	private CardCycle.Amounts rolledAmounts(WealthAccountEntity entity, LocalDate today) {
+		return rolledAmounts(wealthAccountDao, entity, today);
+	}
+
+	// The same for any caller (the payment alerts use it): payments and bill days since the card's amounts were set.
+	static CardCycle.Amounts rolledAmounts(IfWealthAccountDao wealthAccountDao, WealthAccountEntity entity, LocalDate today) {
 		if (!WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(entity.getSubtypeCode()) || entity.getCardAmountsAsOf() == null || entity.getUserId() == null
 				|| (entity.getBilledAmount() == null && entity.getUnbilledAmount() == null)) {
 			return null;
