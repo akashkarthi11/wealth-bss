@@ -25,6 +25,7 @@ import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao;
+import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionWorkflowEntity;
@@ -87,6 +88,38 @@ class TransactionWorkflowServiceImpleTest {
 		service.importLines("alert", List.of(fresh));
 
 		verify(balances).insert(argThat(b -> ACCOUNT.equals(b.getAccountId()) && new BigDecimal("12345.50").compareTo(b.getBalance()) == 0 && "reported".equals(b.getStatus()) && "sms".equals(b.getEnteredBy())));
+	}
+
+	@Test
+	void aBankBalanceBelowWealthsFigureOpensOneGapLineAndAMatchingBalanceClosesIt() {
+		WealthAccountBalanceEntity latest = new WealthAccountBalanceEntity();
+		latest.setAccountId(ACCOUNT);
+		latest.setBalance(new BigDecimal("49907.99"));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(latest));
+		BankLineDto fresh = line("sms:gap", "SWIGGY", "250", true);
+		fresh.setOccurredAt(java.time.Instant.now().toString());
+		fresh.setBalance(new BigDecimal("49407.99"));
+
+		service.importLines("alert", List.of(fresh));
+
+		verify(workflow).insert(argThat(r -> "balance_gap".equals(r.getReason()) && "balance".equals(r.getSource()) && ACCOUNT.equals(r.getAccountId()) && new BigDecimal("500.00").compareTo(r.getAmount()) == 0
+				&& "debit".equals(r.getDirection()) && r.getDescription().contains("500.00 lower")));
+
+		WealthTransactionWorkflowEntity openGap = new WealthTransactionWorkflowEntity();
+		openGap.setId(ITEM);
+		openGap.setSource("balance");
+		openGap.setAccountId(ACCOUNT);
+		openGap.setAmount(new BigDecimal("500.00"));
+		openGap.setDirection("debit");
+		when(workflow.findOpen(USER)).thenReturn(List.of(openGap));
+		BankLineDto agreed = line("sms:same", "SWIGGY", "10", true);
+		agreed.setOccurredAt(java.time.Instant.now().toString());
+		agreed.setBalance(new BigDecimal("49907.99"));
+
+		service.importLines("alert", List.of(agreed));
+
+		verify(workflow).decide(USER, ITEM, "dismissed");
+		verify(workflow, times(1)).insert(argThat(r -> "balance_gap".equals(r.getReason())));
 	}
 
 	@Test

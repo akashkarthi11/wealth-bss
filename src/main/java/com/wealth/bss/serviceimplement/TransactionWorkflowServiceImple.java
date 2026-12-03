@@ -252,6 +252,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			PaginationDto lookup = new PaginationDto();
 			lookup.setUserId(userId);
 			BigDecimal stated = line.getBalance().setScale(2, RoundingMode.HALF_UP);
+			checkGap(userId, accountId, stated, lookup);
 			if (balanceDao.findLatestByUser(lookup).stream().anyMatch(b -> accountId.equals(b.getAccountId()) && b.getBalance() != null && b.getBalance().compareTo(stated) == 0)) {
 				return;
 			}
@@ -268,6 +269,44 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		} catch (RuntimeException e) {
 			LOGGER.warn("The balance from the SMS was not saved (" + e.getClass().getSimpleName() + ")");
 		}
+	}
+
+	// Wealth's own figure for the account (its newest balance plus the transactions not yet in it) against the balance the bank stated. A gap of a rupee or more is one open Data quality line per
+	// account (replaced when the gap changes); accepting it records the gap as a transaction. No gap, or no balance to compare with, closes any open line.
+	private void checkGap(String userId, String accountId, BigDecimal stated, PaginationDto lookup) {
+		WealthAccountBalanceEntity latest = balanceDao.findLatestByUser(lookup).stream().filter(b -> accountId.equals(b.getAccountId()) && b.getBalance() != null).findFirst().orElse(null);
+		List<WealthTransactionWorkflowEntity> open = workflowDao.findOpen(userId).stream()
+				.filter(r -> WealthServiceConstants.WORKFLOW_SOURCE_BALANCE.equals(r.getSource()) && accountId.equals(r.getAccountId())).toList();
+		BigDecimal gap = null;
+		if (latest != null) {
+			BigDecimal moved = balanceDao.findMovementsByUser(lookup).stream().filter(m -> accountId.equals(m.getAccountId()) && m.getBalance() != null).map(WealthAccountBalanceEntity::getBalance).findFirst()
+					.orElse(BigDecimal.ZERO);
+			gap = stated.subtract(latest.getBalance().add(moved)).setScale(2, RoundingMode.HALF_UP);
+		}
+		final BigDecimal size = gap == null ? null : gap.abs();
+		if (gap == null || gap.abs().compareTo(WealthServiceConstants.BALANCE_GAP_MIN) < 0) {
+			open.forEach(r -> workflowDao.decide(userId, r.getId(), WealthServiceConstants.WORKFLOW_DISMISSED));
+			return;
+		}
+		String direction = gap.signum() < 0 ? WealthServiceConstants.DIRECTION_DEBIT : WealthServiceConstants.DIRECTION_CREDIT;
+		if (open.stream().anyMatch(r -> r.getAmount() != null && r.getAmount().compareTo(size) == 0 && direction.equals(r.getDirection()))) {
+			return;
+		}
+		open.forEach(r -> workflowDao.decide(userId, r.getId(), WealthServiceConstants.WORKFLOW_DISMISSED));
+		BigDecimal expected = stated.subtract(gap);
+		WealthTransactionWorkflowEntity entity = new WealthTransactionWorkflowEntity();
+		entity.setUserId(userId);
+		entity.setSourceRef(WealthServiceConstants.BALANCE_GAP_REF_PREFIX + accountId + ":" + Instant.now().toEpochMilli());
+		entity.setOccurredOn(LocalDate.now().toString());
+		entity.setDescription(cut("Bank balance " + stated.toPlainString() + " is " + gap.abs().toPlainString() + (gap.signum() < 0 ? " lower" : " higher") + " than Wealth's figure "
+				+ expected.toPlainString(), WealthServiceConstants.STATEMENT_DESCRIPTION_MAX_LENGTH));
+		entity.setAmount(gap.abs());
+		entity.setDirection(direction);
+		entity.setAccountId(accountId);
+		entity.setReason(WealthServiceConstants.WORKFLOW_BALANCE_GAP);
+		entity.setCandidateIds("");
+		entity.setSource(WealthServiceConstants.WORKFLOW_SOURCE_BALANCE);
+		workflowDao.insert(entity);
 	}
 
 	private String accountOf(String userId, BankLineDto line, String digits) {
@@ -448,7 +487,8 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			WealthTransactionEntity entity = new WealthTransactionEntity();
 			entity.setUserId(userId);
 			entity.setKind(kindOf(row.getDirection()));
-			entity.setCategory(WealthServiceConstants.WORKFLOW_SOURCE_ALERT.equals(row.getSource()) ? WealthServiceConstants.GMAIL_CATEGORY : WealthServiceConstants.STATEMENT_CATEGORY);
+			entity.setCategory(WealthServiceConstants.WORKFLOW_SOURCE_ALERT.equals(row.getSource()) ? WealthServiceConstants.GMAIL_CATEGORY
+					: WealthServiceConstants.WORKFLOW_SOURCE_BALANCE.equals(row.getSource()) ? WealthServiceConstants.SMS_CATEGORY : WealthServiceConstants.STATEMENT_CATEGORY);
 			entity.setDescription(cut(row.getDescription(), WealthServiceConstants.TRANSACTION_DESCRIPTION_MAX_LENGTH));
 			entity.setAmount(row.getAmount());
 			entity.setAccountId(chosen.isEmpty() ? row.getAccountId() : chosen);

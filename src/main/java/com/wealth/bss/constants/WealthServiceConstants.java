@@ -199,6 +199,10 @@ public final class WealthServiceConstants {
 	public static final String WORKFLOW_SUSPICIOUS = "suspicious";
 	public static final String WORKFLOW_SOURCE_ALERT = "alert";
 	public static final String WORKFLOW_SOURCE_STATEMENT = "statement";
+	public static final String WORKFLOW_SOURCE_BALANCE = "balance";
+	public static final String WORKFLOW_BALANCE_GAP = "balance_gap";
+	public static final String BALANCE_GAP_REF_PREFIX = "balance:";
+	public static final java.math.BigDecimal BALANCE_GAP_MIN = new java.math.BigDecimal("1.00");
 	public static final String REVIEW_ACCEPTED = "accepted";
 	public static final String WORKFLOW_OPEN = "open";
 	public static final String WORKFLOW_MERGED = "merged";
