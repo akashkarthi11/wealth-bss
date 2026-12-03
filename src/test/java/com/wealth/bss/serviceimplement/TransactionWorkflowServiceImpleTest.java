@@ -133,7 +133,7 @@ class TransactionWorkflowServiceImpleTest {
 
 	@Test
 	void aRepeatedLineChangesNothingSoNoSelfTransferSearchRuns() {
-		when(transactions.referenceExists(USER, "sms:1")).thenReturn(true);
+		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("sms:1"));
 
 		service.importLines("alert", List.of(line("sms:1", "A", "10", true)));
 
@@ -153,8 +153,8 @@ class TransactionWorkflowServiceImpleTest {
 
 	@Test
 	void aLineReadBeforeIsNeverStoredOrAskedAgain() {
-		when(transactions.referenceExists(USER, "stmt:1")).thenReturn(true);
-		when(workflow.exists(USER, "stmt:2")).thenReturn(true);
+		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("stmt:1"));
+		when(workflow.findReferences(eq(USER), any())).thenReturn(List.of("stmt:2"));
 
 		BankImportResultDto result = service.importLines("statement", List.of(line("stmt:1", "A", "10", true), line("stmt:2", "B", "10", true)));
 
@@ -272,14 +272,13 @@ class TransactionWorkflowServiceImpleTest {
 
 	@Test
 	void aLineImportedEarlierWithoutAnAccountIsGivenOneWhenItIsNowKnownAndANewLineUsesTheChosenAccount() {
-		when(transactions.referenceExists(USER, "gmail:old")).thenReturn(true);
+		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("gmail:old", "gmail:fine"));
 		when(transactions.assignAccountIfMissing(USER, "gmail:old", ACCOUNT)).thenReturn(true);
 		BankImportResultDto result = service.importLines("alert", List.of(line("gmail:old", "OLD ROW", "10.00", true)));
 		assertEquals(1, result.getRepeated());
 		assertEquals(1, result.getMapped(), "the account was found by its digits and given to the row that had none");
 		verify(nexus).evict(any(), eq(USER));
 
-		when(transactions.referenceExists(USER, "gmail:fine")).thenReturn(true);
 		when(transactions.assignAccountIfMissing(USER, "gmail:fine", ACCOUNT)).thenReturn(false);
 		assertEquals(0, service.importLines("alert", List.of(line("gmail:fine", "HAS ONE", "10.00", true))).getMapped(), "a row that already has an account is left alone");
 

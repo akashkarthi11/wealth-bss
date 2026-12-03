@@ -6,8 +6,10 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -148,11 +150,20 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName + " | lines=" + lines.size());
 		String userId = RequestHeaderUtil.getUserId();
 		BankImportResultDto result = new BankImportResultDto();
+		// Lines read before are found in two queries for the whole import, and an account found by its digits is looked up once per import.
+		List<String> refs = lines.stream().map(BankLineDto::getRef).filter(ref -> !blank(ref)).toList();
+		Set<String> seen = new HashSet<>(transactionDao.findReferences(userId, refs));
+		seen.addAll(workflowDao.findReferences(userId, refs));
+		Map<String, String> placed = new HashMap<>();
 		for (BankLineDto line : lines) {
 			check(line);
 			String digits = line.getAccountDigits() == null ? "" : line.getAccountDigits().trim();
-			String accountId = accountOf(userId, line, digits);
-			if (transactionDao.referenceExists(userId, line.getRef()) || workflowDao.exists(userId, line.getRef())) {
+			String key = blank(line.getAccountId()) && !digits.isEmpty() ? digits + "|" + line.getBank() : null;
+			if (key != null && !placed.containsKey(key)) {
+				placed.put(key, accountOf(userId, line, digits));
+			}
+			String accountId = key == null ? accountOf(userId, line, digits) : placed.get(key);
+			if (seen.contains(line.getRef())) {
 				if (accountId != null && transactionDao.assignAccountIfMissing(userId, line.getRef(), accountId)) {
 					result.setMapped(result.getMapped() + 1);
 				}

@@ -41,6 +41,11 @@ public class WealthTransactionWorkflowDaoImple extends WealthBaseDaoImple implem
 	}
 
 	@Override
+	public List<String> findReferences(String userId, List<String> sourceRefs) {
+		return sourceRefs.isEmpty() ? List.of() : jdbcTemplate.queryForList(QueryConstants.FIND_WORKFLOW_REFERENCES, String.class, userId, String.join("\u001f", sourceRefs));
+	}
+
+	@Override
 	public List<WealthTransactionWorkflowEntity> findOpen(String userId) {
 		return jdbcTemplate.query(QueryConstants.FIND_OPEN_WORKFLOW, new BeanPropertyRowMapper<>(WealthTransactionWorkflowEntity.class), userId);
 	}

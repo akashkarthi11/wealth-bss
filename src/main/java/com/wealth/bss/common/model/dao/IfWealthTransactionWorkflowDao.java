@@ -12,6 +12,9 @@ public interface IfWealthTransactionWorkflowDao {
 	// Whether the user has that statement line in the workflow, in any state.
 	boolean exists(String userId, String sourceRef);
 
+	// Those of the given references the user has in the workflow, in any state (one query for a whole import).
+	List<String> findReferences(String userId, List<String> sourceRefs);
+
 	// The user's lines still waiting, newest first.
 	List<WealthTransactionWorkflowEntity> findOpen(String userId);
 

@@ -131,6 +131,11 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public List<String> findReferences(String userId, List<String> references) {
+		return references.isEmpty() ? List.of() : jdbcTemplate.queryForList(QueryConstants.FIND_TRANSACTION_REFERENCES, String.class, userId, String.join("\u001f", references));
+	}
+
+	@Override
 	public boolean accountBelongsTo(String userId, String accountId) {
 		Integer count = jdbcTemplate.queryForObject(QueryConstants.COUNT_USER_ACCOUNT, Integer.class, userId, accountId);
 		return count != null && count > 0;

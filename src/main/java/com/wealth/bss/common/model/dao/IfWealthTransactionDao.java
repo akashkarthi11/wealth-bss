@@ -36,6 +36,9 @@ public interface IfWealthTransactionDao {
 	// Whether the user has a transaction with that reference.
 	boolean referenceExists(String userId, String reference);
 
+	// Those of the given references the user already has a transaction for (one query for a whole import).
+	List<String> findReferences(String userId, List<String> references);
+
 	// Whether the account is the user's own.
 	boolean accountBelongsTo(String userId, String accountId);
 
