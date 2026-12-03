@@ -431,6 +431,16 @@ public final class WealthServiceConstants {
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";
 	public static final String REWARDS_VIEW = "/view";
 	public static final String REWARD_ZONE = "Asia/Kolkata";
+	public static final String REWARDS_OFFERS = "/offers";
+	public static final String REWARDS_OFFER_SAVE = "/offers/save";
+	public static final String REWARDS_OFFER_DELETE = "/offers/delete";
+	public static final int OFFER_TITLE_MAX = 120;
+	public static final int OFFER_WORD_MAX = 40;
+	public static final int OFFER_WORDS_MAX = 20;
+	public static final int OFFER_GROUP_MAX = 40;
+	public static final int OFFER_NOTES_MAX = 500;
+	public static final int OFFER_CYCLE_DAY_MAX = 28;
+	public static final java.math.BigDecimal OFFER_AMOUNT_LIMIT = new java.math.BigDecimal("1000000000");
 
 	public static final String ZERODHA_LOGIN_URL = "https://kite.zerodha.com/connect/login?v=3&api_key=";
 	public static final String ZERODHA_ACCOUNT_KEY = "zerodha-demat";

@@ -3,6 +3,7 @@ package com.wealth.bss.common.model.dao;
 import java.math.BigDecimal;
 import java.util.List;
 
+import com.wealth.common.model.dto.reward.OfferDto;
 import com.wealth.common.model.dto.reward.RewardItemDto;
 import com.wealth.common.model.dto.reward.RewardLineDto;
 
@@ -29,4 +30,16 @@ public interface IfWealthRewardDao {
 
 	// The latest expected earnings with the payment that earned them.
 	List<RewardItemDto> findExpectedItems(String userId);
+
+	// The user's card offers, active ones first.
+	List<OfferDto> findOffers(String userId);
+
+	// Adds an offer; false when the paying account is not the user's.
+	boolean insertOffer(String userId, OfferDto offer);
+
+	// Changes the user's offer; false when the offer or the paying account is not the user's.
+	boolean updateOffer(String userId, OfferDto offer);
+
+	// Deletes the user's offer; false when it is not theirs.
+	boolean deleteOffer(String userId, String offerId);
 }
