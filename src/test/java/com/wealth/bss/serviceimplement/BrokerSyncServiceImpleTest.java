@@ -60,6 +60,7 @@ class BrokerSyncServiceImpleTest {
 	private BrokerSyncServiceImple service;
 	private com.wealth.bss.serviceinterface.IfZerodhaService zerodha;
 	private com.wealth.bss.serviceinterface.IfUpstoxService upstox;
+	private com.wealth.bss.serviceinterface.IfStockListService stockList;
 	private com.wealth.bss.common.model.dao.IfWealthUserConnectionDao users;
 	private final java.util.Map<String, com.wealth.bss.common.model.entity.WealthUserConnectionEntity> store = new java.util.HashMap<>();
 
@@ -89,6 +90,8 @@ class BrokerSyncServiceImpleTest {
 		zerodha = mock(com.wealth.bss.serviceinterface.IfZerodhaService.class);
 		when(zerodha.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
 		upstox = mock(com.wealth.bss.serviceinterface.IfUpstoxService.class);
+		stockList = mock(com.wealth.bss.serviceinterface.IfStockListService.class);
+		when(stockList.dueTasks()).thenReturn(new java.util.ArrayList<>());
 		when(upstox.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
 		users = mock(com.wealth.bss.common.model.dao.IfWealthUserConnectionDao.class);
 		store.clear();
@@ -110,7 +113,7 @@ class BrokerSyncServiceImpleTest {
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
 		moving = new Moving(java.time.ZonedDateTime.parse("2026-12-01T10:00:00+05:30[Asia/Kolkata]").toInstant());
 		jobs = new com.wealth.bss.config.JobSettings();
-		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, jobs, moving, 0L,
+		service = new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, stockList, jobs, moving, 0L,
 				new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
 	}
 
@@ -740,7 +743,7 @@ class BrokerSyncServiceImpleTest {
 
 	private BrokerSyncServiceImple historyService(String isoIstTime) {
 		java.time.Clock clock = java.time.Clock.fixed(java.time.ZonedDateTime.parse(isoIstTime + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, jobs, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
+		return new BrokerSyncServiceImple(context, connections, accounts, investments, cipher, angel, thirdParty, nexusCache, usage, nexusRead, balances, users, zerodha, upstox, stockList, jobs, clock, 0L, new long[] { 0L, 0L, 0L }, Runnable::run, SERVICE_KEY);
 	}
 
 	private BrokerSyncServiceImple readyForHistory(String isoIstTime) {
