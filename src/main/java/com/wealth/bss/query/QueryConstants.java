@@ -752,9 +752,10 @@ public final class QueryConstants {
 			+ "(ARRAY_AGG(S.EVIDENCE->>'category' ORDER BY S.PUBLISHED_AT DESC NULLS LAST))[1] AS NEWEST_CATEGORY FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES S "
 			+ "WHERE S.RUN_ID IS NULL AND S.PUBLISHER = 'NSE' AND S.SOURCE_TYPE IN ('corporate_announcement', 'news') GROUP BY S.TICKER";
 
-	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone.
+	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone, and the share AI Discover is looking at now (it is held by nobody).
 	public static final String FIND_HELD_INSTRUMENTS = "SELECT DISTINCT I.ID, I.SYMBOL, I.EXCHANGE FROM WEALTH_INSTRUMENTS I WHERE I.ASSET_CLASS = 'indian_equity' AND "
-			+ "EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H WHERE H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active') ORDER BY I.SYMBOL";
+			+ "(EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H WHERE H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active') "
+			+ "OR EXISTS (SELECT 1 FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.SYMBOL = UPPER(I.SYMBOL) AND U.STATUS <> 'waiting')) ORDER BY I.SYMBOL";
 
 	// The daily closes stored under one source (second parameter) for one instrument (first parameter): how many, the oldest and the newest.
 	public static final String FIND_PRICE_HISTORY_BY_INSTRUMENT = "SELECT COUNT(*) AS DAYS, MIN(AS_OF) AS FIRST_AS_OF, MAX(AS_OF) AS LAST_AS_OF FROM WEALTH_INSTRUMENT_PRICES "

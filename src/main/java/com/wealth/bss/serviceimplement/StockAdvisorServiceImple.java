@@ -65,6 +65,8 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private final SettingsCipher cipher;
 	private final AiAgentClient agent;
 	private final Executor worker;
+	// AI Discover's debates are driven on their own thread, so a run someone starts by hand never waits behind one.
+	private final Executor discoveryWorker;
 	private final LongConsumer sleeper;
 	// The runs this server is advancing now (kept in memory; after a restart a press on Run continues the run from its saved step).
 	private final Set<String> driving = ConcurrentHashMap.newKeySet();
@@ -75,22 +77,32 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 
 	@Autowired
 	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
-		this(requestContextService, advisorDao, connectionDao, cipher, agent, Executors.newSingleThreadExecutor(runnable -> {
-			Thread thread = new Thread(runnable, "stock-advisor");
-			thread.setDaemon(true);
-			return thread;
-		}), StockAdvisorServiceImple::sleep);
+		this(requestContextService, advisorDao, connectionDao, cipher, agent, single("stock-advisor"), single("stock-discovery"), StockAdvisorServiceImple::sleep);
 	}
 
 	StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
 			Executor worker, LongConsumer sleeper) {
+		this(requestContextService, advisorDao, connectionDao, cipher, agent, worker, worker, sleeper);
+	}
+
+	StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
+			Executor worker, Executor discoveryWorker, LongConsumer sleeper) {
 		this.requestContextService = requestContextService;
 		this.advisorDao = advisorDao;
 		this.connectionDao = connectionDao;
 		this.cipher = cipher;
 		this.agent = agent;
 		this.worker = worker;
+		this.discoveryWorker = discoveryWorker;
 		this.sleeper = sleeper;
+	}
+
+	private static Executor single(String name) {
+		return Executors.newSingleThreadExecutor(runnable -> {
+			Thread thread = new Thread(runnable, name);
+			thread.setDaemon(true);
+			return thread;
+		});
 	}
 
 	// Every signed-in user sees the same list (the stocks anyone holds); only an admin may start a run by hand.
@@ -194,6 +206,36 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			}
 		}
 		return started;
+	}
+
+	@Override
+	public boolean agentReady() {
+		return agentConnection().isPresent();
+	}
+
+	// The run is started by the agent and then driven on AI Discover's own thread, so the caller (the job) is not held for the length of a debate; a restart of this server is covered by resumeStalledRuns.
+	@Override
+	public String startDiscovery(String userId, String symbol) {
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return null;
+		}
+		String base = connection.get()[0];
+		String key = connection.get()[1];
+		try {
+			JsonNode started = agent.runDiscovery(base, key, userId, symbol);
+			String runId = started.path("runId").asText("");
+			if (!UUID.matcher(runId).matches()) {
+				return null;
+			}
+			if (!TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
+				discoveryWorker.execute(() -> drive(runId, base, key));
+			}
+			return runId;
+		} catch (AgentFailure failure) {
+			LOGGER.warn("An AI Discover run could not start: " + failure.getCode());
+			return null;
+		}
 	}
 
 	// The agent does the searching and the saving; it works within a time budget, so it is asked again while it says stocks are left (a few times at most).

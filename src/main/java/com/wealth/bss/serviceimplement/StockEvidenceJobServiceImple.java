@@ -25,6 +25,7 @@ import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
+import com.wealth.bss.serviceinterface.IfStockDiscoveryService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceJobService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.generic.BaseError;
@@ -37,11 +38,15 @@ import com.wealth.common.model.dto.advisor.EvidenceRunDto;
 public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(StockEvidenceJobServiceImple.class);
+	// AI Discover takes one step at most every few minutes, and only on a tick where nothing else was due.
+	private static final String DISCOVERY_LOCK = "wealth:stock-discovery";
+	private static final int DISCOVERY_LOCK_MINUTES = 5;
 
 	private final IfWealthConnectionDao connectionDao;
 	private final IfBrokerSyncService broker;
 	private final IfStockEvidenceService evidence;
 	private final IfStockAdvisorService advisor;
+	private final IfStockDiscoveryService discovery;
 	private final IfNexusCacheService nexusCache;
 	private final IfApiUsageService usage;
 	private final EvidenceJobSettings settings;
@@ -53,9 +58,9 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	private final long maxWaitMillis;
 
 	@Autowired
-	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
-			IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(connectionDao, broker, evidence, advisor, nexusCache, usage, settings, researchSettings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfStockDiscoveryService discovery,
+			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(connectionDao, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "stock-evidence-job");
 					thread.setDaemon(true);
@@ -63,12 +68,14 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				}), WealthServiceConstants.EVIDENCE_JOB_POLL_MILLIS, WealthServiceConstants.EVIDENCE_JOB_MAX_WAIT_MILLIS);
 	}
 
-	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfNexusCacheService nexusCache,
-			IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
+	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfStockDiscoveryService discovery,
+			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, String serviceKey, Clock clock, Executor worker, long pollMillis,
+			long maxWaitMillis) {
 		this.connectionDao = connectionDao;
 		this.broker = broker;
 		this.evidence = evidence;
 		this.advisor = advisor;
+		this.discovery = discovery;
 		this.nexusCache = nexusCache;
 		this.usage = usage;
 		this.settings = settings;
@@ -99,7 +106,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		}
 	}
 
-	// The daily evidence run and the chain for new stocks; nothing when the evidence job is switched off.
+	// The daily evidence run, the chain for new stocks and, in free time, a step of AI Discover; nothing when the evidence job is switched off.
 	private int evidenceDue() {
 		EvidenceJobSettings.Values now = settings.current();
 		if (!now.enabled()) {
@@ -118,7 +125,38 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			worker.execute(this::runNewStocks);
 			return 1;
 		}
+		// Free time: nothing else was due on this tick, so AI Discover may take a step. It is not counted as a job run.
+		if (nexusCache.tryLock(DISCOVERY_LOCK, Duration.ofMinutes(DISCOVERY_LOCK_MINUTES))) {
+			worker.execute(this::runDiscovery);
+		}
 		return 0;
+	}
+
+	// One step of AI Discover, on the job's own thread: what has finished is closed and, when a share should be looked at now, its price history and its evidence are collected and its debate
+	// is started (the debate then runs in the background; a later step lists the share when it passed). The price history call covers the share because it is being looked at.
+	private void runDiscovery() {
+		try {
+			String owner = angelOneOwner();
+			if (owner == null) {
+				return;
+			}
+			String symbol = discovery.prepareNext();
+			if (symbol == null) {
+				return;
+			}
+			LOGGER.info(WealthServiceConstants.ENTERING + "stockDiscovery | " + symbol);
+			String history = historyStep(owner);
+			if (history.startsWith("Not started")) {
+				// The broker sign-in did not work, which is not about this share: it stays picked and is taken up again later, so the search does not go through the whole list without prices.
+				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history);
+				return;
+			}
+			String collected = evidence.collectOne(owner, symbol);
+			String runId = discovery.startDebate(symbol, owner);
+			LOGGER.info(WealthServiceConstants.EXITING + "stockDiscovery | " + symbol + " | Price history: " + history + " Evidence: " + collected + (runId == null ? ". The debate did not start." : ". The debate started."));
+		} catch (RuntimeException e) {
+			LOGGER.warn("The AI Discover step stopped (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	// The news step of the one evidence job: the AI agent searches Google News for every held stock and saves the fresh headlines as unverified evidence. Skipped when its switch in Settings > Environment is off;

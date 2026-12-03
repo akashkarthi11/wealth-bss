@@ -259,6 +259,24 @@ public class NseFilingClient {
 		return text;
 	}
 
+	// The text of a CSV file from NSE's archives (an index list, a day's closing prices, the 52-week highs and lows); the same checks and the same 5 MB limit as an XBRL document.
+	public String csv(String address) {
+		URI uri;
+		try {
+			uri = URI.create(address);
+		} catch (IllegalArgumentException e) {
+			throw new IllegalStateException("The file address is not valid");
+		}
+		if (!allowed.test(uri)) {
+			throw new IllegalStateException("The file address is not an NSE https address");
+		}
+		String text = text(address, "archive", "text/csv, text/plain;q=0.9, */*;q=0.1");
+		if (text.length() > XBRL_MAX_BYTES) {
+			throw new IllegalStateException("The file is over the 5 MB safety limit");
+		}
+		return text;
+	}
+
 	private JsonNode json(String address) {
 		String body = text(address, "filings", "application/json, text/plain, */*");
 		try {

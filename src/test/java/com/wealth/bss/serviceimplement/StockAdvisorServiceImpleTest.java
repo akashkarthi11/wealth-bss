@@ -574,4 +574,35 @@ class StockAdvisorServiceImpleTest {
 		row.setHorizonDays(30);
 		return row;
 	}
+
+	@Test
+	void aiDiscoverStartsTheDebateOfAShareNobodyHoldsAndAdvancesItInTheBackground() {
+		assertFalse(service.agentReady());
+		assertNull(service.startDiscovery(USER, "ABB"), "nothing starts without the agent");
+		agentOn();
+		assertTrue(service.agentReady());
+		when(agent.runDiscovery("https://ai-agent.test", "agent-secret", USER, "ABB")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"created\":true,\"status\":\"queued\",\"nextStep\":0}"));
+		when(agent.advance("https://ai-agent.test", "agent-secret", RUN)).thenReturn(json("{\"ok\":true,\"status\":\"completed\",\"done\":true,\"decision\":\"BUY\"}"));
+
+		assertEquals(RUN, service.startDiscovery(USER, "ABB"));
+
+		verify(advisor, never()).findHolder(anyString(), anyString());
+		verify(agent, never()).run(anyString(), anyString(), anyString(), anyString());
+		assertEquals(1, queued.size());
+		verify(agent, never()).advance(anyString(), anyString(), anyString());
+		queued.get(0).run();
+		verify(agent).advance("https://ai-agent.test", "agent-secret", RUN);
+	}
+
+	@Test
+	void aiDiscoverGetsNoRunWhenTheAgentRefusesOrAnswersWithoutARunAndACompletedRunIsNotDrivenAgain() {
+		agentOn();
+		when(agent.runDiscovery("https://ai-agent.test", "agent-secret", USER, "TRENT")).thenThrow(new AgentFailure("NOT_FOUND", 0));
+		assertNull(service.startDiscovery(USER, "TRENT"));
+		when(agent.runDiscovery("https://ai-agent.test", "agent-secret", USER, "ITC")).thenReturn(json("{\"ok\":true}"));
+		assertNull(service.startDiscovery(USER, "ITC"));
+		when(agent.runDiscovery("https://ai-agent.test", "agent-secret", USER, "ABB")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"created\":false,\"status\":\"completed\"}"));
+		assertEquals(RUN, service.startDiscovery(USER, "ABB"));
+		assertTrue(queued.isEmpty());
+	}
 }

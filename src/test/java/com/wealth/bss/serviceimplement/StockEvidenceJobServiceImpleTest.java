@@ -33,6 +33,7 @@ import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
+import com.wealth.bss.serviceinterface.IfStockDiscoveryService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -49,6 +50,7 @@ class StockEvidenceJobServiceImpleTest {
 	private IfBrokerSyncService broker;
 	private IfStockEvidenceService evidence;
 	private IfStockAdvisorService advisor;
+	private IfStockDiscoveryService discovery;
 	private IfNexusCacheService nexusCache;
 	private IfApiUsageService usage;
 	private EvidenceJobSettings settings;
@@ -60,6 +62,7 @@ class StockEvidenceJobServiceImpleTest {
 		broker = mock(IfBrokerSyncService.class);
 		evidence = mock(IfStockEvidenceService.class);
 		advisor = mock(IfStockAdvisorService.class);
+		discovery = mock(IfStockDiscoveryService.class);
 		nexusCache = mock(IfNexusCacheService.class);
 		usage = mock(IfApiUsageService.class);
 		settings = new EvidenceJobSettings();
@@ -110,7 +113,7 @@ class StockEvidenceJobServiceImpleTest {
 
 	private StockEvidenceJobServiceImple at(String isoIst, long pollMillis, long maxWaitMillis) {
 		Clock clock = Clock.fixed(ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, nexusCache, usage, settings, researchSettings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
+		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
 	}
 
 	@Test
@@ -351,5 +354,65 @@ class StockEvidenceJobServiceImpleTest {
 
 		verify(advisor, never()).runNewStocks();
 		assertTrue(settings.lastNote().startsWith("Nothing ran for the new stocks: no admin owns the Angel One connection"), settings.lastNote());
+	}
+
+	@Test
+	void inFreeTimeAiDiscoverTakesAStepAndAPickedShareGetsItsPricesItsEvidenceAndItsDebateInThatOrder() {
+		when(discovery.prepareNext()).thenReturn("ABB");
+		when(evidence.collectOne(OWNER, "ABB")).thenReturn("statement stored");
+		when(discovery.startDebate("ABB", OWNER)).thenReturn("run-1");
+
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY), "a step of the search is not counted as a job run");
+
+		verify(nexusCache).tryLock(eq("wealth:stock-discovery"), eq(Duration.ofMinutes(5)));
+		InOrder order = inOrder(discovery, broker, evidence);
+		order.verify(discovery).prepareNext();
+		order.verify(broker).priceHistoryStartAs(OWNER);
+		order.verify(evidence).collectOne(OWNER, "ABB");
+		order.verify(discovery).startDebate("ABB", OWNER);
+		verify(evidence, never()).collectAs(any());
+	}
+
+	@Test
+	void whenAiDiscoverPicksNothingNoPriceOrEvidenceIsFetched() {
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
+
+		verify(discovery).prepareNext();
+		verify(broker, never()).priceHistoryStartAs(any());
+		verify(evidence, never()).collectOne(any(), any());
+		verify(discovery, never()).startDebate(any(), any());
+	}
+
+	@Test
+	void aiDiscoverDoesNotRunWhenTheJobIsOffOnTheTickTheDailyRunStartsOrWhileItsOwnLockIsHeld() {
+		settings.set(new EvidenceJobSettings.Values(false, 17, 0));
+		at("2026-12-05T10:00:00").runDue(KEY);
+		settings.reset();
+		at("2026-12-01T17:00:00").runDue(KEY);
+		when(nexusCache.tryLock(eq("wealth:stock-discovery"), any(Duration.class))).thenReturn(false);
+		at("2026-12-05T10:00:00").runDue(KEY);
+
+		verify(discovery, never()).prepareNext();
+	}
+
+	@Test
+	void aFailureInsideTheAiDiscoverStepIsNeverThrownAndWithoutAnAngelOneOwnerNothingIsPicked() {
+		when(discovery.prepareNext()).thenThrow(new IllegalStateException("database down"));
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
+
+		when(connections.findAll()).thenReturn(List.of());
+		assertEquals(0, at("2026-12-05T10:05:00").runDue(KEY));
+		verify(discovery, times(1)).prepareNext();
+	}
+
+	@Test
+	void whenTheBrokerSignInFailsThePickedShareIsLeftForLaterWithoutEvidenceOrDebate() {
+		when(discovery.prepareNext()).thenReturn("ABB");
+		when(broker.priceHistoryStartAs(OWNER)).thenThrow(new KarthiException(BaseError.CREDENTIALS_INCOMPLETE));
+
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
+
+		verify(evidence, never()).collectOne(any(), any());
+		verify(discovery, never()).startDebate(any(), any());
 	}
 }

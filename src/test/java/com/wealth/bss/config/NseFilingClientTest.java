@@ -289,4 +289,12 @@ class NseFilingClientTest {
 		verify(usage).recordExternal(eq("nse-filings"), eq("filings"), eq(false), anyLong());
 		verify(usage, org.mockito.Mockito.never()).recordExternal(any(), eq("xbrl"), org.mockito.ArgumentMatchers.anyBoolean(), anyLong());
 	}
+
+	@Test
+	void anArchiveCsvFileIsReadFromAnNseAddressOnly() {
+		xbrlAnswer = "SYMBOL, SERIES\nHAL, EQ\n";
+		assertEquals("SYMBOL, SERIES\nHAL, EQ\n", client.csv(base + "/xbrl/prices.csv"));
+		assertEquals("The file address is not an NSE https address", assertThrows(IllegalStateException.class, () -> client.csv("https://evil.example.com/x.csv")).getMessage());
+		assertEquals("The file address is not valid", assertThrows(IllegalStateException.class, () -> client.csv("a b c")).getMessage());
+	}
 }

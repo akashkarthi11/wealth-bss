@@ -107,6 +107,33 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		return begin(userId);
 	}
 
+	// The same steps a collection takes for one stock, for one share only; each step is on its own, so a failed one does not stop the others.
+	@Override
+	public String collectOne(String userId, String symbol) {
+		String instrumentId = investmentDao.findInstrumentId(WealthServiceConstants.INSTRUMENT_CLASS_INDIAN_EQUITY, symbol);
+		if (instrumentId == null) {
+			return "not a stored share";
+		}
+		WealthInstrumentEntity instrument = new WealthInstrumentEntity();
+		instrument.setId(instrumentId);
+		instrument.setSymbol(symbol);
+		String previous = RequestHeaderUtil.getUserId();
+		RequestHeaderUtil.setUserId(userId);
+		try {
+			String statement = one(symbol);
+			int held = holding(symbol);
+			int meeting = meetings(symbol);
+			int news = announce(symbol);
+			boolean technicals = technical(instrument);
+			String note = "statement " + statement + (held < 0 ? ", shareholding failed" : "") + (meeting < 0 ? ", board meetings failed" : "") + (news < 0 ? ", announcements failed" : ", " + news + " announcements")
+					+ (technicals ? ", technical figures stored" : ", no technical figures");
+			LOGGER.info("Stock evidence for one share: " + note);
+			return note;
+		} finally {
+			RequestHeaderUtil.setUserId(previous);
+		}
+	}
+
 	@Override
 	public EvidenceRunDto progress() {
 		EvidenceRunDto known = progress.get();

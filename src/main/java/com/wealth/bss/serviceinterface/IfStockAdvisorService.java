@@ -40,6 +40,13 @@ public interface IfStockAdvisorService {
 	// writes its evaluation. A prediction still unmatched after its grace period is marked invalid rather than retried forever. Returns how many were judged (evaluated or marked invalid).
 	int evaluatePredictions();
 
+	// Whether the AI agent is set up and on.
+	boolean agentReady();
+
+	// AI Discover's call, with no signed-in user: starts the debate of a share nobody holds (the search has picked it) and keeps it going in the background like any other run; userId only owns the
+	// run. Returns the run id; null when the agent is not set up or did not start it.
+	String startDiscovery(String userId, String symbol);
+
 	// How the Stock Advisor's past BUY/HOLD/SELL calls have turned out: totals, by decision, by debate length, and the calls themselves. The same for every signed-in user.
 	AdvisorScorecardDto scorecard();
 }

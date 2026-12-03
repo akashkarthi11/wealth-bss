@@ -632,4 +632,31 @@ class StockEvidenceServiceImpleTest {
 		assertNull(gold.getPeriod());
 		assertFalse(result.getRun().isRunning());
 	}
+
+	@Test
+	void oneShareNobodyHoldsIsCollectedOnItsOwnWithoutTouchingTheHeldStocks() {
+		when(investments.findInstrumentId("indian_equity", "HAL")).thenReturn("id-HAL");
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/hal.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/hal.xml")).thenReturn(XBRL);
+		RequestHeaderUtil.clear();
+
+		String note = service.collectOne(USER, "HAL");
+
+		assertEquals("statement stored, 0 announcements, no technical figures", note);
+		verify(investments, never()).findHeldInstruments();
+		verify(nse).shareholdings("HAL");
+		verify(nse).boardMeetings(eq("HAL"), any(), any());
+		verify(investments).findDailyCloses("id-HAL", "angel-one-eod");
+		ArgumentCaptor<WealthResearchSourceEntity> saved = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sources, org.mockito.Mockito.atLeastOnce()).saveShared(eq("owner"), saved.capture());
+		assertEquals("HAL", saved.getAllValues().get(0).getTicker());
+		assertEquals("financial_statement", saved.getAllValues().get(0).getSourceType());
+		assertEquals(null, RequestHeaderUtil.getUserId(), "the caller's own user is put back");
+	}
+
+	@Test
+	void aShareThatIsNotStoredIsNotCollected() {
+		assertEquals("not a stored share", service.collectOne(USER, "NOPE"));
+		verify(nse, never()).latestFiling(any());
+	}
 }

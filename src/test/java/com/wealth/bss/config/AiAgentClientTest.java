@@ -147,4 +147,18 @@ class AiAgentClientTest {
 		assertEquals("Bearer agent-secret", auth.get());
 		verify(usage).recordExternal(eq("ai-agent"), eq("extract_statement"), eq(true), anyLong());
 	}
+
+	@Test
+	void aDiscoveryRunAsksForTheRunActionWithTheDiscoverMark() throws Exception {
+		answer = "{\"ok\":true,\"runId\":\"r1\",\"status\":\"queued\"}";
+		assertEquals("r1", client.runDiscovery(base, "k", "user-1", "ABB").path("runId").asText());
+		JsonNode body = new ObjectMapper().readTree(sent.get());
+		assertEquals("run", body.path("action").asText());
+		assertEquals("user-1", body.path("userId").asText());
+		assertEquals("ABB", body.path("ticker").asText());
+		assertTrue(body.path("discover").asBoolean());
+
+		client.run(base, "k", "user-1", "HAL");
+		assertTrue(new ObjectMapper().readTree(sent.get()).path("discover").isMissingNode(), "a run of a held stock carries no mark");
+	}
 }

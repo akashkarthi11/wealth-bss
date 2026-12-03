@@ -111,6 +111,16 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "run", HEALTH_SECONDS);
 	}
 
+	// AI Discover: the run of a share nobody has to hold. The agent starts it only for a share the search has picked; the user is only the owner of the run.
+	public JsonNode runDiscovery(String baseUrl, String secret, String userId, String ticker) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "run");
+		body.put("userId", userId);
+		body.put("ticker", ticker);
+		body.put("discover", true);
+		return call(baseUrl, secret, body, "run", HEALTH_SECONDS);
+	}
+
 	// Advances a run by one step (the agent reads the evidence from the database and saves the result itself); the answer says whether it is completed and how long to wait before the next call.
 	public JsonNode advance(String baseUrl, String secret, String runId) {
 		ObjectNode body = mapper.createObjectNode();

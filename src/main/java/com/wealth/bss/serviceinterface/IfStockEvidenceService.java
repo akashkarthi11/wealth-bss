@@ -17,6 +17,10 @@ public interface IfStockEvidenceService {
 	// Where the collection is, with no caller check (for the daily job that waits for it): running, how the last one ended, or idle.
 	EvidenceRunDto progress();
 
+	// AI Discover's call, with no caller check: collects everything for one share nobody has to hold (statement, segments, shareholding, board meetings, announcements, technical figures) on the
+	// calling thread, as this user, and returns a short note on how it went. The share must already be in wealth_instruments.
+	String collectOne(String userId, String symbol);
+
 	// Where the collection is: running with its progress, how the last one ended, or idle.
 	EvidenceRunDto status();
 
