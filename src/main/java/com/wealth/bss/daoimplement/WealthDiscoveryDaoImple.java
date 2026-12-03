@@ -52,8 +52,8 @@ public class WealthDiscoveryDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
-	public WealthDiscoveryStockEntity findNext(int recheckDays, int incompleteDays) {
-		List<WealthDiscoveryStockEntity> rows = jdbcTemplate.query(DiscoveryQueryConstants.FIND_NEXT, new BeanPropertyRowMapper<>(WealthDiscoveryStockEntity.class), recheckDays, incompleteDays);
+	public WealthDiscoveryStockEntity findNext(int recheckDays, int incompleteHours, int undecidedDays) {
+		List<WealthDiscoveryStockEntity> rows = jdbcTemplate.query(DiscoveryQueryConstants.FIND_NEXT, new BeanPropertyRowMapper<>(WealthDiscoveryStockEntity.class), recheckDays, incompleteHours, undecidedDays);
 		return rows.isEmpty() ? null : rows.get(0);
 	}
 

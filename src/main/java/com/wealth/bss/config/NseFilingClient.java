@@ -71,6 +71,16 @@ public class NseFilingClient {
 	public record BoardMeeting(String symbol, String company, LocalDate meetingOn, String purpose, String text, String filedAt, String fileUrl) {
 	}
 
+	// NSE refused the request or could not be reached at all: nothing about the share asked for, so a caller may wait and ask again later.
+	public static class Unavailable extends IllegalStateException {
+
+		private static final long serialVersionUID = 1L;
+
+		public Unavailable(String message) {
+			super(message);
+		}
+	}
+
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final IfApiUsageService usage;
@@ -294,15 +304,15 @@ public class NseFilingClient {
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 			if (response.statusCode() < 200 || response.statusCode() >= 300) {
 				LOGGER.warn("NSE refused a request: HTTP " + response.statusCode());
-				throw new IllegalStateException("NSE refused the request (HTTP " + response.statusCode() + ")");
+				throw new Unavailable("NSE refused the request (HTTP " + response.statusCode() + ")");
 			}
 			worked = true;
 			return response.body();
 		} catch (IOException e) {
-			throw new IllegalStateException("NSE could not be reached");
+			throw new Unavailable("NSE could not be reached");
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			throw new IllegalStateException("NSE call was interrupted");
+			throw new Unavailable("NSE call was interrupted");
 		} finally {
 			if (usage != null) {
 				usage.recordExternal(PROVIDER, endpoint, worked, (System.nanoTime() - started) / 1_000_000L);

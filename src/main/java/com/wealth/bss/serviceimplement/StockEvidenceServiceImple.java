@@ -72,6 +72,8 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	private final IfStockAdvisorPackService packService;
 	private final Executor worker;
 	private final long pauseMillis;
+	// collectOne waits this many times the pause between its NSE calls (2 seconds with the deployed half second)
+	private static final int ONE_SHARE_PAUSE_FACTOR = 4;
 	// Where the collection is (one for everyone). Kept in memory: after a restart it shows nothing running.
 	private final AtomicReference<EvidenceRunDto> progress = new AtomicReference<>();
 
@@ -121,8 +123,17 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		RequestHeaderUtil.setUserId(userId);
 		try {
 			String statement = one(symbol);
+			if ("refused".equals(statement)) {
+				// NSE is refusing: the other filings are not asked for, so a refusal is not answered with three more requests.
+				LOGGER.info("Stock evidence for one share: NSE refused, nothing else was asked for");
+				return "statement refused";
+			}
+			// the four NSE calls of one share are spaced out, further apart than the stocks of a collection
+			pause(pauseMillis * ONE_SHARE_PAUSE_FACTOR);
 			int held = holding(symbol);
+			pause(pauseMillis * ONE_SHARE_PAUSE_FACTOR);
 			int meeting = meetings(symbol);
+			pause(pauseMillis * ONE_SHARE_PAUSE_FACTOR);
 			int news = announce(symbol);
 			boolean technicals = technical(instrument);
 			String note = "statement " + statement + (held < 0 ? ", shareholding failed" : "") + (meeting < 0 ? ", board meetings failed" : "") + (news < 0 ? ", announcements failed" : ", " + news + " announcements")
@@ -378,11 +389,15 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 	}
 
 	private boolean pause() {
-		if (pauseMillis <= 0) {
+		return pause(pauseMillis);
+	}
+
+	private static boolean pause(long millis) {
+		if (millis <= 0) {
 			return true;
 		}
 		try {
-			Thread.sleep(pauseMillis);
+			Thread.sleep(millis);
 			return true;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -422,6 +437,10 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				segments(symbol, filing, xml);
 			}
 			return outcome;
+		} catch (NseFilingClient.Unavailable e) {
+			// NSE refused or could not be reached: not about this stock. A collection counts it as failed; AI Discover waits and asks again.
+			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
+			return "refused";
 		} catch (IllegalStateException | IllegalArgumentException e) {
 			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
 			return "failed";

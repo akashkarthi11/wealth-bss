@@ -35,6 +35,8 @@ public class WealthDiscoveryStockEntity extends GenericEntity {
 	private BigDecimal allocationPct;
 	private String reason;
 	private String risk;
+	// the evidence types a run said were missing, comma-separated
+	private String missing;
 
 	@Override
 	public String tableName() {

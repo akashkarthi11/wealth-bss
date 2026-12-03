@@ -152,7 +152,7 @@ class StockDiscoveryServiceImpleTest {
 		when(nse.csv(ARCHIVE + "/products/content/sec_bhavdata_full_03122026.csv")).thenReturn(PRICES);
 		when(nse.csv(ARCHIVE + "/content/CM_52_wk_High_low_03122026.csv")).thenReturn(HIGH_LOW);
 		when(dao.saveUniverse(any())).thenReturn(60);
-		when(dao.findNext(30, 3)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
 		when(dao.markPreparing("S1")).thenReturn(true);
 
 		assertEquals("S1", service.prepareNext());
@@ -191,10 +191,10 @@ class StockDiscoveryServiceImpleTest {
 		when(dao.findLastScreenedAt()).thenReturn(null);
 		when(nse.csv(any())).thenThrow(new IllegalStateException("NSE could not be reached"));
 		assertNull(service.prepareNext());
-		verify(dao, never()).findNext(anyInt(), anyInt());
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
 
 		when(dao.findLastScreenedAt()).thenReturn(Timestamp.from(NOW.minusSeconds(3 * 86400)));
-		when(dao.findNext(30, 3)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
 		when(dao.markPreparing("S1")).thenReturn(true);
 		assertEquals("S1", service.prepareNext());
 	}
@@ -220,7 +220,7 @@ class StockDiscoveryServiceImpleTest {
 		when(dao.countOtherActiveRuns(10)).thenReturn(1);
 		assertNull(service.prepareNext());
 
-		verify(dao, never()).findNext(anyInt(), anyInt());
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
 		verify(nse, never()).csv(any());
 	}
 
@@ -266,6 +266,10 @@ class StockDiscoveryServiceImpleTest {
 		when(dao.findRunResult(RUN)).thenReturn(result("completed", "HOLD", "EVIDENCE_READY", 80, null, null));
 		service.prepareNext();
 		verify(dao).markExamined("ABB", "HOLD");
+
+		when(dao.findRunResult(RUN)).thenReturn(result("completed", "DATA REQUIRED", "EVIDENCE_READY", 30, null, null));
+		service.prepareNext();
+		verify(dao).markExamined("ABB", "DATA REQUIRED after the debate and a further search");
 
 		when(dao.findRunResult(RUN)).thenReturn(result("completed", "BUY", "EVIDENCE_READY", 60, "450", "2"));
 		service.prepareNext();
@@ -387,5 +391,68 @@ class StockDiscoveryServiceImpleTest {
 
 		when(advisor.agentReady()).thenReturn(false);
 		assertEquals("The AI agent is not set up, so the search cannot run.", service.list().getStatus());
+	}
+
+	@Test
+	void afterARefusedFetchTheShareGoesBackTheSearchWaitsAndTheScreenSaysSo() {
+		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.markPreparing("S1")).thenReturn(true);
+		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
+		progress.setUniverse(200);
+		when(dao.findProgress(any())).thenReturn(progress);
+
+		service.waitAfterRefusedFetch("S1", "NSE refused to give the filings");
+
+		verify(dao).release("S1");
+		verify(dao, never()).markExamined(any(), any());
+		assertNull(service.prepareNext(), "nothing is picked while the search waits");
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
+		assertEquals("The search is waiting because NSE refused to give the filings. It tries again after 23:00.", service.list().getStatus());
+	}
+
+	@Test
+	void theWaitDoublesWithEachRefusalInARowUpToTwelveHoursAndTheShareIsNeverGivenUp() {
+		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
+		progress.setUniverse(200);
+		when(dao.findProgress(any())).thenReturn(progress);
+		// the clock stands at 22:00: 60 minutes, then 120, 240, 480, then 720 for every refusal after that
+		String[] until = { "23:00", "00:00", "02:00", "06:00", "10:00", "10:00", "10:00" };
+		for (String time : until) {
+			service.waitAfterRefusedFetch("S1", "NSE refused to give the filings");
+			assertEquals("The search is waiting because NSE refused to give the filings. It tries again after " + time + ".", service.list().getStatus());
+		}
+		verify(dao, org.mockito.Mockito.times(until.length)).release("S1");
+		verify(dao, never()).markExamined(any(), any());
+
+		when(advisor.startDiscovery(USER, "S1")).thenReturn(RUN);
+		service.startDebate("S1", USER);
+		service.waitAfterRefusedFetch("S2", "the broker sign-in did not work");
+		assertEquals("The search is waiting because the broker sign-in did not work. It tries again after 23:00.", service.list().getStatus(), "a debate that started ends the row of refusals");
+	}
+
+	@Test
+	void aDebateThatClosedOnMissingEvidenceIsNotAResultTheShareWaitsForDataAndIsTriedAgain() {
+		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "debating", RUN, NOW.minusSeconds(900))));
+		WealthDiscoveryStockEntity closed = result("completed", "DATA REQUIRED", "DATA_REQUIRED", null, null, null);
+		closed.setMissing("financial_statement, market_price");
+		when(dao.findRunResult(RUN)).thenReturn(closed);
+
+		service.prepareNext();
+
+		verify(dao).markExamined("ABB", "Evidence not complete: financial statement, market price");
+		verify(dao, never()).saveIdea(any(), anyInt());
+
+		// the queue takes such a share again after 20 hours, and the screen counts it as waiting, not as looked at
+		when(dao.findInProgress()).thenReturn(List.of());
+		when(dao.findNext(30, 20, 7)).thenReturn(stock("ABB", "waiting", null, null));
+		when(dao.markPreparing("ABB")).thenReturn(true);
+		assertEquals("ABB", service.prepareNext());
+		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
+		progress.setUniverse(200);
+		progress.setWaitingForData(2);
+		when(dao.findProgress(any())).thenReturn(progress);
+		assertEquals("Waiting for a free moment to look at the next share. 2 shares are waiting for data and will be tried again.", service.list().getStatus());
+		progress.setWaitingForData(1);
+		assertTrue(service.list().getStatus().endsWith(" 1 share is waiting for data and will be tried again."));
 	}
 }

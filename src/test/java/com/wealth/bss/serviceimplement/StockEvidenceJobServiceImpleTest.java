@@ -406,13 +406,35 @@ class StockEvidenceJobServiceImpleTest {
 	}
 
 	@Test
-	void whenTheBrokerSignInFailsThePickedShareIsLeftForLaterWithoutEvidenceOrDebate() {
+	void whenTheBrokerSignInFailsOrNseRefusesThePickedShareGoesBackAndTheSearchWaitsWithoutADebate() {
 		when(discovery.prepareNext()).thenReturn("ABB");
 		when(broker.priceHistoryStartAs(OWNER)).thenThrow(new KarthiException(BaseError.CREDENTIALS_INCOMPLETE));
 
 		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
 
+		verify(discovery).waitAfterRefusedFetch("ABB", "the broker sign-in did not work");
 		verify(evidence, never()).collectOne(any(), any());
 		verify(discovery, never()).startDebate(any(), any());
+
+		org.mockito.Mockito.doReturn(done("17 stocks: 243 daily closes stored")).when(broker).priceHistoryStartAs(OWNER);
+		when(evidence.collectOne(OWNER, "ABB")).thenReturn("statement refused");
+		assertEquals(0, at("2026-12-05T10:05:00").runDue(KEY));
+
+		verify(discovery).waitAfterRefusedFetch("ABB", "NSE refused to give the filings");
+		verify(discovery, never()).startDebate(any(), any());
+	}
+
+	@Test
+	void aGapThatIsAboutTheShareItselfIsNotARefusalSoItsDebateStillStarts() {
+		when(discovery.prepareNext()).thenReturn("ABB", "TRENT");
+		when(evidence.collectOne(OWNER, "ABB")).thenReturn("statement none, 0 announcements, technical figures stored");
+		when(evidence.collectOne(OWNER, "TRENT")).thenReturn("statement failed, 2 announcements, no technical figures");
+
+		at("2026-12-05T10:00:00").runDue(KEY);
+		at("2026-12-05T10:05:00").runDue(KEY);
+
+		verify(discovery).startDebate("ABB", OWNER);
+		verify(discovery).startDebate("TRENT", OWNER);
+		verify(discovery, never()).waitAfterRefusedFetch(any(), any());
 	}
 }

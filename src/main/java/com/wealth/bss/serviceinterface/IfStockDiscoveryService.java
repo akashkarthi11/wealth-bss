@@ -16,4 +16,8 @@ public interface IfStockDiscoveryService {
 	// The job's call once the prices and the evidence of the share prepareNext returned are stored: starts its debate, owned by userId. Returns the run id; null when it could not start (the share
 	// is then tried again later).
 	String startDebate(String symbol, String userId);
+
+	// The job's call when the broker or NSE refused (or could not be reached) while the prices or the filings of the picked share were fetched. That is not about the share: it goes back in the
+	// queue, never written off, and the search waits before its next step, longer for each refusal in a row, so a refusal is not answered with more requests.
+	void waitAfterRefusedFetch(String symbol, String reason);
 }

@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,13 +47,19 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	// A listed share leaves the list after this many days; a share that was looked at is looked at again only after RECHECK_DAYS.
 	static final int IDEA_DAYS = 14;
 	static final int RECHECK_DAYS = 30;
-	// A share whose evidence was not complete is looked at again after this many days.
-	static final int INCOMPLETE_RECHECK_DAYS = 3;
+	// A share whose evidence was not complete is not written off: it goes back in the queue and is tried again after this many hours (a statement may have been filed, a fresh price stored).
+	static final int INCOMPLETE_RECHECK_HOURS = 20;
+	// A share whose debate still asked for more data after the further search is debated again after this many days, not written off.
+	static final int UNDECIDED_RECHECK_DAYS = 7;
+	static final String STILL_DATA_REQUIRED = "DATA REQUIRED after the debate and a further search";
 	// At most this many debates a day, so the search does not use up the AI model the held shares also need.
 	static final int MAX_DEBATES_PER_DAY = 8;
 	// The largest share of a portfolio one listed share may be given, in percent, whatever the debate said.
 	private static final BigDecimal MAX_ALLOCATION = new BigDecimal("5");
 	private static final BigDecimal DEFAULT_ALLOCATION = BigDecimal.ONE;
+	// After a fetch that was refused the search waits this long, twice as long for each refusal in a row, up to the longest wait; it never gives up on the share.
+	static final int PAUSE_MINUTES = 60;
+	static final int MAX_PAUSE_MINUTES = 720;
 	private static final int SCREEN_HOURS = 20;
 	private static final int PREPARING_STALE_MINUTES = 30;
 	private static final int RUN_STALE_HOURS = 6;
@@ -65,6 +72,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	static final String PRICES_PATH = "/products/content/sec_bhavdata_full_%s.csv";
 	static final String EVIDENCE_NOT_COMPLETE = "Evidence not complete";
 	private static final DateTimeFormatter FILE_DAY = DateTimeFormatter.ofPattern("ddMMuuuu");
+	private static final DateTimeFormatter WAIT_TIME = DateTimeFormatter.ofPattern("HH:mm");
 	private static final DateTimeFormatter HIGH_LOW_DAY = new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-uuuu").toFormatter(Locale.ENGLISH);
 	private static final Pattern SYMBOL = Pattern.compile("^[A-Z0-9&-]{1,30}$");
 	private static final BigDecimal HUNDRED = new BigDecimal("100");
@@ -78,6 +86,11 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	private final NseFilingClient nse;
 	private final Clock clock;
 	private final String archive;
+	// Kept in memory: a restart of this server ends the wait, and the next step simply tries again.
+	private volatile Instant pausedUntil = Instant.EPOCH;
+	private volatile String pauseReason = "";
+	// how many fetches in a row were refused; a debate that starts sets it back to none
+	private final AtomicInteger refusals = new AtomicInteger();
 
 	@Autowired
 	public StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse) {
@@ -115,7 +128,9 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		result.setSearching(now != null);
 		result.setExamining(now == null ? null : now.getSymbol());
 		result.setExaminingRunId(now == null ? null : now.getRunId());
-		result.setStatus(status(agentReady, ideas.size(), now, result.getUniverse()));
+		String status = status(agentReady, ideas.size(), now, result.getUniverse());
+		int waitingForData = progress == null ? 0 : progress.getWaitingForData();
+		result.setStatus(waitingForData > 0 ? status + " " + waitingForData + (waitingForData == 1 ? " share is" : " shares are") + " waiting for data and will be tried again." : status);
 		return result;
 	}
 
@@ -151,6 +166,9 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		if (listed >= WANTED) {
 			return WANTED + " shares are listed. The search starts again when one of them leaves the list.";
 		}
+		if (Instant.now(clock).isBefore(pausedUntil)) {
+			return "The search is waiting because " + pauseReason + ". It tries again after " + WAIT_TIME.format(pausedUntil.atZone(clock.getZone())) + ".";
+		}
 		if (universe == 0) {
 			return "The list of shares has not been read yet. The search starts by itself.";
 		}
@@ -164,7 +182,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	public String prepareNext() {
 		settle();
 		dao.expireIdeas();
-		if (!advisor.agentReady()) {
+		if (!advisor.agentReady() || Instant.now(clock).isBefore(pausedUntil)) {
 			return null;
 		}
 		Timestamp screened = dao.findLastScreenedAt();
@@ -181,7 +199,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		if (dao.countOpenIdeas() >= WANTED || !dao.findInProgress().isEmpty() || dao.countDebatedSince(dayStart()) >= MAX_DEBATES_PER_DAY || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
 			return null;
 		}
-		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_DAYS);
+		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS);
 		if (next == null || !dao.markPreparing(next.getSymbol())) {
 			return null;
 		}
@@ -196,8 +214,19 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 			// It stays as preparing and goes back in the queue after half an hour, so an agent that is down is not asked every few minutes.
 			return null;
 		}
+		refusals.set(0);
 		dao.markDebating(symbol, runId);
 		return runId;
+	}
+
+	@Override
+	public void waitAfterRefusedFetch(String symbol, String reason) {
+		int inARow = Math.min(refusals.incrementAndGet(), 16);
+		long minutes = Math.min((long) PAUSE_MINUTES << Math.min(inARow - 1, 8), MAX_PAUSE_MINUTES);
+		dao.release(symbol);
+		pauseReason = reason == null ? "" : reason;
+		pausedUntil = Instant.now(clock).plus(Duration.ofMinutes(minutes));
+		LOGGER.warn("AI Discover put " + symbol + " back and waits " + minutes + " minutes (refusal " + inARow + " in a row): " + pauseReason);
 	}
 
 	// Closes what has finished: a debate that ended is judged (and its share listed when it passed); one that failed or stopped moving is given up; a share whose preparation never reached a
@@ -229,12 +258,12 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	// How a finished debate ended, as the text kept with the share. A share is listed only for a BUY with complete evidence and enough confidence, at a known price, while fewer than WANTED are listed.
 	private String conclude(WealthDiscoveryStockEntity stock, WealthDiscoveryStockEntity run) {
 		String decision = run.getDecision() == null || run.getDecision().isBlank() ? "DATA REQUIRED" : run.getDecision();
-		boolean ready = "EVIDENCE_READY".equals(run.getEvidenceGate());
-		if (!"BUY".equals(decision)) {
-			return ready ? decision : EVIDENCE_NOT_COMPLETE;
+		if (!"EVIDENCE_READY".equals(run.getEvidenceGate())) {
+			// Not an ending: the share is tried again later. What was missing is kept with it.
+			return EVIDENCE_NOT_COMPLETE + (run.getMissing() == null || run.getMissing().isBlank() ? "" : ": " + run.getMissing().replace('_', ' '));
 		}
-		if (!ready) {
-			return EVIDENCE_NOT_COMPLETE;
+		if (!"BUY".equals(decision)) {
+			return "DATA REQUIRED".equals(decision) ? STILL_DATA_REQUIRED : decision;
 		}
 		int confidence = run.getConfidence() == null ? 0 : run.getConfidence().intValue();
 		if (confidence < MIN_CONFIDENCE) {

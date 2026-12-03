@@ -19,8 +19,8 @@ public interface IfWealthDiscoveryDao {
 	// The shares being prepared or debated now (symbol, status, runId, changedAt).
 	List<WealthDiscoveryStockEntity> findInProgress();
 
-	// The next share to look at: the best ranked one not looked at in the last recheckDays (incompleteDays for one whose evidence was not complete), held by nobody and not listed; null when there is none.
-	WealthDiscoveryStockEntity findNext(int recheckDays, int incompleteDays);
+	// The next share to look at: the best ranked one not looked at in the last recheckDays (incompleteHours for one whose evidence was not complete, undecidedDays for one whose debate still asked for more data: both are tried again, not written off), held by nobody and not listed; null when there is none.
+	WealthDiscoveryStockEntity findNext(int recheckDays, int incompleteHours, int undecidedDays);
 
 	// Takes a waiting share for preparation; false when it was not waiting any more.
 	boolean markPreparing(String symbol);

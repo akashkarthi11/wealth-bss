@@ -18,9 +18,11 @@ public final class DiscoveryQueryConstants {
 	private static final String STOCK_COLUMNS = "U.SYMBOL, U.NAME, U.INDUSTRY, U.ISIN, U.SCORE, U.STATUS, CAST(U.RUN_ID AS TEXT) AS RUN_ID, U.EXAMINED_AT, U.RESULT, U.UPDT_DT AS CHANGED_AT";
 	public static final String FIND_IN_PROGRESS = "SELECT " + STOCK_COLUMNS + " FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.STATUS <> 'waiting' ORDER BY U.SYMBOL";
 	// The next share to look at: the best ranked one that is in the index, not looked at in the last days (the first parameter), held by nobody and not already listed. A share whose
-	// evidence was not complete is looked at again sooner (the second parameter, in days): a statement may have been filed, or NSE or the broker may have been out of reach that day.
+	// evidence was not complete is not written off: it is tried again after some hours (the second parameter), when a statement may have been filed or a fresh price stored. One whose debate still asked for more
+	// data after the further search is not written off either: it is debated again after some days (the third parameter).
 	public static final String FIND_NEXT = "SELECT " + STOCK_COLUMNS + " FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.IN_INDEX AND U.STATUS = 'waiting' AND U.SCORE IS NOT NULL "
-			+ "AND (U.EXAMINED_AT IS NULL OR U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day') OR (U.RESULT LIKE 'Evidence not complete%' AND U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day'))) "
+			+ "AND (U.EXAMINED_AT IS NULL OR U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day') OR (U.RESULT LIKE 'Evidence not complete%' AND U.EXAMINED_AT < NOW() - (? * INTERVAL '1 hour')) "
+			+ "OR (U.RESULT LIKE 'DATA REQUIRED%' AND U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day'))) "
 			+ "AND NOT EXISTS (SELECT 1 FROM WEALTH_INSTRUMENTS I JOIN WEALTH_HOLDINGS H ON H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active' WHERE I.ASSET_CLASS = 'indian_equity' AND UPPER(I.SYMBOL) = U.SYMBOL) "
 			+ "AND NOT EXISTS (SELECT 1 FROM WEALTH_DISCOVERY_IDEAS D WHERE D.SYMBOL = U.SYMBOL AND D.STATUS = 'open') ORDER BY U.SCORE DESC, U.SYMBOL LIMIT 1";
 	public static final String MARK_PREPARING = "UPDATE WEALTH_DISCOVERY_UNIVERSE SET STATUS = 'preparing', RUN_ID = NULL, UPDT_DT = NOW() WHERE SYMBOL = ? AND STATUS = 'waiting'";
@@ -38,7 +40,9 @@ public final class DiscoveryQueryConstants {
 	public static final String FIND_RUN_RESULT = "SELECT R.TICKER AS SYMBOL, R.STOCK_NAME AS NAME, CAST(R.ID AS TEXT) AS RUN_ID, R.STATUS AS STATUS, R.UPDATED_AT AS CHANGED_AT, P.REPORT_JSON->>'decision' AS DECISION, "
 			+ "P.REPORT_JSON->>'evidence_gate' AS EVIDENCE_GATE, CAST(NULLIF(P.REPORT_JSON->'cio'->>'confidence', '') AS NUMERIC) AS CONFIDENCE, "
 			+ "CAST(NULLIF(P.REPORT_JSON->'cio'->>'buy_price', '') AS NUMERIC) AS BUY_PRICE, CAST(NULLIF(P.REPORT_JSON->'cio'->>'allocation_pct', '') AS NUMERIC) AS ALLOCATION_PCT, "
-			+ "P.REPORT_JSON->'cio'->>'main_reason' AS REASON, P.REPORT_JSON->'cio'->>'biggest_risk' AS RISK FROM WEALTH_STOCK_ADVISOR_RUNS R "
+			+ "P.REPORT_JSON->'cio'->>'main_reason' AS REASON, P.REPORT_JSON->'cio'->>'biggest_risk' AS RISK, "
+			+ "(SELECT STRING_AGG(M.ITEM, ', ') FROM JSONB_ARRAY_ELEMENTS_TEXT(CASE WHEN JSONB_TYPEOF(P.REPORT_JSON->'cio'->'missing_evidence') = 'array' THEN P.REPORT_JSON->'cio'->'missing_evidence' ELSE '[]' END) AS M(ITEM)) AS MISSING "
+			+ "FROM WEALTH_STOCK_ADVISOR_RUNS R "
 			+ "LEFT JOIN WEALTH_STOCK_ADVISOR_REPORTS P ON P.RUN_ID = R.ID WHERE R.ID = CAST(? AS UUID)";
 	// the newest stored price of a share, by symbol
 	public static final String FIND_LATEST_PRICE = "SELECT P.PRICE FROM WEALTH_INSTRUMENT_PRICES P JOIN WEALTH_INSTRUMENTS I ON I.ID = P.INSTRUMENT_ID WHERE I.ASSET_CLASS = 'indian_equity' "
@@ -52,9 +56,13 @@ public final class DiscoveryQueryConstants {
 	public static final String FIND_OPEN_IDEAS = "SELECT D.SYMBOL, D.NAME, CAST(D.RUN_ID AS TEXT) AS RUN_ID, D.FOUND_AT, D.EXPIRES_AT, D.CONFIDENCE, D.BUY_PRICE, D.ALLOCATION_PCT, D.REASON, D.RISK "
 			+ "FROM WEALTH_DISCOVERY_IDEAS D WHERE D.STATUS = 'open' ORDER BY D.FOUND_AT DESC";
 
-	// How far the search is: the shares in the index, those looked at so far and today (the parameter is today's first moment), and when the last one finished.
-	public static final String FIND_PROGRESS = "SELECT COUNT(*) FILTER (WHERE IN_INDEX) AS UNIVERSE, COUNT(*) FILTER (WHERE EXAMINED_AT IS NOT NULL) AS EXAMINED_TOTAL, "
-			+ "COUNT(*) FILTER (WHERE EXAMINED_AT >= ?) AS EXAMINED_TODAY, MAX(EXAMINED_AT) AS LAST_EXAMINED_AT FROM WEALTH_DISCOVERY_UNIVERSE";
+	// How far the search is: the shares in the index, those looked at so far and today (the parameter is today's first moment), when the last one finished, and those waiting for data. A share
+	// whose evidence was not complete is waiting, not looked at.
+	public static final String FIND_PROGRESS = "SELECT COUNT(*) FILTER (WHERE IN_INDEX) AS UNIVERSE, "
+			+ "COUNT(*) FILTER (WHERE EXAMINED_AT IS NOT NULL AND RESULT NOT LIKE 'Evidence not complete%') AS EXAMINED_TOTAL, "
+			+ "COUNT(*) FILTER (WHERE EXAMINED_AT >= ? AND RESULT NOT LIKE 'Evidence not complete%') AS EXAMINED_TODAY, "
+			+ "COUNT(*) FILTER (WHERE IN_INDEX AND RESULT LIKE 'Evidence not complete%') AS WAITING_FOR_DATA, "
+			+ "MAX(EXAMINED_AT) FILTER (WHERE RESULT NOT LIKE 'Evidence not complete%') AS LAST_EXAMINED_AT FROM WEALTH_DISCOVERY_UNIVERSE";
 	// the debates looked at since a moment (the parameter) that used the AI model: a share whose evidence was not complete costs no model call, so it is not counted
 	public static final String COUNT_DEBATED_SINCE = "SELECT COUNT(*) FROM WEALTH_DISCOVERY_UNIVERSE WHERE EXAMINED_AT >= ? AND RESULT IS NOT NULL AND RESULT NOT LIKE 'Evidence not complete%'";
 	// a Stock Advisor run of a held share that is still going (moved in the last minutes, the parameter): the search waits for it

@@ -659,4 +659,55 @@ class StockEvidenceServiceImpleTest {
 		assertEquals("not a stored share", service.collectOne(USER, "NOPE"));
 		verify(nse, never()).latestFiling(any());
 	}
+
+	@Test
+	void whenNseRefusesTheStatementOfOneShareTheOtherFilingsAreNotAskedFor() {
+		when(investments.findInstrumentId("indian_equity", "HAL")).thenReturn("id-HAL");
+		when(nse.latestFiling("HAL")).thenThrow(new NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+
+		assertEquals("statement refused", service.collectOne(USER, "HAL"));
+
+		verify(nse, never()).shareholdings(any());
+		verify(nse, never()).boardMeetings(any(), any(), any());
+		verify(nse, never()).announcements(any(), any(), any());
+		verify(sources, never()).saveShared(any(), any());
+	}
+
+	@Test
+	void aStatementThatCannotBeReadIsAboutTheShareSoItsOtherFilingsAreStillCollected() {
+		when(investments.findInstrumentId("indian_equity", "HAL")).thenReturn("id-HAL");
+		when(nse.latestFiling("HAL")).thenThrow(new IllegalStateException("NSE's answer has another shape"));
+
+		assertEquals("statement failed, 0 announcements, no technical figures", service.collectOne(USER, "HAL"));
+
+		verify(nse).shareholdings("HAL");
+		verify(nse).boardMeetings(eq("HAL"), any(), any());
+	}
+
+	@Test
+	void aRefusedStatementInAWholeCollectionIsCountedAsFailedAndTheOtherStocksGoOn() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("BEL"), stock("HAL")));
+		when(nse.latestFiling("BEL")).thenThrow(new NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.of(filing("HAL", "2026-09", "https://nsearchives.nseindia.in/x.xml")));
+		when(nse.xbrl("https://nsearchives.nseindia.in/x.xml")).thenReturn(XBRL);
+
+		var run = service.collect();
+
+		assertEquals(1, run.getFailed());
+		assertEquals(1, run.getStored());
+		assertTrue(run.getNote().contains("failed: BEL"), run.getNote());
+	}
+
+	@Test
+	void theNseCallsOfOneShareAreSpacedOut() {
+		StockEvidenceServiceImple spaced = new StockEvidenceServiceImple(context, investments, sources, nse, packs, 20L, Runnable::run);
+		when(investments.findInstrumentId("indian_equity", "HAL")).thenReturn("id-HAL");
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+
+		long started = System.nanoTime();
+		assertEquals("statement none, 0 announcements, no technical figures", spaced.collectOne(USER, "HAL"));
+
+		long waitedMillis = (System.nanoTime() - started) / 1_000_000L;
+		assertTrue(waitedMillis >= 200, "three pauses of four times 20 ms lie between the four calls, waited " + waitedMillis + " ms");
+	}
 }

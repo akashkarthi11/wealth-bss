@@ -297,4 +297,16 @@ class NseFilingClientTest {
 		assertEquals("The file address is not an NSE https address", assertThrows(IllegalStateException.class, () -> client.csv("https://evil.example.com/x.csv")).getMessage());
 		assertEquals("The file address is not valid", assertThrows(IllegalStateException.class, () -> client.csv("a b c")).getMessage());
 	}
+
+	@Test
+	void aRefusalByNseIsToldApartFromAnAnswerThatCannotBeRead() {
+		indexCode = 403;
+		NseFilingClient.Unavailable refused = assertThrows(NseFilingClient.Unavailable.class, () -> client.latestFiling("HAL"));
+		assertEquals("NSE refused the request (HTTP 403)", refused.getMessage());
+
+		indexCode = 200;
+		indexAnswer = "not json";
+		IllegalStateException unreadable = assertThrows(IllegalStateException.class, () -> client.latestFiling("HAL"));
+		assertFalse(unreadable instanceof NseFilingClient.Unavailable, "another shape is not a refusal");
+	}
 }

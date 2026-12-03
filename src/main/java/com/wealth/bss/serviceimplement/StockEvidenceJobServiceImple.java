@@ -145,13 +145,19 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				return;
 			}
 			LOGGER.info(WealthServiceConstants.ENTERING + "stockDiscovery | " + symbol);
+			// A refusal by the broker or by NSE is not about this share. It is never written off for that: it goes back in the queue and the search waits before it asks again.
 			String history = historyStep(owner);
 			if (history.startsWith("Not started")) {
-				// The broker sign-in did not work, which is not about this share: it stays picked and is taken up again later, so the search does not go through the whole list without prices.
+				discovery.waitAfterRefusedFetch(symbol, "the broker sign-in did not work");
 				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history);
 				return;
 			}
 			String collected = evidence.collectOne(owner, symbol);
+			if (collected.startsWith("statement refused")) {
+				discovery.waitAfterRefusedFetch(symbol, "NSE refused to give the filings");
+				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history + " Evidence: " + collected);
+				return;
+			}
 			String runId = discovery.startDebate(symbol, owner);
 			LOGGER.info(WealthServiceConstants.EXITING + "stockDiscovery | " + symbol + " | Price history: " + history + " Evidence: " + collected + (runId == null ? ". The debate did not start." : ". The debate started."));
 		} catch (RuntimeException e) {
