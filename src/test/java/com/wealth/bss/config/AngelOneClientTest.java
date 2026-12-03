@@ -202,6 +202,21 @@ class AngelOneClientTest {
 	}
 
 	@Test
+	void theKeptSignInIsReusedAndOnlyARefusedOneSignsInAgain() {
+		client.portfolio(base, credentials);
+		client.portfolio(base, credentials);
+		assertEquals(1, logins.get(), "the second read reuses the kept sign-in");
+
+		holdingsAnswer = "{\"status\":false,\"message\":\"Invalid Token\"}";
+		assertThrows(IllegalStateException.class, () -> client.portfolio(base, credentials));
+		assertEquals(2, logins.get(), "a refused sign-in is replaced once");
+
+		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[]}}";
+		client.portfolio(base, credentials);
+		assertEquals(2, logins.get(), "the replacement is kept");
+	}
+
+	@Test
 	void aFundsFailureOrAnUnreadableAnswerGivesNoCashAndNeverStopsTheHoldings() {
 		fundsCode = 500;
 		assertEquals(null, client.portfolio(base, credentials).cash());

@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -42,6 +43,7 @@ public class AngelOneClient {
 	private static final String SEARCH = "/rest/secure/angelbroking/order/v1/searchScrip";
 	private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 	private static final int SECONDS = 15;
+	private static final long SESSION_MILLIS = 6L * 60 * 60 * 1000;
 	private static final int TOTP_STEP_SECONDS = 30;
 	private static final int TOTP_DIGITS = 6;
 
@@ -75,6 +77,11 @@ public class AngelOneClient {
 
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NEVER).build();
 	private final ObjectMapper mapper = new ObjectMapper();
+	// The access token of the last sign-in per client code, kept in memory only so the timed fetch does not sign in on every run.
+	private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+
+	private record Session(String token, long at) {
+	}
 	// Counts every call to Angel One (rules: API usage). Null in a test that does not need counting.
 	private final IfApiUsageService usage;
 
@@ -122,6 +129,7 @@ public class AngelOneClient {
 			if (token.isEmpty()) {
 				throw new IllegalStateException("Angel One sign-in did not return an access token");
 			}
+			sessions.put(credentials.clientCode(), new Session(token, System.currentTimeMillis()));
 			return token;
 		} catch (IOException e) {
 			throw new IllegalStateException("Angel One could not be reached");
@@ -131,9 +139,20 @@ public class AngelOneClient {
 		}
 	}
 
-	// Signs in once and reads the holdings and the cash.
+	// Reads the holdings and the cash with the kept sign-in (up to 6 hours old); when Angel One refuses it, signs in again once and retries.
 	public Portfolio portfolio(String baseUrl, Credentials credentials) {
-		String token = login(baseUrl, credentials);
+		Session kept = sessions.get(credentials.clientCode());
+		if (kept != null && System.currentTimeMillis() - kept.at() < SESSION_MILLIS) {
+			try {
+				return read(baseUrl, credentials, kept.token());
+			} catch (IllegalStateException e) {
+				sessions.remove(credentials.clientCode());
+			}
+		}
+		return read(baseUrl, credentials, login(baseUrl, credentials));
+	}
+
+	private Portfolio read(String baseUrl, Credentials credentials, String token) {
 		List<Holding> list = readHoldings(baseUrl, credentials, token);
 		return new Portfolio(list, readCash(baseUrl, credentials, token));
 	}
