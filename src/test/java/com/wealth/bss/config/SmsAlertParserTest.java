@@ -33,6 +33,18 @@ class SmsAlertParserTest {
 	}
 
 	@Test
+	void theStatedBalanceIsReadAndIsNeverTakenForTheAmount() {
+		assertEquals(new BigDecimal("49407.99"), SmsAlertParser.parse("JD-SLCBNK-T", SLICE_DEPOSIT, DAY).balance());
+		SmsAlertParser.Alert first = SmsAlertParser.parse("VM-HDFCBK-S", "Avl Bal Rs 10,000.00 in A/c XX4284. Rs 50 debited on 28-11-26 to Ramesh Stores - HDFC Bank", DAY);
+		assertNotNull(first);
+		assertEquals(new BigDecimal("50"), first.amount());
+		assertEquals(new BigDecimal("10000.00"), first.balance());
+		SmsAlertParser.Alert limit = SmsAlertParser.parse("VM-HDFCBK-S", "Rs 500 spent on HDFC Card XX9229 at AMAZON on 28-11-26. Avl Lmt Rs 90,000", DAY);
+		assertNotNull(limit);
+		assertNull(limit.balance());
+	}
+
+	@Test
 	void aSliceCardRepaymentIsATransferIntoTheCardNotIncome() {
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", SLICE_REPAYMENT, DAY);
 		assertNotNull(alert);

@@ -19,8 +19,12 @@ public final class SmsAlertParser {
 	public static final String LIABILITY = "liability";
 	public static final String CARD_PAYMENT_CATEGORY = "Credit card repayment";
 
-	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure) {
+	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure, BigDecimal balance) {
 	}
+
+	// The balance the text states after the transaction ("Avl Bal Rs 1,234.56", "Available balance: INR 500"); a card's available limit is not a balance.
+	private static final Pattern BALANCE = Pattern.compile("\\b(?:avl\\.?|avail(?:able)?\\.?|avbl\\.?|a/c|account|closing|current)?\\s*bal(?:ance)?\\.?\\s*(?:is|:|-)?\\s*(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
+			Pattern.CASE_INSENSITIVE);
 
 	// The sender name (VM-HDFCBK-S, AX-SLICEB-S, JX-SLCBNK-S, JM-UNTBNK-S ...) holds one of these letters; the right side is the bank name used on accounts.
 	private static final List<String[]> BANKS = List.of(new String[] { "HDFC", "HDFC" }, new String[] { "SLICE", "slice" }, new String[] { "SLCBNK", "slice" }, new String[] { "UNTBNK", "Unity Bank" });
@@ -73,10 +77,17 @@ public final class SmsAlertParser {
 		if (NOT_A_TRANSACTION.matcher(body).find()) {
 			return null;
 		}
+		Matcher stated = BALANCE.matcher(body);
+		BigDecimal balance = stated.find() ? money(stated.group(1)) : null;
 		Matcher amount = AMOUNT.matcher(body);
 		boolean credit = CREDIT.matcher(body).find();
 		boolean debit = DEBIT.matcher(body).find();
-		if (!amount.find() || (!credit && !debit)) {
+		// The transaction amount is the first amount that is not the stated balance.
+		boolean found = amount.find();
+		if (found && balance != null && amount.start() >= stated.start() && amount.end() <= stated.end()) {
+			found = amount.find();
+		}
+		if (!found || (!credit && !debit)) {
 			return null;
 		}
 		BigDecimal value = money(amount.group(1));
@@ -86,7 +97,7 @@ public final class SmsAlertParser {
 		if (credit && !debit && CARD_REPAYMENT.matcher(body).find()) {
 			Matcher card = DIGITS.matcher(body);
 			String day = dayIn(body, received);
-			return new Alert(bank, TRANSFER, value, card.find() ? card.group(1) : "", day == null ? received.toString() : day, "Card repayment", true);
+			return new Alert(bank, TRANSFER, value, card.find() ? card.group(1) : "", day == null ? received.toString() : day, "Card repayment", true, null);
 		}
 		boolean both = credit && debit;
 		boolean income = credit && (!debit || indexOf(CREDIT, body) < indexOf(DEBIT, body));
@@ -96,7 +107,7 @@ public final class SmsAlertParser {
 		String party = party(body, income);
 		String kind = income ? BankAlertParser.INCOME : CARD_BILL_PAID.matcher(body).find() ? LIABILITY : BankAlertParser.EXPENSE;
 		boolean sure = !both && !last.isEmpty() && day != null && party != null;
-		return new Alert(bank, kind, value, last, day == null ? received.toString() : day, party == null ? "" : party, sure);
+		return new Alert(bank, kind, value, last, day == null ? received.toString() : day, party == null ? "" : party, sure, balance);
 	}
 
 	private static int indexOf(Pattern pattern, String body) {

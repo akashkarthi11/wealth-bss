@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
@@ -49,6 +50,7 @@ class TransactionWorkflowServiceImpleTest {
 
 	private IfWealthTransactionDao transactions;
 	private IfWealthTransactionWorkflowDao workflow;
+	private IfWealthAccountBalanceDao balances;
 	private IfNexusReadService nexus;
 	private IfWealthConnectionDao connections;
 	private SettingsCipher cipher;
@@ -63,7 +65,8 @@ class TransactionWorkflowServiceImpleTest {
 		connections = mock(IfWealthConnectionDao.class);
 		cipher = mock(SettingsCipher.class);
 		agent = mock(AiAgentClient.class);
-		service = new TransactionWorkflowServiceImple(transactions, workflow, mock(IfWealthAccountDao.class), nexus, connections, cipher, agent);
+		balances = mock(IfWealthAccountBalanceDao.class);
+		service = new TransactionWorkflowServiceImple(transactions, workflow, mock(IfWealthAccountDao.class), balances, nexus, connections, cipher, agent);
 		RequestHeaderUtil.setUserId(USER);
 		when(transactions.findAccountIdsByDigits(USER, "4521")).thenReturn(List.of(ACCOUNT));
 		when(transactions.insert(any())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -73,6 +76,36 @@ class TransactionWorkflowServiceImpleTest {
 	@AfterEach
 	void tearDown() {
 		RequestHeaderUtil.clear();
+	}
+
+	@Test
+	void theBalanceStatedInARecentSmsBecomesTheAccountsReportedBalanceOnceTheLineIsStored() {
+		BankLineDto fresh = line("sms:bal", "SWIGGY", "250", true);
+		fresh.setOccurredAt(java.time.Instant.now().minusSeconds(600).toString());
+		fresh.setBalance(new BigDecimal("12345.5"));
+
+		service.importLines("alert", List.of(fresh));
+
+		verify(balances).insert(argThat(b -> ACCOUNT.equals(b.getAccountId()) && new BigDecimal("12345.50").compareTo(b.getBalance()) == 0 && "reported".equals(b.getStatus()) && "sms".equals(b.getEnteredBy())));
+	}
+
+	@Test
+	void anOldSmsAnUnplacedLineOrALineHeldForReviewNeverSetsABalance() {
+		BankLineDto old = line("sms:old", "SWIGGY", "250", true);
+		old.setOccurredAt(java.time.Instant.now().minusSeconds(3 * 24 * 3600).toString());
+		old.setBalance(new BigDecimal("100"));
+		BankLineDto unplaced = line("sms:none", "SWIGGY", "250", true);
+		unplaced.setAccountDigits("9999");
+		unplaced.setOccurredAt(java.time.Instant.now().toString());
+		unplaced.setBalance(new BigDecimal("100"));
+		BankLineDto doubt = line("sms:doubt", "SWIGGY", "250", true);
+		doubt.setSure(false);
+		doubt.setOccurredAt(java.time.Instant.now().toString());
+		doubt.setBalance(new BigDecimal("100"));
+
+		service.importLines("alert", List.of(old, unplaced, doubt));
+
+		verify(balances, never()).insert(any());
 	}
 
 	private BankLineDto line(String ref, String description, String amount, boolean debit) {

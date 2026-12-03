@@ -21,11 +21,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao;
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
@@ -61,6 +63,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 	private final IfWealthTransactionDao transactionDao;
 	private final IfWealthTransactionWorkflowDao workflowDao;
 	private final IfWealthAccountDao accountDao;
+	private final IfWealthAccountBalanceDao balanceDao;
 	private final IfNexusReadService nexusReadService;
 	private final IfWealthConnectionDao connectionDao;
 	private final SettingsCipher cipher;
@@ -68,16 +71,18 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	// The import alone (no AI suggestions): for the services and tests that only import lines.
-	TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao, IfNexusReadService nexusReadService) {
-		this(transactionDao, workflowDao, accountDao, nexusReadService, null, null, null);
+	TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao, IfWealthAccountBalanceDao balanceDao,
+			IfNexusReadService nexusReadService) {
+		this(transactionDao, workflowDao, accountDao, balanceDao, nexusReadService, null, null, null);
 	}
 
 	@Autowired
-	public TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao,
+	public TransactionWorkflowServiceImple(IfWealthTransactionDao transactionDao, IfWealthTransactionWorkflowDao workflowDao, IfWealthAccountDao accountDao, IfWealthAccountBalanceDao balanceDao,
 			IfNexusReadService nexusReadService, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
 		this.transactionDao = transactionDao;
 		this.workflowDao = workflowDao;
 		this.accountDao = accountDao;
+		this.balanceDao = balanceDao;
 		this.nexusReadService = nexusReadService;
 		this.connectionDao = connectionDao;
 		this.cipher = cipher;
@@ -179,6 +184,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				if (!sameSecond.isEmpty()) {
 					result.setSame(result.getSame() + 1);
 					fill(result, userId, sameSecond.get(0), accountId, at, line);
+					recordBalance(userId, accountId, line);
 					continue;
 				}
 			}
@@ -188,6 +194,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				if (matches.size() == 1 && similar(matches.get(0).getDescription(), line.getDescription())) {
 					result.setSame(result.getSame() + 1);
 					fill(result, userId, matches.get(0), accountId, at, line);
+					recordBalance(userId, accountId, line);
 					continue;
 				}
 				reason = WealthServiceConstants.WORKFLOW_POSSIBLE_DUPLICATE;
@@ -197,6 +204,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 					result.setRepeated(result.getRepeated() + 1);
 				} else {
 					result.setStored(result.getStored() + 1);
+					recordBalance(userId, accountId, line);
 				}
 			} else if (workflowDao.insert(doubtOf(userId, source, line, accountId, digits, direction, reason, matches))) {
 				result.setReview(result.getReview() + 1);
@@ -232,6 +240,36 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 	}
 
 	// The account the user chose (it must be theirs), else the one account of that bank whose last digits match; none when there is no single match.
+	// The balance a bank SMS states after a transaction that is now counted becomes the account's reported balance, dated now so the transaction is inside it. Only a recent SMS (rules: a day) is
+	// taken, so a catch-up of old messages never sets an old balance; the same figure already there is not written again. A failure here never loses the transaction.
+	private void recordBalance(String userId, String accountId, BankLineDto line) {
+		Timestamp at = timeOf(line.getOccurredAt());
+		if (balanceDao == null || accountId == null || line.getBalance() == null || at == null
+				|| at.toInstant().isBefore(Instant.now().minusSeconds(WealthServiceConstants.SMS_BALANCE_MAX_AGE_HOURS * 3600))) {
+			return;
+		}
+		try {
+			PaginationDto lookup = new PaginationDto();
+			lookup.setUserId(userId);
+			BigDecimal stated = line.getBalance().setScale(2, RoundingMode.HALF_UP);
+			if (balanceDao.findLatestByUser(lookup).stream().anyMatch(b -> accountId.equals(b.getAccountId()) && b.getBalance() != null && b.getBalance().compareTo(stated) == 0)) {
+				return;
+			}
+			WealthAccountBalanceEntity entity = new WealthAccountBalanceEntity();
+			entity.setActor(WealthServiceConstants.ACTOR_OWNER);
+			entity.setUserId(userId);
+			entity.setAccountId(accountId);
+			entity.setAsOf(Timestamp.from(Instant.now()));
+			entity.setBalance(stated);
+			entity.setStatus(WealthServiceConstants.BALANCE_REPORTED);
+			entity.setNote(WealthServiceConstants.SMS_BALANCE_NOTE);
+			entity.setEnteredBy(WealthServiceConstants.SMS_BALANCE_ENTERED_BY);
+			balanceDao.insert(entity);
+		} catch (RuntimeException e) {
+			LOGGER.warn("The balance from the SMS was not saved (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
 	private String accountOf(String userId, BankLineDto line, String digits) {
 		if (!blank(line.getAccountId())) {
 			if (!transactionDao.accountBelongsTo(userId, line.getAccountId())) {

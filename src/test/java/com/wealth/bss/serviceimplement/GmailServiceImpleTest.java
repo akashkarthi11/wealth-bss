@@ -170,7 +170,7 @@ class GmailServiceImpleTest {
 		workflow = mock(com.wealth.bss.common.model.dao.IfWealthTransactionWorkflowDao.class);
 		statements = mock(com.wealth.bss.common.model.dao.IfWealthStatementFigureDao.class);
 		service = new GmailServiceImple(context, main, common, users, transactions, nexus, cipher, client,
-				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), nexus), statements, gemini, aiAgent, jobs);
+				new TransactionWorkflowServiceImple(transactions, workflow, mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class), mock(com.wealth.bss.common.model.dao.IfWealthAccountBalanceDao.class), nexus), statements, gemini, aiAgent, jobs);
 	}
 
 	private com.wealth.bss.config.GmailJobSettings jobs = new com.wealth.bss.config.GmailJobSettings();

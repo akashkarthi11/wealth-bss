@@ -430,6 +430,7 @@ public class SmsServiceImple implements IfSmsService {
 		line.setCategory(SmsAlertParser.LIABILITY.equals(alert.kind()) ? SmsAlertParser.CARD_PAYMENT_CATEGORY : WealthServiceConstants.SMS_CATEGORY);
 		line.setKind(alert.kind());
 		line.setAmount(alert.amount());
+		line.setBalance(alert.balance());
 		line.setDebit(BankAlertParser.EXPENSE.equals(alert.kind()) || SmsAlertParser.LIABILITY.equals(alert.kind()));
 		line.setSure(alert.sure());
 		line.setSuspicious(LocalDate.parse(alert.date()).isAfter(today.plusDays(1)));

@@ -83,6 +83,13 @@ public final class WealthServiceConstants {
 	public static final String ENV_RESEARCH_JOBS_GET = "/jobs/research/get";
 	public static final String ENV_RESEARCH_JOBS_UPDATE = "/jobs/research/update";
 	public static final String ENV_RESEARCH_JOBS_RESET = "/jobs/research/reset";
+	// The BFF task job cron: its setting key, the Environment screen routes and the service-to-service read.
+	public static final String SETTING_JOB_TASK = "job_task";
+	public static final String ENV_TASK_JOBS_GET = "/jobs/task/get";
+	public static final String ENV_TASK_JOBS_UPDATE = "/jobs/task/update";
+	public static final String ENV_TASK_JOBS_RESET = "/jobs/task/reset";
+	public static final String INTERNAL_TASK_CRON = "/task-cron";
+	public static final int TASK_JOB_CRON_MAX_LENGTH = 100;
 	public static final int RESEARCH_JOB_DEFAULT_HOURS = 3;
 	public static final int RESEARCH_JOB_MIN_HOURS = 1;
 	public static final int RESEARCH_JOB_MAX_HOURS = 24;
@@ -310,6 +317,9 @@ public final class WealthServiceConstants {
 	public static final String ACTOR_SMS_DEVICE = "sms-device";
 	public static final String SMS_REF_PREFIX = "sms:";
 	public static final String SMS_CATEGORY = "Bank SMS";
+	public static final String SMS_BALANCE_NOTE = "Balance stated in a bank SMS";
+	public static final String SMS_BALANCE_ENTERED_BY = "sms";
+	public static final long SMS_BALANCE_MAX_AGE_HOURS = 24;
 	public static final int SMS_DEVICES_MAX = 5;
 	public static final int SMS_LABEL_MAX = 40;
 	public static final int SMS_PUSH_MAX = 50;
@@ -420,13 +430,6 @@ public final class WealthServiceConstants {
 	public static final String INDSTOCKS_PROBE_PATH = "/portfolio/holdings";
 	public static final int INDSTOCKS_TOKEN_MAX = 500;
 
-	// Zerodha (Kite Connect): the user's own connection, the paths called at Zerodha, its demat account and where the user signs in.
-	public static final String ZERODHA = "zerodha";
-	public static final String ZERODHA_BASE = "/wealth-service/api/v1/zerodha";
-	public static final String ZERODHA_SESSION = "/session";
-	public static final String ZERODHA_SESSION_PATH = "/session/token";
-	public static final String ZERODHA_HOLDINGS_PATH = "/portfolio/holdings";
-	public static final String ZERODHA_MARGINS_PATH = "/user/margins";
 	// Rewards: the signed-in user's credited and expected cashback, read in India time.
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";
 	public static final String REWARDS_VIEW = "/view";
@@ -442,6 +445,13 @@ public final class WealthServiceConstants {
 	public static final int OFFER_CYCLE_DAY_MAX = 28;
 	public static final java.math.BigDecimal OFFER_AMOUNT_LIMIT = new java.math.BigDecimal("1000000000");
 
+	// Zerodha (Kite Connect): the user's own connection, the paths called at Zerodha, its demat account and where the user signs in.
+	public static final String ZERODHA = "zerodha";
+	public static final String ZERODHA_BASE = "/wealth-service/api/v1/zerodha";
+	public static final String ZERODHA_SESSION = "/session";
+	public static final String ZERODHA_SESSION_PATH = "/session/token";
+	public static final String ZERODHA_HOLDINGS_PATH = "/portfolio/holdings";
+	public static final String ZERODHA_MARGINS_PATH = "/user/margins";
 	public static final String ZERODHA_LOGIN_URL = "https://kite.zerodha.com/connect/login?v=3&api_key=";
 	public static final String ZERODHA_ACCOUNT_KEY = "zerodha-demat";
 	public static final String ZERODHA_BANK_NAME = "Zerodha";
@@ -572,6 +582,7 @@ public final class WealthServiceConstants {
 	public static final String ADVISOR_RUN_ALL = "/run-all";
 	public static final String ADVISOR_DETAIL = "/detail";
 	public static final String ADVISOR_SCORECARD = "/scorecard";
+	public static final String ADVISOR_DISCOVER = "/discover";
 	public static final String AI_AGENT_PROVIDER = "ai-agent";
 	public static final int ADVISOR_STEPS = 27;
 	public static final int ADVISOR_MAX_FAILURES = 8;
@@ -615,6 +626,18 @@ public final class WealthServiceConstants {
 	public static final int PRICE_INSERT_CHUNK = 500;
 	public static final String BROKER_LOCK = "wealth:broker-fetch:lock";
 	public static final String BROKER_ZONE = "Asia/Kolkata";
+	// Stock list: Angel One's public instrument master (a big JSON array, equities only are kept), refreshed when the stored list is older than a day; one attempt an hour at most.
+	public static final String STOCK_LIST_URL = "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json";
+	public static final String STOCKS_BASE = "/wealth-service/api/v1/stocks";
+	public static final String STOCKS_SEARCH = "/search";
+	public static final int STOCK_SEARCH_LIMIT = 50;
+	public static final int STOCK_QUERY_MAX = 40;
+	public static final int STOCK_REFRESH_HOURS = 20;
+	public static final int STOCK_RETRY_MINUTES = 60;
+	public static final int STOCK_MIN_LISTED = 1000;
+	public static final int STOCK_MAX_LISTED = 20000;
+	public static final int STOCK_BATCH = 500;
+	public static final String USAGE_STOCK_LIST = "scrip-master";
 	public static final String INTERNAL_BROKER_BASE = "/wealth-service/api/v1/internal/broker";
 	public static final String INTERNAL_BROKER_SYNC_DUE = "/sync-due";
 	// The BFF calls the tick once a minute; the lock only stops a second instance running the same tick.
