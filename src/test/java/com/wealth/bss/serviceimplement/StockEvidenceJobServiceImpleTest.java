@@ -136,16 +136,15 @@ class StockEvidenceJobServiceImpleTest {
 	}
 
 	@Test
-	void atTheStartTimeTheStepsRunInOrderAsTheAngelOneOwnerAndTheNoteIsKept() {
+	void atTheStartTimeTheEvidenceStepsRunAsTheAngelOneOwnerWithoutFetchingPricesAndTheNoteIsKept() {
 		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
 
-		InOrder order = inOrder(broker, evidence);
-		order.verify(broker).priceHistoryStartAs(OWNER);
-		order.verify(evidence).collectAs(OWNER);
+		verify(evidence).collectAs(OWNER);
+		verify(broker, never()).priceHistoryStartAs(any());
 		verify(usage).runJob(eq("stock-evidence"), any());
 		verify(nexusCache).tryLock(eq("wealth:evidence-job:2026-12-01"), eq(Duration.ofHours(20)));
 		assertNotNull(settings.lastRunAt());
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
 	}
 
 	@Test
@@ -157,7 +156,7 @@ class StockEvidenceJobServiceImpleTest {
 		InOrder order = inOrder(evidence, advisor);
 		order.verify(evidence).collectAs(OWNER);
 		order.verify(advisor).evaluatePredictions();
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 4.", settings.lastNote());
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 4.", settings.lastNote());
 	}
 
 	@Test
@@ -166,7 +165,7 @@ class StockEvidenceJobServiceImpleTest {
 
 		at("2026-12-01T17:00:00").runDue(KEY);
 
-		assertEquals("Price history: 2 stocks: 40 daily closes stored. Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
 	}
 
 	@Test
@@ -179,42 +178,25 @@ class StockEvidenceJobServiceImpleTest {
 	}
 
 	@Test
-	void eachStepWaitsForItsBackgroundWorkBeforeTheNextOneStarts() {
-		when(broker.priceHistoryStartAs(OWNER)).thenReturn(running());
-		when(broker.priceHistoryProgress()).thenReturn(running(), running(), done("1 stock: 5 daily closes stored"));
+	void theEvidenceStepWaitsForItsBackgroundWork() {
 		when(evidence.collectAs(OWNER)).thenReturn(runningEvidence());
 		when(evidence.progress()).thenReturn(runningEvidence(), finished("1 stock: 1 statements stored"));
 
 		at("2026-12-01T17:00:00").runDue(KEY);
 
-		verify(broker, times(3)).priceHistoryProgress();
 		verify(evidence, times(2)).progress();
-		InOrder order = inOrder(broker, evidence);
-		order.verify(broker, times(3)).priceHistoryProgress();
-		order.verify(evidence).collectAs(OWNER);
-		assertEquals("Price history: 1 stock: 5 daily closes stored. Evidence: 1 stock: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Evidence: 1 stock: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
 	}
 
 	@Test
 	void aStepThatRunsPastTheWaitLimitIsReportedAndTheNextStepStillRuns() {
-		when(broker.priceHistoryStartAs(OWNER)).thenReturn(running());
-		when(broker.priceHistoryProgress()).thenReturn(running());
+		when(evidence.collectAs(OWNER)).thenReturn(runningEvidence());
+		when(evidence.progress()).thenReturn(runningEvidence());
 
 		at("2026-12-01T17:00:00", 1L, 3L).runDue(KEY);
 
-		verify(evidence).collectAs(OWNER);
-		assertTrue(settings.lastNote().startsWith("Price history: still running after the wait."), settings.lastNote());
-	}
-
-	@Test
-	void aPriceHistoryThatCannotStartDoesNotStopTheEvidenceCollection() {
-		when(broker.priceHistoryStartAs(OWNER)).thenThrow(new KarthiException(BaseError.CREDENTIALS_INCOMPLETE));
-
-		at("2026-12-01T17:00:00").runDue(KEY);
-
-		verify(evidence).collectAs(OWNER);
-		assertTrue(settings.lastNote().startsWith("Price history: Not started (" + BaseError.CREDENTIALS_INCOMPLETE + ")."), settings.lastNote());
-		assertTrue(settings.lastNote().contains("Evidence: 2 stocks: 1 statements stored."), settings.lastNote());
+		verify(advisor).evaluatePredictions();
+		assertTrue(settings.lastNote().startsWith("Evidence: still running after the wait."), settings.lastNote());
 	}
 
 	@Test
@@ -274,8 +256,7 @@ class StockEvidenceJobServiceImpleTest {
 
 		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
 
-		InOrder order = inOrder(broker, evidence, advisor);
-		order.verify(broker).priceHistoryStartAs(OWNER);
+		InOrder order = inOrder(evidence, advisor);
 		order.verify(evidence).collectAs(OWNER);
 		order.verify(advisor).researchHeldStocks();
 		order.verify(advisor).evaluatePredictions();

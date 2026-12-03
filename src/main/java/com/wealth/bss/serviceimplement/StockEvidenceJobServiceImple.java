@@ -162,7 +162,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.newStocks | " + note);
 	}
 
-	// The steps, in order, on the job's own thread. Each step is on its own: a price history that cannot start (no login) does not stop the evidence collection.
+	// The steps, in order, on the job's own thread: evidence, news, prediction judging. Prices are not fetched here; the Angel One fetch job already stores them. Each step is on its own.
 	private void runOnce() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob");
 		String note;
@@ -173,10 +173,9 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			} else {
 				String[] result = new String[1];
 				usage.runJob(WealthServiceConstants.USAGE_JOB_EVIDENCE, (BooleanSupplier) () -> {
-					String history = historyStep(owner);
 					String collected = collectStep(owner);
-					result[0] = "Price history: " + history + " Evidence: " + collected + " News: " + newsStep();
-					return !history.startsWith("Not started") && !collected.startsWith("Not started");
+					result[0] = "Evidence: " + collected + " News: " + newsStep();
+					return !collected.startsWith("Not started");
 				});
 				note = (result[0] == null ? "The run did not finish." : result[0]) + " " + evaluateStep();
 			}
