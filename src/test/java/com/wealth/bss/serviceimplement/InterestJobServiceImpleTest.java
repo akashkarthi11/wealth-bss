@@ -28,6 +28,7 @@ import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfInterestAccrualService;
 import com.wealth.bss.serviceinterface.IfInterestAccrualService.Outcome;
+import com.wealth.bss.serviceinterface.IfInterestRateService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 
@@ -136,5 +137,39 @@ class InterestJobServiceImpleTest {
 		when(accrual.accrue(ONE)).thenReturn(List.of(new Outcome("a", "failed", 0, 0, 0, BigDecimal.ZERO)));
 		job("02:00", KEY).runDue(KEY);
 		assertEquals(false, result[0]);
+	}
+
+	@Test
+	void theBankRatesAreBroughtUpToDateBeforeTheInterestIsWorkedOutAndTheNoteSaysWhatChanged() {
+		IfInterestRateService rates = mock(IfInterestRateService.class);
+		when(rates.refresh()).thenReturn("Bank rates: 2 pages read, 1 changed, 1 account set up, 0 account rates updated.");
+		InterestJobSettings settings = new InterestJobSettings();
+		InterestJobServiceImple job = job("02:00", KEY, settings);
+		job.setRates(rates);
+
+		assertEquals(1, job.runDue(KEY));
+
+		org.mockito.InOrder order = org.mockito.Mockito.inOrder(rates, accrual);
+		order.verify(rates).refresh();
+		order.verify(accrual).userIds();
+		order.verify(accrual).accrue(ONE);
+		assertEquals("2 users, 2 rows written. Bank rates: 2 pages read, 1 changed, 1 account set up, 0 account rates updated.", settings.lastNote());
+		assertEquals(true, result[0]);
+	}
+
+	@Test
+	void aBankRateStepThatStopsNeverStopsTheInterest() {
+		IfInterestRateService rates = mock(IfInterestRateService.class);
+		when(rates.refresh()).thenThrow(new IllegalStateException("the table is missing"));
+		InterestJobSettings settings = new InterestJobSettings();
+		InterestJobServiceImple job = job("02:00", KEY, settings);
+		job.setRates(rates);
+
+		assertEquals(1, job.runDue(KEY));
+
+		verify(accrual).accrue(ONE);
+		verify(accrual).accrue(TWO);
+		assertEquals("2 users, 2 rows written. Bank rates: the check stopped before it finished.", settings.lastNote());
+		assertEquals(true, result[0], "the interest itself ran clean");
 	}
 }

@@ -94,11 +94,33 @@ public class InterestJobServiceImple implements IfInterestJobService {
 		this.mutualFunds = mutualFunds;
 	}
 
+	// The nightly run first brings the bank rates up to date (and sets up or moves the accounts that follow them), so the interest is worked out at the rate of the day. Set by Spring after
+	// construction; a failure there never stops the interest.
+	private com.wealth.bss.serviceinterface.IfInterestRateService rates;
+
+	@Autowired(required = false)
+	public void setRates(com.wealth.bss.serviceinterface.IfInterestRateService rates) {
+		this.rates = rates;
+	}
+
+	private String rateStep() {
+		if (rates == null) {
+			return "";
+		}
+		try {
+			return " " + rates.refresh();
+		} catch (RuntimeException e) {
+			LOGGER.warn("The bank rate step stopped (" + e.getClass().getSimpleName() + ")");
+			return " Bank rates: the check stopped before it finished.";
+		}
+	}
+
 	// Every user with interest set up, one after the other. A user that fails does not stop the others; the run is then recorded as partly failed.
 	private void runOnce() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "interestJob");
 		usage.runJob(WealthServiceConstants.USAGE_JOB_INTEREST, (BooleanSupplier) () -> {
 			boolean clean = true;
+			String rateNote = rateStep();
 			List<String> users = accrual.userIds();
 			int rows = 0;
 			for (String userId : users) {
@@ -116,7 +138,7 @@ public class InterestJobServiceImple implements IfInterestJobService {
 				}
 			}
 			LOGGER.info(WealthServiceConstants.EXITING + "interestJob | users=" + users.size() + " rowsWritten=" + rows);
-			settings.finished(Instant.now(clock), users.size() + " users, " + rows + " rows written" + (clean ? "." : "; some accounts failed."));
+			settings.finished(Instant.now(clock), users.size() + " users, " + rows + " rows written" + (clean ? "." : "; some accounts failed.") + rateNote);
 			return clean;
 		});
 		if (mutualFunds != null) {

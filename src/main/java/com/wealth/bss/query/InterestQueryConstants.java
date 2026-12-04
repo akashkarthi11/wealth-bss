@@ -118,12 +118,13 @@ public final class InterestQueryConstants {
 	public static final String INSERT_PRODUCT = "INSERT INTO " + PRODUCTS + " (PRODUCT_KEY, PROVIDER, USER_ID, CREDIT_FREQUENCY) VALUES (?, ?, CAST(? AS UUID), ?) ON CONFLICT (PRODUCT_KEY) DO UPDATE SET "
 			+ "CREDIT_FREQUENCY = EXCLUDED.CREDIT_FREQUENCY WHERE " + PRODUCTS + ".USER_ID = CAST(? AS UUID) RETURNING ID";
 
+	// A rate period of a product. Its source (the owner, or the bank's published rate with the page it came from) and the evidence are parameters: after the start day, then recorded by, the note, the evidence.
 	public static final String INSERT_FIRST_RATE = "INSERT INTO " + RATES + " (PROVIDER, PRODUCT_KEY, PRODUCT_ID, ANNUAL_RATE, EFFECTIVE_FROM, SOURCE_URL, RECORDED_BY, NOTES, EVIDENCE) "
-			+ "SELECT CAST(? AS TEXT), CAST(? AS TEXT), P.ID, CAST(? AS NUMERIC), CAST(? AS DATE), 'owner-entered', CAST(? AS TEXT), CAST(? AS TEXT), 'Entered by the account owner' FROM " + PRODUCTS + " P WHERE P.PRODUCT_KEY = ? AND P.USER_ID = CAST(? AS UUID) "
+			+ "SELECT CAST(? AS TEXT), CAST(? AS TEXT), P.ID, CAST(? AS NUMERIC), CAST(? AS DATE), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT) FROM " + PRODUCTS + " P WHERE P.PRODUCT_KEY = ? AND P.USER_ID = CAST(? AS UUID) "
 			+ "AND NOT EXISTS (SELECT 1 FROM " + RATES + " R WHERE R.PRODUCT_KEY = ?) RETURNING ID";
 
 	public static final String INSERT_RATE_CHANGE = "INSERT INTO " + RATES + " (PROVIDER, PRODUCT_KEY, PRODUCT_ID, ANNUAL_RATE, EFFECTIVE_FROM, SOURCE_URL, RECORDED_BY, NOTES, EVIDENCE) "
-			+ "VALUES (?, ?, CAST(? AS UUID), ?, CAST(? AS DATE), 'owner-entered', ?, ?, 'Entered by the account owner') RETURNING ID";
+			+ "VALUES (?, ?, CAST(? AS UUID), ?, CAST(? AS DATE), ?, ?, ?, ?) RETURNING ID";
 
 	// The previous open period ends the day before the new one starts; the past is never rewritten.
 	public static final String CLOSE_RATE = "UPDATE " + RATES + " SET EFFECTIVE_TO = CAST(? AS DATE) - 1, NOTES = NOTES || ? WHERE ID = CAST(? AS UUID) RETURNING ID";
@@ -140,4 +141,24 @@ public final class InterestQueryConstants {
 
 	public static final String UPDATE_ACCOUNT_DEPOSIT = "UPDATE " + ACCOUNTS + " SET FD_PRINCIPAL = ?, FD_BOOKED_ON = CAST(? AS DATE), FD_MATURITY_ON = CAST(? AS DATE), FD_PAYOUT = ?, FD_COMPOUNDING = ?, UPDATED_AT = NOW() "
 			+ "WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID) RETURNING ID";
+
+	// ---- the savings rate each bank publishes (wealth_bank_rates) ----
+	private static final String BANK_RATES = "WEALTH_BANK_RATES";
+
+	// Every open period (no end date), a bank's slabs from the lowest balance up.
+	public static final String FIND_OPEN_BANK_RATES = "SELECT CAST(ID AS TEXT) AS ID, BANK_NAME, BALANCE_FROM, BALANCE_TO, ANNUAL_RATE, CREDIT_FREQUENCY, TO_CHAR(EFFECTIVE_FROM, " + DAY + ") AS EFFECTIVE_FROM, "
+			+ "SOURCE_KIND, SOURCE_URL, EVIDENCE FROM " + BANK_RATES + " WHERE ACCOUNT_TYPE = 'savings' AND EFFECTIVE_TO IS NULL ORDER BY LOWER(BANK_NAME), BALANCE_FROM";
+	// A rate read from a bank's own page, one slab for every balance. Parameters: bank, rate, how often it is paid, the day it applies from, the page, the words read.
+	public static final String INSERT_BANK_RATE = "INSERT INTO " + BANK_RATES + " (BANK_NAME, ACCOUNT_TYPE, BALANCE_FROM, BALANCE_TO, ANNUAL_RATE, CREDIT_FREQUENCY, EFFECTIVE_FROM, SOURCE_KIND, SOURCE_URL, EVIDENCE) "
+			+ "VALUES (?, 'savings', 0, NULL, ?, ?, CAST(? AS DATE), 'bank_page', ?, ?) ON CONFLICT DO NOTHING";
+	// The open period ends the day before the new one starts; the past is never rewritten.
+	public static final String CLOSE_BANK_RATE = "UPDATE " + BANK_RATES + " SET EFFECTIVE_TO = CAST(? AS DATE) - 1, UPDT_DT = NOW() WHERE ID = CAST(? AS UUID) AND EFFECTIVE_TO IS NULL";
+	// The page was read again and says the same.
+	public static final String TOUCH_BANK_RATE = "UPDATE " + BANK_RATES + " SET CHECKED_AT = NOW(), UPDT_DT = NOW() WHERE ID = CAST(? AS UUID)";
+
+	// Every active savings account with its latest balance and, when it is set up for interest, its product (own: the user's own product, whose rate may be changed).
+	public static final String FIND_SAVINGS_FOR_RATES = "SELECT CAST(A.ID AS TEXT) AS ACCOUNT_ID, CAST(A.USER_ID AS TEXT) AS USER_ID, A.BANK_NAME, "
+			+ "(SELECT B.BALANCE FROM WEALTH_V_LATEST_BALANCES B WHERE B.ACCOUNT_ID = A.ID) AS BALANCE, (L.ACCOUNT_ID IS NOT NULL) AS LINKED, P.PRODUCT_KEY, CAST(P.ID AS TEXT) AS PRODUCT_ID, "
+			+ "COALESCE(P.USER_ID = A.USER_ID, FALSE) AS OWN_PRODUCT FROM " + ACCOUNTS + " A LEFT JOIN " + LINKS + " L ON L.ACCOUNT_ID = A.ID LEFT JOIN " + PRODUCTS + " P ON P.ID = L.PRODUCT_ID "
+			+ "WHERE A.STATUS = 'active' AND A.SUBTYPE_CODE = 'savings' ORDER BY A.USER_ID, A.BANK_NAME, A.ACCOUNT_NAME";
 }

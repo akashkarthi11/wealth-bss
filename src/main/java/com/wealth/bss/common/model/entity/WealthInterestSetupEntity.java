@@ -28,6 +28,8 @@ public class WealthInterestSetupEntity extends GenericEntity {
 	private String openRateId;
 	private String closeNote;
 	private boolean ownProduct;
+	// where the rate comes from when it is not the owner's own entry: the page of the bank's published rate (rateEvidence is then the words read there)
+	private String rateSource;
 	private String rateEvidence;
 	private BigDecimal fdPrincipal;
 	private String fdBookedOn;

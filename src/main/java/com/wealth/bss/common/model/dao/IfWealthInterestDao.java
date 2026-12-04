@@ -6,11 +6,13 @@ import java.util.List;
 
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthBankRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestDayEntity;
 import com.wealth.bss.common.model.entity.WealthInterestHistoryEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLedgerEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
 import com.wealth.bss.common.model.entity.WealthInterestMonthEntity;
+import com.wealth.bss.common.model.entity.WealthInterestRateAccountEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
 
@@ -77,4 +79,22 @@ public interface IfWealthInterestDao {
 
 	// A change to an existing link: how it is paid, the product's frequency when it is the user's own, a new rate period (closing the open one), and the deposit terms.
 	void updateSource(WealthInterestSetupEntity setup);
+
+	// A new rate period of the user's own product, closing the open one (setup.openRateId) the day before; the link is left as it is. All or nothing.
+	void changeRate(WealthInterestSetupEntity setup);
+
+	// ---- the savings rate each bank publishes (wealth_bank_rates) ----
+
+	// Every open period, a bank's slabs from the lowest balance up.
+	List<WealthBankRateEntity> findOpenBankRates();
+
+	// A rate read from a bank's page (bankName, annualRate, creditFrequency, effectiveFrom, sourceUrl, evidence), one slab for every balance. The open period (openId, null when the bank
+	// has none) ends the day before. All or nothing.
+	void saveBankRate(String openId, WealthBankRateEntity rate);
+
+	// The page was read again and says the same: the time it was checked moves on.
+	void touchBankRate(String id);
+
+	// Every active savings account of every user, with its latest balance and its interest set-up when it has one.
+	List<WealthInterestRateAccountEntity> findSavingsForRates();
 }

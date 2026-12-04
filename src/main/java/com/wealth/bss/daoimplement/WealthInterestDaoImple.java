@@ -12,11 +12,13 @@ import org.springframework.transaction.annotation.Transactional;
 import com.wealth.bss.common.model.dao.IfWealthInterestDao;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
+import com.wealth.bss.common.model.entity.WealthBankRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestDayEntity;
 import com.wealth.bss.common.model.entity.WealthInterestHistoryEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLedgerEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
 import com.wealth.bss.common.model.entity.WealthInterestMonthEntity;
+import com.wealth.bss.common.model.entity.WealthInterestRateAccountEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -30,6 +32,9 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 
 	private static final String OWN_RATE_NOTE = "Rate entered by the account owner on the Interest page";
 	private static final String OWN_FD_RATE_NOTE = "FD rate entered by the account owner on the Interest page";
+	private static final String OWNER_SOURCE = "owner-entered";
+	private static final String OWNER_EVIDENCE = "Entered by the account owner";
+	private static final String BANK_RATE_NOTE = "Rate taken from the rate the bank publishes (wealth_bank_rates)";
 
 	public WealthInterestDaoImple(JdbcTemplate jdbcTemplate) {
 		super(jdbcTemplate);
@@ -184,7 +189,8 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 			return false;
 		}
 		String note = s.getFdPayout() != null ? OWN_FD_RATE_NOTE : OWN_RATE_NOTE;
-		jdbcTemplate.queryForList(InterestQueryConstants.INSERT_FIRST_RATE, String.class, s.getBankName(), s.getProductKey(), s.getAnnualRate(), s.getRateFrom(), s.getActor(), note, s.getProductKey(),
+		jdbcTemplate.queryForList(InterestQueryConstants.INSERT_FIRST_RATE, String.class, s.getBankName(), s.getProductKey(), s.getAnnualRate(), s.getRateFrom(), source(s), s.getActor(), note(s, note), evidence(s),
+				s.getProductKey(),
 				s.getUserId(), s.getProductKey());
 		jdbcTemplate.queryForList(InterestQueryConstants.INSERT_LINK, String.class, s.getAccountId(), s.getCreditFrequency(), s.getCreditAnchor(), s.getBalanceMaxAgeDays(), s.isPaused(), s.getRecordMode(),
 				s.getPayoutAccountId(), s.getProductKey(), s.getUserId());
@@ -204,7 +210,8 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 		}
 		if (s.getAnnualRate() != null) {
 			String note = s.getFdPayout() != null ? OWN_FD_RATE_NOTE : OWN_RATE_NOTE;
-			jdbcTemplate.queryForList(InterestQueryConstants.INSERT_RATE_CHANGE, String.class, s.getBankName(), s.getProductKey(), s.getProductId(), s.getAnnualRate(), s.getRateFrom(), s.getActor(), note);
+			jdbcTemplate.queryForList(InterestQueryConstants.INSERT_RATE_CHANGE, String.class, s.getBankName(), s.getProductKey(), s.getProductId(), s.getAnnualRate(), s.getRateFrom(), source(s), s.getActor(),
+					note(s, note), evidence(s));
 			if (s.getOpenRateId() != null) {
 				jdbcTemplate.queryForList(InterestQueryConstants.CLOSE_RATE, String.class, s.getRateFrom(), s.getCloseNote(), s.getOpenRateId());
 			}
@@ -216,5 +223,56 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 			jdbcTemplate.queryForList(InterestQueryConstants.UPDATE_ACCOUNT_DEPOSIT, String.class, s.getFdPrincipal(), s.getFdBookedOn(), s.getFdMaturityOn(), s.getFdPayout(), s.getFdCompounding(),
 					s.getAccountId(), s.getUserId());
 		}
+	}
+
+	// A rate the owner typed has the fixed source and evidence; one taken from the bank's published rate carries the page and the words read there.
+	private static String source(WealthInterestSetupEntity s) {
+		return s.getRateSource() == null || s.getRateSource().isBlank() ? OWNER_SOURCE : s.getRateSource();
+	}
+
+	private static String evidence(WealthInterestSetupEntity s) {
+		return s.getRateSource() == null || s.getRateSource().isBlank() ? OWNER_EVIDENCE : s.getRateEvidence() == null ? "" : s.getRateEvidence();
+	}
+
+	private static String note(WealthInterestSetupEntity s, String ownNote) {
+		return s.getRateSource() == null || s.getRateSource().isBlank() ? ownNote : BANK_RATE_NOTE;
+	}
+
+	@Override
+	@Transactional
+	public void changeRate(WealthInterestSetupEntity s) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "changeRate");
+		setActor(s);
+		jdbcTemplate.queryForList(InterestQueryConstants.INSERT_RATE_CHANGE, String.class, s.getBankName(), s.getProductKey(), s.getProductId(), s.getAnnualRate(), s.getRateFrom(), source(s), s.getActor(),
+				note(s, OWN_RATE_NOTE), evidence(s));
+		if (s.getOpenRateId() != null) {
+			jdbcTemplate.queryForList(InterestQueryConstants.CLOSE_RATE, String.class, s.getRateFrom(), s.getCloseNote(), s.getOpenRateId());
+		}
+	}
+
+	@Override
+	public List<WealthBankRateEntity> findOpenBankRates() {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_OPEN_BANK_RATES, new BeanPropertyRowMapper<>(WealthBankRateEntity.class));
+	}
+
+	@Override
+	@Transactional
+	public void saveBankRate(String openId, WealthBankRateEntity rate) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "saveBankRate");
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		if (openId != null) {
+			jdbcTemplate.update(InterestQueryConstants.CLOSE_BANK_RATE, rate.getEffectiveFrom(), openId);
+		}
+		jdbcTemplate.update(InterestQueryConstants.INSERT_BANK_RATE, rate.getBankName(), rate.getAnnualRate(), rate.getCreditFrequency(), rate.getEffectiveFrom(), rate.getSourceUrl(), rate.getEvidence());
+	}
+
+	@Override
+	public void touchBankRate(String id) {
+		jdbcTemplate.update(InterestQueryConstants.TOUCH_BANK_RATE, id);
+	}
+
+	@Override
+	public List<WealthInterestRateAccountEntity> findSavingsForRates() {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_SAVINGS_FOR_RATES, new BeanPropertyRowMapper<>(WealthInterestRateAccountEntity.class));
 	}
 }
