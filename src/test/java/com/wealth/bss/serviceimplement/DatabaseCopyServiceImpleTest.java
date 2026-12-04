@@ -78,7 +78,7 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
-	void theAgentRowsAreUpsertedByIdAndOnlyWhenTheStandbysCopyIsNewer() {
+	void theAgentRowsAreUpsertedByIdWhenTheMainHasNoChangeTimeOrTheStandbysCopyIsNewer() {
 		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
 		columns.put("id", "uuid");
 		columns.put("status", "text");
@@ -86,7 +86,7 @@ class DatabaseCopyServiceImpleTest {
 		String[] table = { "wealth_stock_advisor_runs", "created_at", "updated_at" };
 
 		assertEquals("INSERT INTO \"wealth_stock_advisor_runs\" (\"id\", \"status\", \"updated_at\") VALUES (?::uuid, ?::text, ?::timestamp with time zone) ON CONFLICT (id) DO UPDATE SET "
-				+ "\"status\" = EXCLUDED.\"status\", \"updated_at\" = EXCLUDED.\"updated_at\" WHERE \"wealth_stock_advisor_runs\".\"updated_at\" < EXCLUDED.\"updated_at\"",
+				+ "\"status\" = EXCLUDED.\"status\", \"updated_at\" = EXCLUDED.\"updated_at\" WHERE \"wealth_stock_advisor_runs\".\"updated_at\" IS NULL OR \"wealth_stock_advisor_runs\".\"updated_at\" < EXCLUDED.\"updated_at\"",
 				DatabaseCopyServiceImple.upsertSql(table, columns));
 		assertEquals("SELECT \"id\"::text, \"status\"::text, \"updated_at\"::text FROM \"wealth_stock_advisor_runs\" WHERE \"created_at\" > now() - make_interval(mins => ?) OR \"updated_at\" > now() - make_interval(mins => ?)",
 				DatabaseCopyServiceImple.pullSelect(table, java.util.List.copyOf(columns.keySet())));

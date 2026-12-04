@@ -183,13 +183,13 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				+ " WHERE " + quote(table[1]) + " > now() - make_interval(mins => ?) OR " + quote(table[2]) + " > now() - make_interval(mins => ?)";
 	}
 
-	// Insert by id; an existing row is replaced only when the standby's copy was changed later.
+	// Insert by id; an existing row is replaced only when it has no change time or the standby's copy was changed later.
 	static String upsertSql(String[] table, Map<String, String> columns) {
 		List<String> names = new ArrayList<>(columns.keySet());
 		return "INSERT INTO " + quote(table[0]) + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
 				+ String.join(", ", names.stream().map(c -> "?::" + columns.get(c)).toList()) + ") ON CONFLICT (id) DO UPDATE SET "
 				+ String.join(", ", names.stream().filter(c -> !c.equals("id")).map(c -> quote(c) + " = EXCLUDED." + quote(c)).toList())
-				+ " WHERE " + quote(table[0]) + "." + quote(table[2]) + " < EXCLUDED." + quote(table[2]);
+				+ " WHERE " + quote(table[0]) + "." + quote(table[2]) + " IS NULL OR " + quote(table[0]) + "." + quote(table[2]) + " < EXCLUDED." + quote(table[2]);
 	}
 
 	private void requireServiceKey(String presentedKey) {
