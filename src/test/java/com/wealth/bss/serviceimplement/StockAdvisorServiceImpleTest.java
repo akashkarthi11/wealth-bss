@@ -42,6 +42,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorRequestDto;
 import com.wealth.common.model.dto.advisor.AdvisorRunDto;
+import com.wealth.common.model.dto.advisor.AdvisorStockDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 class StockAdvisorServiceImpleTest {
@@ -125,6 +126,32 @@ class StockAdvisorServiceImpleTest {
 		assertEquals(27, on.getStocks().get(0).getTotalSteps());
 		assertNull(on.getStocks().get(1).getStatus());
 		assertEquals(0, on.getStocks().get(1).getStep());
+	}
+
+	@Test
+	void theListCarriesTheCiosConfidenceBiggestRiskAndEvidenceTagsOnceTheReportHasThem() {
+		WealthAdvisorStockEntity withReport = row("BEL", RUN, "completed", 27, "DATA REQUIRED");
+		withReport.setConfidence(new java.math.BigDecimal("42.00"));
+		withReport.setBiggestRisk("Segment-level financial breakdown needed.");
+		withReport.setEvidenceGate("{\"required_evidence_types\":[\"financial_statement\",\"technical_indicator\"],"
+				+ "\"verified_evidence_types\":[\"technical_indicator\"],\"missing_evidence_types\":[\"financial_statement\"],\"action_gate\":\"DATA_REQUIRED\"}");
+		WealthAdvisorStockEntity withoutReport = row("HAL", null, null, null, null);
+		when(advisor.findStocks()).thenReturn(List.of(withReport, withoutReport));
+
+		agentOn();
+		List<AdvisorStockDto> stocks = service.list().getStocks();
+
+		AdvisorStockDto bel = stocks.get(0);
+		assertEquals(42, bel.getConfidence());
+		assertEquals("Segment-level financial breakdown needed.", bel.getBiggestRisk());
+		assertEquals(2, bel.getEvidenceTags().size());
+		assertTrue(bel.getEvidenceTags().stream().anyMatch(tag -> "technical_indicator".equals(tag.getLabel()) && tag.isPresent()));
+		assertTrue(bel.getEvidenceTags().stream().anyMatch(tag -> "financial_statement".equals(tag.getLabel()) && !tag.isPresent()));
+
+		AdvisorStockDto hal = stocks.get(1);
+		assertNull(hal.getConfidence());
+		assertNull(hal.getBiggestRisk());
+		assertNull(hal.getEvidenceTags());
 	}
 
 	@Test

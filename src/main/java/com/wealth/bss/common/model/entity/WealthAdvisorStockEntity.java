@@ -23,6 +23,10 @@ public class WealthAdvisorStockEntity extends GenericEntity {
 	private String lastError;
 	private String decision;
 	private String summary;
+	private java.math.BigDecimal confidence;
+	private String biggestRisk;
+	// the CIO's evidence_gate object as saved, raw JSON text (required/verified/missing evidence types); null until parsed into tags by the service.
+	private String evidenceGate;
 
 	@Override
 	public String tableName() {

@@ -37,6 +37,7 @@ import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.advisor.AdvisorEvidenceTagDto;
 import com.wealth.common.model.dto.advisor.AdvisorListDto;
 import com.wealth.common.model.dto.advisor.AdvisorMessageDto;
 import com.wealth.common.model.dto.advisor.AdvisorPredictionDto;
@@ -526,6 +527,9 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		dto.setSummary(row.getSummary());
 		dto.setLastError(row.getLastError());
 		dto.setRunning(row.getRunId() != null && driving.contains(row.getRunId()) || waiting.contains(row.getSymbol()));
+		dto.setConfidence(row.getConfidence() == null ? null : row.getConfidence().setScale(0, RoundingMode.HALF_UP).intValue());
+		dto.setBiggestRisk(row.getBiggestRisk());
+		dto.setEvidenceTags(evidenceTags(row.getEvidenceGate()));
 		return dto;
 	}
 
@@ -541,8 +545,40 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			dto.setDecision(row.getDecision());
 			dto.setSummary(row.getSummary());
 			dto.setLastError(row.getLastError());
+			dto.setConfidence(row.getConfidence() == null ? null : row.getConfidence().setScale(0, RoundingMode.HALF_UP).intValue());
+			dto.setBiggestRisk(row.getBiggestRisk());
+			dto.setEvidenceTags(evidenceTags(row.getEvidenceGate()));
 		}
 		return dto;
+	}
+
+	// The CIO's evidence_gate, saved as JSON ({required_evidence_types, verified_evidence_types, missing_evidence_types, action_gate}), turned into one tag per required
+	// evidence type: present when it was verified and used in the debate, missing when the CIO flagged it as required but not yet verified. Null until a report with this field exists.
+	private static List<AdvisorEvidenceTagDto> evidenceTags(String evidenceGateJson) {
+		if (evidenceGateJson == null || evidenceGateJson.isBlank() || "null".equals(evidenceGateJson)) {
+			return null;
+		}
+		try {
+			JsonNode gate = MAPPER.readTree(evidenceGateJson);
+			JsonNode required = gate.path("required_evidence_types");
+			if (!required.isArray() || required.isEmpty()) {
+				return null;
+			}
+			Set<String> missing = new java.util.HashSet<>();
+			for (JsonNode node : gate.path("missing_evidence_types")) {
+				missing.add(node.asText());
+			}
+			List<AdvisorEvidenceTagDto> tags = new ArrayList<>();
+			for (JsonNode node : required) {
+				AdvisorEvidenceTagDto tag = new AdvisorEvidenceTagDto();
+				tag.setLabel(node.asText());
+				tag.setPresent(!missing.contains(node.asText()));
+				tags.add(tag);
+			}
+			return tags;
+		} catch (Exception e) {
+			return null;
+		}
 	}
 
 	// The saved content is the whole answer of the agent as JSON text; the readable part is its "message".
