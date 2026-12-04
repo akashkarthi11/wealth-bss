@@ -180,6 +180,13 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				result.setRepeated(result.getRepeated() + 1);
 				continue;
 			}
+			// A payee the user has categorised before keeps that category (payee memory); an import default is replaced, a category the source chose is kept.
+			if ((blank(line.getCategory()) || WealthServiceConstants.IMPORT_CATEGORIES.contains(line.getCategory())) && !blank(line.getDescription())) {
+				String learned = transactionDao.findLearnedCategory(userId, line.getDescription().trim());
+				if (!blank(learned)) {
+					line.setCategory(learned);
+				}
+			}
 			String direction = line.isDebit() ? WealthServiceConstants.DIRECTION_DEBIT : WealthServiceConstants.DIRECTION_CREDIT;
 			BigDecimal amount = line.getAmount().setScale(2, RoundingMode.HALF_UP);
 			Timestamp at = timeOf(line.getOccurredAt());

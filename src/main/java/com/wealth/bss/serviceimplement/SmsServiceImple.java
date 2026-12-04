@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -20,15 +22,18 @@ import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
+import com.wealth.bss.common.model.dao.IfWealthBillDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
+import com.wealth.bss.common.model.entity.WealthSubscriptionEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BankAlertParser;
 import com.wealth.bss.config.SmsAlertParser;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBankImportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfSmsService;
@@ -65,22 +70,26 @@ public class SmsServiceImple implements IfSmsService {
 	private final IfWealthAccountDao accountDao;
 	private final IfWealthBankSenderDao senderDao;
 	private final IfBankImportService importService;
+	private final IfWealthBillDao billDao;
+	private final IfNexusReadService nexusReadService;
 	private final IfRequestContextService requestContextService;
 	private final LoginRateLimiter rateLimiter;
 	private final Clock clock;
 
 	@Autowired
-	public SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService,
-			IfRequestContextService requestContextService, LoginRateLimiter rateLimiter) {
-		this(deviceDao, accountDao, senderDao, importService, requestContextService, rateLimiter, Clock.system(ZONE));
+	public SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService, IfWealthBillDao billDao,
+			IfNexusReadService nexusReadService, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter) {
+		this(deviceDao, accountDao, senderDao, importService, billDao, nexusReadService, requestContextService, rateLimiter, Clock.system(ZONE));
 	}
 
-	SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService,
-			IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, Clock clock) {
+	SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService, IfWealthBillDao billDao,
+			IfNexusReadService nexusReadService, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, Clock clock) {
 		this.deviceDao = deviceDao;
 		this.accountDao = accountDao;
 		this.senderDao = senderDao;
 		this.importService = importService;
+		this.billDao = billDao;
+		this.nexusReadService = nexusReadService;
 		this.requestContextService = requestContextService;
 		this.rateLimiter = rateLimiter;
 		this.clock = clock;
@@ -150,14 +159,24 @@ public class SmsServiceImple implements IfSmsService {
 		List<BankLineDto> lines = new ArrayList<>();
 		LocalDate today = LocalDate.now(clock);
 		List<WealthBankSenderEntity> known = senderDao.findUsable(device.getUserId());
+		boolean billsChanged = false;
 		for (SmsMessageDto message : messages) {
 			BankLineDto line = lineOf(message, today, known);
 			if (line == null) {
-				result.setSkipped(result.getSkipped() + 1);
+				if (noteDue(message, today, known, device.getUserId())) {
+					result.setBills(result.getBills() + 1);
+					billsChanged = true;
+				} else {
+					result.setSkipped(result.getSkipped() + 1);
+				}
 			} else {
 				placeOnCard(line, device.getUserId());
 				lines.add(line);
+				learnSender(message, known, device.getUserId());
 			}
+		}
+		if (billsChanged && nexusReadService != null) {
+			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, device.getUserId());
 		}
 		// The import reads the signed-in user from the request; this request has none, so the phone's owner is set for it.
 		RequestHeaderUtil.setUserId(device.getUserId());
@@ -435,6 +454,89 @@ public class SmsServiceImple implements IfSmsService {
 		line.setSure(alert.sure());
 		line.setSuspicious(LocalDate.parse(alert.date()).isAfter(today.plusDays(1)));
 		return line;
+	}
+
+	// A due notice (a card bill, an EMI, an autopay) from a bank sender goes to the Bills screen: a card bill sets the card's billed amount; an EMI or autopay is a monthly subscription whose
+	// amount and next date follow the latest notice. True when something was noted.
+	private boolean noteDue(SmsMessageDto message, LocalDate today, List<WealthBankSenderEntity> known, String userId) {
+		if (billDao == null || message == null || message.getSender() == null || message.getBody() == null || message.getBody().length() > WealthServiceConstants.SMS_BODY_MAX) {
+			return false;
+		}
+		String bank = sharedBankOf(message.getSender(), known);
+		if (bank == null) {
+			bank = SmsAlertParser.bankOf(message.getSender());
+		}
+		LocalDate received = message.getAt() <= 0 ? today : LocalDate.ofInstant(Instant.ofEpochMilli(message.getAt()), ZONE);
+		SmsAlertParser.Due due = SmsAlertParser.parseDue(bank, message.getBody(), received);
+		if (due == null) {
+			return false;
+		}
+		final String bankName = bank;
+		try {
+			PaginationDto owner = new PaginationDto();
+			owner.setUserId(userId);
+			List<WealthAccountEntity> accounts = accountDao.findByUser(owner).stream()
+					.filter(a -> WealthServiceConstants.ACCOUNT_ACTIVE.equals(a.getStatus()) && a.getBankName() != null && a.getBankName().trim().equalsIgnoreCase(bankName)).toList();
+			WealthAccountEntity placed = due.lastDigits().isEmpty() ? null
+					: accounts.stream().filter(a -> a.getMaskedIdentifier() != null && a.getMaskedIdentifier().replaceAll("\\D", "").endsWith(due.lastDigits())).findFirst().orElse(null);
+			if (SmsAlertParser.DUE_CARD.equals(due.kind())) {
+				List<WealthAccountEntity> cards = accounts.stream().filter(a -> WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(a.getSubtypeCode())).toList();
+				WealthAccountEntity card = placed != null && WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(placed.getSubtypeCode()) ? placed : cards.size() == 1 ? cards.get(0) : null;
+				if (card == null) {
+					LOGGER.info("due notice skipped | sender=" + message.getSender() + " | no single card of that bank");
+					return false;
+				}
+				WealthAccountEntity change = new WealthAccountEntity();
+				change.setUserId(userId);
+				change.setId(card.getId());
+				change.setCreditLimit(card.getCreditLimit());
+				change.setBilledAmount(due.amount().setScale(2, RoundingMode.HALF_UP));
+				change.setUnbilledAmount(card.getUnbilledAmount());
+				return accountDao.updateCard(change) != null;
+			}
+			String name = cut(due.what() + " (" + bankName + ")", WealthServiceConstants.BILL_NAME_MAX_LENGTH);
+			String key = WealthServiceConstants.SMS_BILL_KEY_PREFIX + name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+			WealthSubscriptionEntity entity = new WealthSubscriptionEntity();
+			entity.setUserId(userId);
+			entity.setProviderKey(key);
+			entity.setProviderName(name);
+			entity.setMandateKey(key);
+			entity.setAmount(due.amount().setScale(2, RoundingMode.HALF_UP));
+			entity.setFrequency(WealthServiceConstants.SMS_BILL_FREQUENCY);
+			entity.setSourceAccountId(placed == null ? null : placed.getId());
+			entity.setNextDueDate(due.dueDate());
+			WealthSubscriptionEntity existing = billDao.findSubscriptions(userId).stream().filter(s -> key.equals(s.getProviderKey())).findFirst().orElse(null);
+			if (existing == null) {
+				return billDao.insertSubscription(entity) != null;
+			}
+			entity.setId(existing.getId());
+			if (entity.getSourceAccountId() == null) {
+				entity.setSourceAccountId(existing.getSourceAccountId());
+			}
+			boolean changed = billDao.updateSubscription(entity);
+			if (changed && existing.getObligationId() != null && !due.dueDate().equals(existing.getNextDueDate())) {
+				billDao.skipWaitingBefore(userId, existing.getObligationId(), due.dueDate());
+			}
+			return changed;
+		} catch (RuntimeException e) {
+			LOGGER.warn("A due notice was not noted (" + e.getClass().getSimpleName() + ")");
+			return false;
+		}
+	}
+
+	// A sender name this user suggested and that now carries a readable bank transaction has proved itself: it is approved for everyone without waiting for the admin.
+	private void learnSender(SmsMessageDto message, List<WealthBankSenderEntity> known, String userId) {
+		String upper = message.getSender().toUpperCase(Locale.ROOT);
+		for (WealthBankSenderEntity row : known) {
+			if (WealthServiceConstants.SMS_SENDER_PENDING.equals(row.getStatus()) && row.getId() != null && row.getSenderName() != null && !row.getSenderName().isBlank()
+					&& upper.contains(row.getSenderName().trim().toUpperCase(Locale.ROOT))) {
+				if (senderDao.decide(row.getId(), WealthServiceConstants.SMS_SENDER_APPROVED, userId)) {
+					row.setStatus(WealthServiceConstants.SMS_SENDER_APPROVED);
+					LOGGER.info("sender learned | " + row.getSenderName() + " -> " + row.getBankName());
+				}
+				return;
+			}
+		}
 	}
 
 	// The bank of the first shared sender name (approved, or pending from this user) the sender id holds, or null: the bank name is the one on the user's accounts.

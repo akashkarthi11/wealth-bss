@@ -22,6 +22,87 @@ public final class SmsAlertParser {
 	public record Alert(String bank, String kind, BigDecimal amount, String lastDigits, String date, String party, boolean sure, BigDecimal balance) {
 	}
 
+	// A notice of money due later (a card bill, an EMI, an autopay): kind is card, emi or autopay; dueDate is the day it is due (YYYY-MM-DD); what names it for the Bills screen.
+	public record Due(String bank, String kind, BigDecimal amount, String lastDigits, String dueDate, String what) {
+	}
+
+	public static final String DUE_CARD = "card";
+	public static final String DUE_EMI = "emi";
+	public static final String DUE_AUTOPAY = "autopay";
+	private static final int DUE_AHEAD_DAYS = 60;
+	private static final Pattern DUE_NOTICE = Pattern.compile("\\b(?:total|min(?:imum)?|amount|amt|payment|emi|instal?lment)\\b.{0,30}\\bdue\\b|\\bdue (?:on|by|date)\\b|\\bwill be debited\\b|\\be-?mandate\\b|\\bauto-?pay\\b|\\bbill (?:is )?generated\\b|\\bstatement (?:is )?generated\\b",
+			Pattern.CASE_INSENSITIVE);
+	private static final Pattern DUE_TOTAL = Pattern.compile("\\b(?:total|bill|statement)\\b.{0,30}?(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", Pattern.CASE_INSENSITIVE);
+	private static final Pattern DUE_CARD_WORD = Pattern.compile("\\bcard\\b", Pattern.CASE_INSENSITIVE);
+	private static final Pattern DUE_EMI_WORD = Pattern.compile("\\bemi\\b|\\bloan\\b|\\binstal?lment\\b", Pattern.CASE_INSENSITIVE);
+	private static final Pattern OTP = Pattern.compile("\\botp\\b|one[- ]time|verification", Pattern.CASE_INSENSITIVE);
+
+	// Reads a due notice: null when the text is not one, has no amount, or names no day between the arrival day and sixty days on.
+	public static Due parseDue(String bank, String text, LocalDate received) {
+		if (bank == null || text == null || received == null) {
+			return null;
+		}
+		String body = text.replace('|', ' ').replaceAll("\\s+", " ").trim();
+		if (OTP.matcher(body).find() || !DUE_NOTICE.matcher(body).find()) {
+			return null;
+		}
+		Matcher total = DUE_TOTAL.matcher(body);
+		Matcher any = AMOUNT.matcher(body);
+		BigDecimal amount = total.find() ? money(total.group(1)) : any.find() ? money(any.group(1)) : null;
+		if (amount == null || amount.signum() <= 0) {
+			return null;
+		}
+		String due = dueDayIn(body, received);
+		if (due == null) {
+			return null;
+		}
+		Matcher digits = DIGITS.matcher(body);
+		String last = digits.find() ? digits.group(1) : "";
+		String kind = DUE_EMI_WORD.matcher(body).find() ? DUE_EMI : DUE_CARD_WORD.matcher(body).find() ? DUE_CARD : DUE_AUTOPAY;
+		String what;
+		if (DUE_EMI.equals(kind)) {
+			what = "EMI";
+		} else if (DUE_CARD.equals(kind)) {
+			what = "Credit card bill";
+		} else {
+			Matcher named = DUE_FOR.matcher(body);
+			what = named.find() ? named.group(1).trim() : "Autopay";
+		}
+		return new Due(bank, kind, amount, last, due, what);
+	}
+
+	// The first day in the text from the arrival day to sixty days on (a due date lies ahead, unlike a transaction's day).
+	private static String dueDayIn(String body, LocalDate received) {
+		Matcher first = DAY_FIRST.matcher(body);
+		while (first.find()) {
+			String day = ahead(first.group(3), first.group(2), first.group(1), received);
+			if (day != null) {
+				return day;
+			}
+		}
+		Matcher name = DAY_MONTH_NAME.matcher(body);
+		while (name.find()) {
+			try {
+				LocalDate date = LocalDate.parse(Integer.parseInt(name.group(1)) + " " + capital(name.group(2)) + " " + year(name.group(3)), MONTH_NAME);
+				if (!date.isBefore(received) && !date.isAfter(received.plusDays(DUE_AHEAD_DAYS))) {
+					return date.toString();
+				}
+			} catch (DateTimeParseException | NumberFormatException e) {
+				// not a date: look at the next one
+			}
+		}
+		return null;
+	}
+
+	private static String ahead(String year, String month, String day, LocalDate received) {
+		try {
+			LocalDate date = LocalDate.of(Integer.parseInt(year(year)), Integer.parseInt(month), Integer.parseInt(day));
+			return date.isBefore(received) || date.isAfter(received.plusDays(DUE_AHEAD_DAYS)) ? null : date.toString();
+		} catch (java.time.DateTimeException | NumberFormatException e) {
+			return null;
+		}
+	}
+
 	// The balance the text states after the transaction ("Avl Bal Rs 1,234.56", "Available balance: INR 500"); a card's available limit is not a balance.
 	private static final Pattern BALANCE = Pattern.compile("\\b(?:avl\\.?|avail(?:able)?\\.?|avbl\\.?|a/c|account|closing|current)?\\s*bal(?:ance)?\\.?\\s*(?:is|:|-)?\\s*(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)",
 			Pattern.CASE_INSENSITIVE);
@@ -42,6 +123,7 @@ public final class SmsAlertParser {
 	private static final Pattern DAY_MONTH_NAME = Pattern.compile("\\b(\\d{1,2})[- ]([A-Za-z]{3})[- ,]*(\\d{4}|\\d{2})\\b");
 	private static final Pattern ISO = Pattern.compile("\\b(\\d{4})-(\\d{2})-(\\d{2})\\b");
 	private static final String STOP = "(?=\\s+(?:on|ref|upi|via|using|txn|avl|bal|not you|if not|call|info)\\b|\\s*[.(\\n]|\\s+\\d{1,2}[-/]|$)";
+	private static final Pattern DUE_FOR = Pattern.compile("\\b(?:for|towards|to)\\s+(?:your\\s+)?(.{2,60}?)" + STOP, Pattern.CASE_INSENSITIVE);
 	private static final Pattern PARTY_DEBIT = Pattern.compile("\\b(?:to|at|towards)\\s+(?:VPA\\s+)?(.{2,80}?)" + STOP, Pattern.CASE_INSENSITIVE);
 	private static final Pattern PARTY_CREDIT = Pattern.compile("\\b(?:from|by)\\s+(?:VPA\\s+)?(.{2,80}?)" + STOP, Pattern.CASE_INSENSITIVE);
 	private static final DateTimeFormatter MONTH_NAME = DateTimeFormatter.ofPattern("d MMM uuuu", Locale.ENGLISH);

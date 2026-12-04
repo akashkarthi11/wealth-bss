@@ -80,6 +80,20 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void aPayeeCategorisedBeforeKeepsThatCategoryWhileAnUnknownPayeeKeepsTheImportDefault() {
+		when(transactions.findLearnedCategory(USER, "SWIGGY")).thenReturn("Food");
+		BankLineDto known = line("sms:k", "SWIGGY", "250", true);
+		known.setCategory("Bank SMS");
+		BankLineDto unknown = line("sms:u", "NEW SHOP", "40", true);
+		unknown.setCategory("Bank SMS");
+
+		service.importLines("alert", List.of(known, unknown));
+
+		verify(transactions).insert(argThat(e -> "sms:k".equals(e.getExternalRef()) && "Food".equals(e.getCategory())));
+		verify(transactions).insert(argThat(e -> "sms:u".equals(e.getExternalRef()) && "Bank SMS".equals(e.getCategory())));
+	}
+
+	@Test
 	void aLineReadAgainGivesItsExactTimeToTheOldRowThatHadNone() {
 		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("sms:old"));
 		when(transactions.setTimeIfMissing(eq(USER), eq("sms:old"), any())).thenReturn(true);

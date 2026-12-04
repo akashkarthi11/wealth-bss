@@ -591,6 +591,9 @@ public final class QueryConstants {
 	// Gives an old row the exact time its source states, only when it has none yet (rows imported before the time column existed).
 	public static final String SET_TRANSACTION_TIME = "UPDATE WEALTH_TRANSACTIONS SET OCCURRED_AT = ? WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND OCCURRED_AT IS NULL";
 
+	// The newest category the user set on a transaction with the same text (one that is not an import default), so a known payee keeps its category.
+	public static final String FIND_LEARNED_CATEGORY = "SELECT CATEGORY FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND LOWER(DESCRIPTION) = LOWER(?) AND CATEGORY IS NOT NULL AND CATEGORY NOT IN ('Bank SMS', 'Bank alert', 'Bank statement') AND DUPLICATE_OF IS NULL ORDER BY UPDATED_AT DESC NULLS LAST, CREATED_AT DESC LIMIT 1";
+
 	// The caller's transaction with that amount and direction at that very second (a bank SMS or mail time): the same amount at the same time on one account is one transaction. Not copies or dismissed.
 	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? "

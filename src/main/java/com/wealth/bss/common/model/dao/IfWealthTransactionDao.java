@@ -48,6 +48,9 @@ public interface IfWealthTransactionDao {
 	// Gives the user's transaction with that reference the exact time, only when it has none yet. True when one was changed.
 	boolean setTimeIfMissing(String userId, String reference, java.sql.Timestamp at);
 
+	// The category the user last gave a transaction with that description (not an import default); null when there is none.
+	String findLearnedCategory(String userId, String description);
+
 	// The ids of the caller's active accounts that carry those last digits (one, when the statement can be placed).
 	List<String> findAccountIdsByDigits(String userId, String digits);
 

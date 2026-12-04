@@ -324,6 +324,9 @@ public final class WealthServiceConstants {
 	public static final String SMS_BALANCE_NOTE = "Balance stated in a bank SMS";
 	public static final String SMS_BALANCE_ENTERED_BY = "sms";
 	public static final long SMS_BALANCE_MAX_AGE_HOURS = 24;
+	public static final String SMS_BILL_KEY_PREFIX = "sms-";
+	public static final String SMS_BILL_FREQUENCY = "monthly";
+	public static final List<String> IMPORT_CATEGORIES = List.of("Bank SMS", "Bank alert", "Bank statement");
 	public static final int SMS_DEVICES_MAX = 5;
 	public static final int SMS_LABEL_MAX = 40;
 	public static final int SMS_PUSH_MAX = 50;

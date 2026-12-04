@@ -45,6 +45,29 @@ class SmsAlertParserTest {
 	}
 
 	@Test
+	void aDueNoticeIsReadWithItsKindAmountAndDayAheadAndNeverAsATransaction() {
+		String bill = "Your HDFC Bank Credit Card XX9229 statement is generated. Total amount due Rs 12,345.67, minimum due Rs 1,000 by 15/12/2026.";
+		assertNull(SmsAlertParser.parse("VM-HDFCBK-S", bill, DAY));
+		SmsAlertParser.Due card = SmsAlertParser.parseDue("HDFC", bill, DAY);
+		assertNotNull(card);
+		assertEquals(SmsAlertParser.DUE_CARD, card.kind());
+		assertEquals(new BigDecimal("12345.67"), card.amount());
+		assertEquals("9229", card.lastDigits());
+		assertEquals("2026-12-15", card.dueDate());
+		SmsAlertParser.Due emi = SmsAlertParser.parseDue("HDFC", "EMI of Rs 4,500.00 for your HDFC Bank loan A/c XX5544 is due on 05-Dec-2026. Keep sufficient balance.", DAY);
+		assertNotNull(emi);
+		assertEquals(SmsAlertParser.DUE_EMI, emi.kind());
+		assertEquals("EMI", emi.what());
+		assertEquals("2026-12-05", emi.dueDate());
+		SmsAlertParser.Due autopay = SmsAlertParser.parseDue("slice", "Rs 649.00 will be debited from your A/c XX3731 on 02-12-2026 towards Netflix via e-mandate.", DAY);
+		assertNotNull(autopay);
+		assertEquals(SmsAlertParser.DUE_AUTOPAY, autopay.kind());
+		assertEquals("Netflix", autopay.what());
+		assertNull(SmsAlertParser.parseDue("HDFC", "OTP 123456 for your HDFC Bank transaction due today. Do not share.", DAY), "an OTP is never a due notice");
+		assertNull(SmsAlertParser.parseDue("HDFC", "Your payment of Rs 500 is due on 01/01/2020.", DAY), "a day in the past is not a due date");
+	}
+
+	@Test
 	void aSliceCardRepaymentIsATransferIntoTheCardNotIncome() {
 		SmsAlertParser.Alert alert = SmsAlertParser.parse("JD-SLCBNK-T", SLICE_REPAYMENT, DAY);
 		assertNotNull(alert);

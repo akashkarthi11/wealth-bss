@@ -131,6 +131,12 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public String findLearnedCategory(String userId, String description) {
+		List<String> rows = jdbcTemplate.queryForList(QueryConstants.FIND_LEARNED_CATEGORY, String.class, userId, description);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
 	public boolean setTimeIfMissing(String userId, String reference, java.sql.Timestamp at) {
 		return jdbcTemplate.update(QueryConstants.SET_TRANSACTION_TIME, at, userId, reference) > 0;
 	}

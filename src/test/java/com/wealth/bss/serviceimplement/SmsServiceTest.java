@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -17,6 +18,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.Timestamp;
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -30,12 +32,14 @@ import org.mockito.ArgumentCaptor;
 
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
+import com.wealth.bss.common.model.dao.IfWealthBillDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBankImportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
@@ -69,6 +73,8 @@ class SmsServiceTest {
 	private IfWealthBankSenderDao senders;
 	private IfRequestContextService context;
 	private IfBankImportService importer;
+	private IfWealthBillDao bills;
+	private IfNexusReadService nexus;
 	private LoginRateLimiter limiter;
 	private SmsServiceImple service;
 	private final Instant now = Instant.parse("2026-11-28T05:00:00Z");
@@ -82,7 +88,9 @@ class SmsServiceTest {
 		importer = mock(IfBankImportService.class);
 		limiter = mock(LoginRateLimiter.class);
 		when(limiter.attempt(anyString(), anyLong(), anyLong())).thenReturn(true);
-		service = new SmsServiceImple(dao, accounts, senders, importer, context, limiter, Clock.fixed(now, ZoneId.of("Asia/Kolkata")));
+		bills = mock(IfWealthBillDao.class);
+		nexus = mock(IfNexusReadService.class);
+		service = new SmsServiceImple(dao, accounts, senders, importer, bills, nexus, context, limiter, Clock.fixed(now, ZoneId.of("Asia/Kolkata")));
 		RequestHeaderUtil.setUserId(USER);
 		RequestHeaderUtil.setIp("10.0.0.9");
 	}
@@ -350,6 +358,45 @@ class SmsServiceTest {
 		ArgumentCaptor<List<BankLineDto>> lines = ArgumentCaptor.forClass(List.class);
 		verify(importer).importLines(eq("alert"), lines.capture());
 		assertEquals("roarbank", lines.getValue().get(0).getBank());
+	}
+
+	@Test
+	void aCardBillNoticeSetsTheCardsBilledAmountAndAnEmiNoticeBecomesAMonthlySubscription() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		WealthAccountEntity card = card("c1111111-1111-4111-8111-111111111111", "HDFC");
+		card.setMaskedIdentifier("••9229");
+		card.setCreditLimit(new BigDecimal("100000"));
+		when(accounts.findByUser(any())).thenReturn(List.of(card));
+		when(accounts.updateCard(any())).thenReturn(card);
+		when(bills.findSubscriptions(USER)).thenReturn(List.of());
+		when(bills.insertSubscription(any())).thenReturn("s1111111-1111-4111-8111-111111111111");
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+
+		SmsPushResultDto result = service.push(push(TOKEN, message("VM-HDFCBK-S", "Your HDFC Bank Credit Card XX9229 statement is generated. Total amount due Rs 12,345.67, minimum due Rs 1,000 by 15/12/2026.", at),
+				message("VM-HDFCBK-S", "EMI of Rs 4,500.00 for your HDFC Bank loan A/c XX5544 is due on 05-12-2026. Keep sufficient balance.", at),
+				message("VM-HDFCBK-S", "OTP 123456 for your HDFC Bank transaction. Do not share.", at)));
+
+		assertEquals(2, result.getBills());
+		assertEquals(1, result.getSkipped());
+		verify(accounts).updateCard(argThat(a -> card.getId().equals(a.getId()) && new BigDecimal("12345.67").compareTo(a.getBilledAmount()) == 0 && new BigDecimal("100000").compareTo(a.getCreditLimit()) == 0));
+		verify(bills).insertSubscription(argThat(s -> "sms-emi-hdfc".equals(s.getProviderKey()) && "EMI (HDFC)".equals(s.getProviderName()) && "monthly".equals(s.getFrequency())
+				&& "2026-12-05".equals(s.getNextDueDate()) && new BigDecimal("4500.00").compareTo(s.getAmount()) == 0 && s.getSourceAccountId() == null));
+		verify(nexus).evict("bill-alerts", USER);
+	}
+
+	@Test
+	void aPendingSenderNameIsApprovedOnceItCarriesAReadableTransaction() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		when(senders.findUsable(USER)).thenReturn(List.of(sender("roarbank", "UNTYBA", "pending")));
+		when(senders.decide(any(), eq("approved"), eq(USER))).thenReturn(true);
+		when(importer.importLines(eq("alert"), any())).thenReturn(new BankImportResultDto());
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+
+		service.push(push(TOKEN, message("VA-UNTYBA-S", "Rs.250.00 debited from A/c XX1234 on 28-11-26 to SWIGGY", at)));
+
+		verify(senders).decide("81111111-1111-4111-8111-111111111111", "approved", USER);
 	}
 
 	private static WealthAccountEntity card(String id, String bank) {
