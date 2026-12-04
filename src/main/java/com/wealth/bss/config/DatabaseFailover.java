@@ -1,0 +1,75 @@
+package com.wealth.bss.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import com.wealth.common.logger.KarthiLogger;
+
+// Watches the main database and, when it stops answering, serves every query from the standby (read-only) until the main one is back.
+// Off when WEALTH_FALLBACK_JDBC_URL is empty. The standby copy is refilled by the hourly database copy job.
+@Component
+@ConditionalOnProperty(name = "wealth.jdbc.url")
+public class DatabaseFailover {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(DatabaseFailover.class);
+	static final int FAILURES_BEFORE_SWITCH = 3;
+
+	private final PostgresEndpoint postgres;
+	private final String url;
+	private final String username;
+	private final String password;
+	private int failures;
+
+	public DatabaseFailover(PostgresEndpoint postgres, @Value("${WEALTH_FALLBACK_JDBC_URL:}") String url, @Value("${WEALTH_FALLBACK_DB_USERNAME:}") String username,
+			@Value("${WEALTH_FALLBACK_DB_PASSWORD:}") String password) {
+		this.postgres = postgres;
+		String trimmed = url == null ? "" : url.trim();
+		this.url = trimmed.startsWith("postgresql://") ? "jdbc:" + trimmed : trimmed;
+		this.username = username == null ? "" : username;
+		this.password = password == null ? "" : password;
+	}
+
+	public boolean isConfigured() {
+		return !url.isEmpty();
+	}
+
+	public boolean isOnFallback() {
+		return postgres.isOnFallback();
+	}
+
+	public String url() {
+		return url;
+	}
+
+	public String username() {
+		return username;
+	}
+
+	public String password() {
+		return password;
+	}
+
+	// One probe of the main database; three misses in a row switch to the standby, one hit while on the standby switches back.
+	@Scheduled(fixedDelayString = "${WEALTH_FALLBACK_CHECK_MILLIS:15000}", initialDelayString = "${WEALTH_FALLBACK_CHECK_MILLIS:15000}")
+	public synchronized void check() {
+		if (!isConfigured()) {
+			return;
+		}
+		boolean up = postgres.isPrimaryUp();
+		if (postgres.isOnFallback()) {
+			if (up) {
+				postgres.restorePrimary();
+				failures = 0;
+				LOGGER.warn("The main database answers again; queries use it, no longer the standby");
+			}
+			return;
+		}
+		failures = up ? 0 : failures + 1;
+		if (failures >= FAILURES_BEFORE_SWITCH) {
+			postgres.fallbackTo(url, username, password);
+			LOGGER.warn("The main database did not answer " + failures + " times in a row; queries now use the standby, read-only");
+		}
+	}
+}

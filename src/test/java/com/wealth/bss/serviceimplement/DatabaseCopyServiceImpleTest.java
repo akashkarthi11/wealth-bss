@@ -1,0 +1,65 @@
+package com.wealth.bss.serviceimplement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.wealth.bss.config.DatabaseFailover;
+import com.wealth.bss.config.PostgresEndpoint;
+import com.wealth.bss.serviceimplement.DatabaseCopyServiceImple.ForeignKey;
+import com.wealth.bss.serviceimplement.DatabaseCopyServiceImple.Plan;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+
+class DatabaseCopyServiceImpleTest {
+
+	private final PostgresEndpoint postgres = mock(PostgresEndpoint.class);
+	private final DatabaseFailover failover = mock(DatabaseFailover.class);
+
+	@Test
+	void aWrongOrMissingServiceKeyIsRefusedBeforeAnythingIsTouched() {
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, "the-key");
+		for (String key : new String[] { null, "", "wrong" }) {
+			assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.run(key)).getMessage());
+		}
+		verify(postgres, never()).dataSource();
+	}
+
+	@Test
+	void nothingRunsWithoutAStandbyOrWhileTheAppServesFromTheStandby() {
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, "the-key");
+		when(failover.isConfigured()).thenReturn(false);
+		assertEquals(0, service.run("the-key"));
+		when(failover.isConfigured()).thenReturn(true);
+		when(failover.isOnFallback()).thenReturn(true);
+		assertEquals(0, service.run("the-key"));
+		verify(postgres, never()).dataSource();
+	}
+
+	@Test
+	void parentsAreCopiedBeforeTheirChildren() {
+		Plan plan = DatabaseCopyServiceImple.plan(Set.of("child", "parent", "other"), List.of(new ForeignKey("fk", "child", "parent", "FOREIGN KEY (p) REFERENCES parent(id)")));
+		assertTrue(plan.order.indexOf("parent") < plan.order.indexOf("child"));
+		assertEquals(3, plan.order.size());
+		assertTrue(plan.loop.isEmpty());
+	}
+
+	@Test
+	void tablesThatPointAtEachOtherAndSelfReferencesGetTheirKeysDroppedForTheCopy() {
+		Plan plan = DatabaseCopyServiceImple.plan(Set.of("a", "b", "tree", "leaf"),
+				List.of(new ForeignKey("a_b", "a", "b", "d1"), new ForeignKey("b_a", "b", "a", "d2"), new ForeignKey("tree_self", "tree", "tree", "d3"),
+						new ForeignKey("leaf_tree", "leaf", "tree", "d4")));
+		assertEquals(4, plan.order.size());
+		assertTrue(plan.order.indexOf("tree") < plan.order.indexOf("leaf"));
+		assertEquals(Set.of("a_b", "b_a", "tree_self"), plan.loop.stream().map(k -> k.name).collect(java.util.stream.Collectors.toSet()));
+	}
+}

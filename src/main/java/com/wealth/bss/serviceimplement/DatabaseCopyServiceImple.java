@@ -1,0 +1,272 @@
+package com.wealth.bss.serviceimplement;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.wealth.bss.config.DatabaseFailover;
+import com.wealth.bss.config.PostgresEndpoint;
+import com.wealth.bss.serviceinterface.IfDatabaseCopyService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+
+// Hourly full copy of the main database into the standby in one standby transaction; the standby's triggers are off meanwhile, so the copy stays exact.
+// Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added; a table whose columns differ is skipped and logged.
+@Service
+public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(DatabaseCopyServiceImple.class);
+	private static final int BATCH = 500;
+	private static final int CONNECT_SECONDS = 30;
+	private static final String COLUMNS = "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+			+ "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY c.relname, a.attnum";
+	private static final String FOREIGN_KEYS = "SELECT conname, conrelid::regclass::text, confrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint "
+			+ "WHERE contype = 'f' AND connamespace = 'public'::regnamespace";
+	private static final String SEQUENCES = "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL";
+
+	private final PostgresEndpoint postgres;
+	private final DatabaseFailover failover;
+	private final String serviceKey;
+	private final AtomicBoolean running = new AtomicBoolean(false);
+
+	public DatabaseCopyServiceImple(PostgresEndpoint postgres, DatabaseFailover failover, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this.postgres = postgres;
+		this.failover = failover;
+		this.serviceKey = serviceKey == null ? "" : serviceKey;
+	}
+
+	@Override
+	public int run(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
+		}
+		if (!failover.isConfigured() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+			return 0;
+		}
+		long started = System.currentTimeMillis();
+		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {
+			Result result = copy(source, standby);
+			LOGGER.info("Database copy: " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
+					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
+			return result.tables;
+		} catch (Exception e) {
+			LOGGER.warn("Database copy failed, the standby keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+			return 0;
+		} finally {
+			running.set(false);
+		}
+	}
+
+	private Connection openStandby() throws SQLException {
+		Properties properties = new Properties();
+		properties.setProperty("user", failover.username());
+		properties.setProperty("password", failover.password());
+		properties.setProperty("connectTimeout", String.valueOf(CONNECT_SECONDS));
+		return DriverManager.getConnection(failover.url(), properties);
+	}
+
+	static final class Result {
+		int tables;
+		long rows;
+		final List<String> skipped = new ArrayList<>();
+	}
+
+	static final class ForeignKey {
+		final String name;
+		final String child;
+		final String parent;
+		final String definition;
+
+		ForeignKey(String name, String child, String parent, String definition) {
+			this.name = name;
+			this.child = child;
+			this.parent = parent;
+			this.definition = definition;
+		}
+	}
+
+	static final class Plan {
+		final List<String> order = new ArrayList<>();
+		final List<ForeignKey> loop = new ArrayList<>();
+	}
+
+	// Parents before children; when tables depend on each other in a circle, their keys are listed in loop so they can be dropped for the copy.
+	static Plan plan(Set<String> tables, List<ForeignKey> keys) {
+		Plan plan = new Plan();
+		Set<String> left = new HashSet<>(tables);
+		List<String> sorted = new ArrayList<>(new TreeSet<>(tables));
+		for (ForeignKey key : keys) {
+			if (key.child.equals(key.parent) && tables.contains(key.child)) {
+				plan.loop.add(key);
+			}
+		}
+		while (!left.isEmpty()) {
+			List<String> ready = new ArrayList<>();
+			for (String table : sorted) {
+				if (left.contains(table) && keys.stream().noneMatch(k -> k.child.equals(table) && !k.parent.equals(table) && left.contains(k.parent))) {
+					ready.add(table);
+				}
+			}
+			if (ready.isEmpty()) {
+				for (ForeignKey key : keys) {
+					if (left.contains(key.child) && left.contains(key.parent) && !key.child.equals(key.parent)) {
+						plan.loop.add(key);
+					}
+				}
+				for (String table : sorted) {
+					if (left.contains(table)) {
+						ready.add(table);
+					}
+				}
+			}
+			plan.order.addAll(ready);
+			left.removeAll(ready);
+		}
+		return plan;
+	}
+
+	private Result copy(Connection source, Connection standby) throws SQLException {
+		Result result = new Result();
+		source.setAutoCommit(false);
+		standby.setAutoCommit(false);
+		try {
+			try (Statement statement = source.createStatement()) {
+				statement.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+			}
+			Map<String, Map<String, String>> from = columns(source);
+			Map<String, Map<String, String>> to = columns(standby);
+			Set<String> tables = new HashSet<>();
+			for (String table : from.keySet()) {
+				if (from.get(table).equals(to.get(table))) {
+					tables.add(table);
+				} else {
+					result.skipped.add(table);
+				}
+			}
+			List<ForeignKey> keys = new ArrayList<>();
+			try (Statement statement = standby.createStatement(); ResultSet rs = statement.executeQuery(FOREIGN_KEYS)) {
+				while (rs.next()) {
+					keys.add(new ForeignKey(rs.getString(1), unquote(rs.getString(2)), unquote(rs.getString(3)), rs.getString(4)));
+				}
+			}
+			Plan plan = plan(tables, keys);
+			try (Statement statement = standby.createStatement()) {
+				for (String table : plan.order) {
+					statement.execute("ALTER TABLE " + quote(table) + " DISABLE TRIGGER USER");
+				}
+				for (ForeignKey key : plan.loop) {
+					statement.execute("ALTER TABLE " + quote(key.child) + " DROP CONSTRAINT " + quote(key.name));
+				}
+				if (!plan.order.isEmpty()) {
+					statement.execute("TRUNCATE " + String.join(", ", plan.order.stream().map(DatabaseCopyServiceImple::quote).toList()));
+				}
+			}
+			for (String table : plan.order) {
+				result.rows += copyTable(source, standby, table, from.get(table));
+				result.tables++;
+			}
+			try (Statement statement = standby.createStatement()) {
+				for (ForeignKey key : plan.loop) {
+					statement.execute("ALTER TABLE " + quote(key.child) + " ADD CONSTRAINT " + quote(key.name) + " " + key.definition);
+				}
+			}
+			copySequences(source, standby);
+			try (Statement statement = standby.createStatement()) {
+				for (String table : plan.order) {
+					statement.execute("ALTER TABLE " + quote(table) + " ENABLE TRIGGER USER");
+				}
+			}
+			standby.commit();
+			return result;
+		} catch (SQLException | RuntimeException e) {
+			standby.rollback();
+			throw e;
+		} finally {
+			source.rollback();
+		}
+	}
+
+	private long copyTable(Connection source, Connection standby, String table, Map<String, String> columns) throws SQLException {
+		List<String> names = new ArrayList<>(columns.keySet());
+		String select = "SELECT " + String.join(", ", names.stream().map(c -> quote(c) + "::text").toList()) + " FROM " + quote(table);
+		String insert = "INSERT INTO " + quote(table) + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
+				+ String.join(", ", names.stream().map(c -> "?::" + columns.get(c)).toList()) + ")";
+		long rows = 0;
+		try (Statement read = source.createStatement(); PreparedStatement write = standby.prepareStatement(insert)) {
+			read.setFetchSize(BATCH);
+			try (ResultSet rs = read.executeQuery(select)) {
+				int pending = 0;
+				while (rs.next()) {
+					for (int i = 1; i <= names.size(); i++) {
+						write.setString(i, rs.getString(i));
+					}
+					write.addBatch();
+					rows++;
+					if (++pending == BATCH) {
+						write.executeBatch();
+						pending = 0;
+					}
+				}
+				if (pending > 0) {
+					write.executeBatch();
+				}
+			}
+		}
+		return rows;
+	}
+
+	private void copySequences(Connection source, Connection standby) throws SQLException {
+		Map<String, Long> values = new LinkedHashMap<>();
+		try (Statement statement = source.createStatement(); ResultSet rs = statement.executeQuery(SEQUENCES)) {
+			while (rs.next()) {
+				values.put(rs.getString(1), rs.getLong(2));
+			}
+		}
+		for (Map.Entry<String, Long> entry : values.entrySet()) {
+			try (PreparedStatement statement = standby.prepareStatement("SELECT setval(to_regclass(?), ?, true) WHERE to_regclass(?) IS NOT NULL")) {
+				statement.setString(1, quote(entry.getKey()));
+				statement.setLong(2, entry.getValue());
+				statement.setString(3, quote(entry.getKey()));
+				statement.execute();
+			}
+		}
+	}
+
+	private Map<String, Map<String, String>> columns(Connection connection) throws SQLException {
+		Map<String, Map<String, String>> tables = new TreeMap<>();
+		try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(COLUMNS)) {
+			while (rs.next()) {
+				tables.computeIfAbsent(rs.getString(1), t -> new LinkedHashMap<>()).put(rs.getString(2), rs.getString(3));
+			}
+		}
+		return tables;
+	}
+
+	private static String quote(String name) {
+		return "\"" + name.replace("\"", "\"\"") + "\"";
+	}
+
+	private static String unquote(String regclass) {
+		return regclass.startsWith("\"") && regclass.endsWith("\"") ? regclass.substring(1, regclass.length() - 1).replace("\"\"", "\"") : regclass;
+	}
+}

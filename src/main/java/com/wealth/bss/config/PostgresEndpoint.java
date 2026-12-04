@@ -40,6 +40,7 @@ public class PostgresEndpoint {
 	private volatile String username;
 	private volatile String password;
 	private volatile boolean changed;
+	private volatile boolean onFallback;
 
 	public PostgresEndpoint(@Value("${wealth.jdbc.url}") String configuredUrl, @Value("${wealth.jdbc.username:}") String configuredUsername,
 			@Value("${wealth.jdbc.password:}") String configuredPassword, @Value("${wealth.jdbc.pool-size:5}") int poolSize,
@@ -134,7 +135,40 @@ public class PostgresEndpoint {
 		}
 	}
 
+	// Whether the main database (the host, port and sign-in held here) answers right now.
+	public boolean isPrimaryUp() {
+		return isUp(host, port, null, null);
+	}
+
+	public boolean isOnFallback() {
+		return onFallback;
+	}
+
+	// Serves every query from the standby database, read-only, until restorePrimary or an admin change. The main settings stay as they were.
+	public synchronized void fallbackTo(String standbyUrl, String standbyUsername, String standbyPassword) {
+		HikariConfig config = new HikariConfig();
+		config.setJdbcUrl(standbyUrl);
+		config.setUsername(standbyUsername);
+		config.setPassword(standbyPassword);
+		config.setMaximumPoolSize(Math.min(poolSize, 5));
+		config.setMinimumIdle(0);
+		config.setConnectionTimeout(connectionTimeoutMs);
+		config.setInitializationFailTimeout(-1);
+		config.setReadOnly(true);
+		config.setConnectionInitSql("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
+		config.setPoolName("wealth-bss-standby");
+		dataSource.swap(new HikariDataSource(config));
+		onFallback = true;
+	}
+
+	// Back to the main database with the settings held here.
+	public synchronized void restorePrimary() {
+		dataSource.swap(pool(host, port, username, password, connectionTimeoutMs, poolSize));
+		onFallback = false;
+	}
+
 	private void apply(HikariDataSource next, String newHost, int newPort, String user, String pass, boolean customised) {
+		onFallback = false;
 		dataSource.swap(next);
 		this.host = newHost;
 		this.port = newPort;

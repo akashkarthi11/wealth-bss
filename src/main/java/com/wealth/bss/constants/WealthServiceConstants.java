@@ -72,6 +72,8 @@ public final class WealthServiceConstants {
 	public static final String ENV_EVIDENCE_JOBS_RESET = "/jobs/evidence/reset";
 	public static final String INTERNAL_EVIDENCE_BASE = "/wealth-service/api/v1/internal/evidence";
 	public static final String INTERNAL_EVIDENCE_RUN_DUE = "/run-due";
+	public static final String INTERNAL_DATABASE_BASE = "/wealth-service/api/v1/internal/database";
+	public static final String INTERNAL_DATABASE_COPY = "/copy";
 	public static final String EVIDENCE_JOB_LOCK_PREFIX = "wealth:evidence-job:";
 	public static final int EVIDENCE_JOB_LOCK_HOURS = 20;
 	// A stock someone just added gets its price history, evidence and Stock Advisor run at once; this lock keeps the next ticks from starting that chain again while it runs or has just failed.
