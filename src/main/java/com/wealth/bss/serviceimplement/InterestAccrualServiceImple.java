@@ -117,6 +117,10 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 			interestDao.findDayMoves(userId, l.getAccountId(), through.minusDays(InterestEngine.MAX_CATCH_UP_DAYS + 5L).toString()).forEach(m -> moves.put(LocalDate.parse(m.getDay()), m.getAmount()));
 		}
 		Plan plan = InterestEngine.plan(new Input(kind, balances, rates, terms, ledger, through, dailyCredit, credit != null ? credit : fdCredit, maxAge, moves));
+		long belowZero = plan.skipped().stream().filter(s -> InterestEngine.BELOW_ZERO.equals(s.reason())).count();
+		if (belowZero > 0) {
+			LOGGER.warn("Interest: " + belowZero + " day(s) skipped for one account because its balance works out below zero (a transaction is missing or wrongly recorded)");
+		}
 		BigDecimal total = plan.rows().stream().map(Row::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
 		int written = 0;
 		if (write) {

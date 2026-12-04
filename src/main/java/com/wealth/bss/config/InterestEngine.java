@@ -28,6 +28,8 @@ public final class InterestEngine {
 	public static final int CORRECTION_WINDOW_DAYS = 30;
 	public static final int FD_MAX_DAYS = 1200;
 	public static final int STALE_PRINCIPAL_DAYS = 2;
+	// why a day is skipped when the balance of a bank account works out below zero
+	public static final String BELOW_ZERO = "balance below zero";
 	// Periods are counted from here when an account has no start of its own.
 	public static final LocalDate DEFAULT_ANCHOR = LocalDate.of(2020, 1, 1);
 	public static final String KIND_FD = "fd";
@@ -379,6 +381,11 @@ public final class InterestEngine {
 					principal = round2(principal.add(credited));
 					basis += " + Rs " + credited.toPlainString() + " interest paid since";
 				}
+			}
+			// A balance that works out below zero means a transaction is missing or wrongly recorded, not that the bank owes less than nothing: the day is skipped (nothing written, nothing
+			// corrected), so one such day never stops the account's other days or its entries.
+			if (principal.signum() < 0) {
+				return new Computed(BELOW_ZERO, null, null, 0, null, null);
 			}
 		}
 		int dc = dayCount(day);

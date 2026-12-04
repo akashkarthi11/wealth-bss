@@ -26,6 +26,7 @@ import org.mockito.ArgumentCaptor;
 
 import com.wealth.bss.common.model.dao.IfWealthInterestDao;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
+import com.wealth.bss.common.model.entity.WealthInterestDayEntity;
 import com.wealth.bss.common.model.entity.WealthInterestHistoryEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLedgerEntity;
 import com.wealth.bss.common.model.entity.WealthInterestLinkEntity;
@@ -222,5 +223,34 @@ class InterestAccrualServiceImpleTest {
 		assertEquals("2026-11-30", entries.getValue().get(0).getOccurredOn());
 		assertTrue(entries.getValue().get(0).getDescription().contains("from HDFC FD"));
 		assertEquals("interest-credit:my-" + ACCOUNT + ":hdfc-savings:2026-11-30", entries.getValue().get(0).getExternalRef());
+	}
+
+	private static WealthInterestDayEntity move(String day, String amount) {
+		WealthInterestDayEntity m = new WealthInterestDayEntity();
+		m.setDay(day);
+		m.setAmount(new BigDecimal(amount));
+		return m;
+	}
+
+	@Test
+	void aDayThatWorksOutBelowZeroIsLeftOutAndTheAccountStillWritesItsOtherDaysAndItsEntries() {
+		when(dao.findLinks(USER, null)).thenReturn(List.of(savings("daily", "day")));
+		balance("2026-11-28T04:30:00Z", "100000");
+		// 29 Nov: more goes out than the account holds (a transaction is missing); 30 Nov: money comes in again
+		when(dao.findDayMoves(eq(USER), eq(ACCOUNT), anyString())).thenReturn(List.of(move("2026-11-29", "-150000"), move("2026-11-30", "200000")));
+
+		List<Outcome> out = service.accrue(USER);
+
+		assertEquals("calculated", out.get(0).status(), "the account does not fail");
+		assertEquals(2, out.get(0).rowsPlanned());
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<WealthInterestLedgerEntity>> rows = ArgumentCaptor.forClass(List.class);
+		verify(dao).insertLedger(eq("cron"), eq(USER), rows.capture());
+		assertEquals(List.of("2026-11-28", "2026-11-30"), rows.getValue().stream().map(WealthInterestLedgerEntity::getAccrualDate).toList());
+		assertTrue(rows.getValue().stream().allMatch(r -> r.getPrincipal().signum() >= 0), "the ledger is never asked to hold a balance below zero");
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<WealthInterestHistoryEntity>> entries = ArgumentCaptor.forClass(List.class);
+		verify(dao).saveEntries(eq("cron"), eq(USER), entries.capture(), eq("amount"));
+		assertEquals(2, entries.getValue().size(), "the days that were worked out still get their entries");
 	}
 }

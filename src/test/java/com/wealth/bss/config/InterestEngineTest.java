@@ -223,4 +223,52 @@ class InterestEngineTest {
 		Input before = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "29825")), List.of(RATE), null, List.of(), D1, false, null, 60, Map.of(D1, new BigDecimal("-5")));
 		assertEquals(new BigDecimal("29825"), InterestEngine.plan(before).rows().get(0).principal());
 	}
+
+	@Test
+	void aDayWhoseBalanceWorksOutBelowZeroIsSkippedAndTheOtherDaysStillAccrue() {
+		// 1,000 saved; 5,000 goes out the next day (below zero), 6,000 comes in the day after
+		Map<LocalDate, BigDecimal> moves = Map.of(D1.plusDays(1), new BigDecimal("-5000"), D1.plusDays(2), new BigDecimal("6000"));
+		Input in = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "1000")), List.of(RATE), null, List.of(), D1.plusDays(2), false, null, 60, moves);
+
+		Plan plan = InterestEngine.plan(in);
+
+		assertEquals("calculated", plan.status());
+		assertEquals(List.of(D1, D1.plusDays(2)), plan.rows().stream().map(InterestEngine.Row::date).toList());
+		assertEquals(new BigDecimal("1000"), plan.rows().get(0).principal());
+		assertEquals(new BigDecimal("2000"), plan.rows().get(1).principal());
+		assertTrue(plan.rows().stream().allMatch(r -> r.principal().signum() >= 0 && r.amount().signum() >= 0), "no row with a balance below zero is ever planned");
+		assertEquals(1, plan.skipped().size());
+		assertEquals(D1.plusDays(1), plan.skipped().get(0).day());
+		assertEquals(InterestEngine.BELOW_ZERO, plan.skipped().get(0).reason());
+		assertNull(plan.dayTotals().get(D1.plusDays(1)), "the skipped day earns nothing");
+	}
+
+	@Test
+	void aStoredDayIsNotCorrectedToABalanceBelowZeroAndTheNewDayIsStillWritten() {
+		// the day after the balance is already in the ledger; a transaction recorded later makes that day work out below zero
+		List<Entry> ledger = List.of(new Entry("e-d1", D1, 1, new BigDecimal("0.17808219"), "estimated"), new Entry("e-day1", D1.plusDays(1), 1, new BigDecimal("12.23510110"), "estimated"));
+		Map<LocalDate, BigDecimal> moves = Map.of(D1.plusDays(1), new BigDecimal("-5000"), D1.plusDays(2), new BigDecimal("6000"));
+		Input in = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "1000")), List.of(RATE), null, ledger, D1.plusDays(2), false, null, 60, moves);
+
+		Plan plan = InterestEngine.plan(in);
+
+		assertEquals(1, plan.rows().size(), "only the new day is written");
+		assertEquals(D1.plusDays(2), plan.rows().get(0).date());
+		assertEquals("accrual", plan.rows().get(0).entryType());
+		assertEquals(new BigDecimal("2000"), plan.rows().get(0).principal());
+		assertEquals(0, plan.corrections(), "the stored day is left as it is");
+		assertEquals(new BigDecimal("12.23510110"), plan.dayTotals().get(D1.plusDays(1)));
+	}
+
+	@Test
+	void anAccountWhoseOnlyDayWorksOutBelowZeroWritesNothingAndAsksForABalance() {
+		Input in = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1.minusDays(1), "1000")), List.of(RATE), null,
+				List.of(new Entry("e0", D1.minusDays(1), 1, new BigDecimal("0.17808219"), "estimated")), D1, false, null, 60, Map.of(D1, new BigDecimal("-5000")));
+
+		Plan plan = InterestEngine.plan(in);
+
+		assertTrue(plan.rows().isEmpty());
+		assertEquals("stale_balance", plan.status());
+		assertEquals(InterestEngine.BELOW_ZERO, plan.skipped().get(0).reason());
+	}
 }
