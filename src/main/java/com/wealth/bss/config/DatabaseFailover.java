@@ -47,6 +47,11 @@ public class DatabaseFailover {
 		return postgres.isOnFallback();
 	}
 
+	// Whether the standby answers with its own address and sign-in.
+	public boolean isStandbyUp() {
+		return isConfigured() && postgres.canConnect(url, username, password);
+	}
+
 	public boolean isPrimaryActive() {
 		return !primaryOff;
 	}

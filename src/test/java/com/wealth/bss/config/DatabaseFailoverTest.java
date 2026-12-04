@@ -99,4 +99,12 @@ class DatabaseFailoverTest {
 		failover.setStandbyActive(true);
 		assertTrue(failover.isStandbyActive());
 	}
+
+	@Test
+	void theStandbyIsProbedWithItsOwnAddressAndSignIn() {
+		DatabaseFailover failover = failover("jdbc:postgresql://standby/db");
+		when(postgres.canConnect("jdbc:postgresql://standby/db", "u", "p")).thenReturn(true);
+		assertTrue(failover.isStandbyUp());
+		assertFalse(failover("").isStandbyUp());
+	}
 }

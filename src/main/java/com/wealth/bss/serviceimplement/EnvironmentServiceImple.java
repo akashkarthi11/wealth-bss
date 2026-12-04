@@ -587,8 +587,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	}
 
 	private boolean standbyAnswering() {
-		Matcher standby = HOST_PORT.matcher(DatabaseFailover.hostPort(failover.url()));
-		return failover.isStandbyActive() && standby.matches() && postgres.isUp(standby.group(1), Integer.parseInt(standby.group(3)), null, null);
+		return failover.isStandbyActive() && failover.isStandbyUp();
 	}
 
 	@Override
@@ -604,13 +603,11 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setPasswordSet(true);
 		dto.setCustomised(failover.isOnFallback());
 		dto.setEnabled(failover.isStandbyActive());
-		Matcher standby = HOST_PORT.matcher(dto.getUrl());
 		if (!failover.isStandbyActive()) {
 			dto.setStatus(WealthServiceConstants.STATUS_OFF);
 			return dto;
 		}
-		dto.setStatus(standby.matches() && postgres.isUp(standby.group(1), Integer.parseInt(standby.group(3)), null, null) ? WealthServiceConstants.STATUS_UP
-				: WealthServiceConstants.STATUS_DOWN);
+		dto.setStatus(failover.isStandbyUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
 		return dto;
 	}
 

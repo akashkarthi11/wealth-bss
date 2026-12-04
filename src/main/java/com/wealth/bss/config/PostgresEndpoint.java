@@ -130,7 +130,7 @@ public class PostgresEndpoint {
 	// settings checked are exactly the ones already in use (no host, port, user or password change) - the common case, checked every few seconds
 	// by the failover watch and the Environment screen; a genuinely different candidate still gets its own throwaway pool.
 	public boolean isUp(String checkHost, int checkPort, String checkUsername, String checkPassword) {
-		if (checkHost.equals(host) && checkPort == port && checkUsername == null && checkPassword == null) {
+		if (!onFallback && checkHost.equals(host) && checkPort == port && checkUsername == null && checkPassword == null) {
 			return works(dataSource.current());
 		}
 		HikariDataSource probe = pool(checkHost, checkPort, checkUsername != null ? checkUsername : username,
@@ -145,6 +145,21 @@ public class PostgresEndpoint {
 	// Whether the main database (the host, port and sign-in held here) answers right now.
 	public boolean isPrimaryUp() {
 		return isUp(host, port, null, null);
+	}
+
+	// Whether this full JDBC address, with its own sign-in, can open a connection (used for the standby, which is another server and database).
+	public boolean canConnect(String jdbcUrl, String user, String pass) {
+		HikariConfig config = new HikariConfig();
+		config.setJdbcUrl(jdbcUrl);
+		config.setUsername(user);
+		config.setPassword(pass);
+		config.setMaximumPoolSize(1);
+		config.setMinimumIdle(0);
+		config.setConnectionTimeout(CHECK_MILLIS);
+		config.setInitializationFailTimeout(-1);
+		try (HikariDataSource probe = new HikariDataSource(config)) {
+			return works(probe);
+		}
 	}
 
 	public boolean isOnFallback() {
