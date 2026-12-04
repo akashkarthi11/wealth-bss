@@ -6,6 +6,7 @@ import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
+import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -94,6 +95,13 @@ public interface IfEnvironmentService {
 	// Admin: back to the deployed news research settings.
 	ResearchJobSettingsDto researchJobReset();
 
+	// Admin: the BFF task job cron (blank means the BFF env cron is used). INVALID_REQUEST for a text that is not a six-field cron.
+	TaskJobSettingsDto taskJobGet();
+
+	TaskJobSettingsDto taskJobUpdate(TaskJobSettingsDto request);
+
+	TaskJobSettingsDto taskJobReset();
+
 	// Admin: the BFF database copy job cron (blank means the BFF env cron is used). INVALID_REQUEST for a text that is not a six-field cron.
 	DatabaseCopyJobSettingsDto databaseCopyJobGet();
 
@@ -119,4 +127,7 @@ public interface IfEnvironmentService {
 	// A service picking its address when it boots (request.key, request.url = its deployed address): the saved one, or the deployed one saved now.
 	// The caller proves itself with the shared service key instead of a user token.
 	ConnectionDto pickAddress(String serviceKey, ConnectionRequestDto request);
+
+	// Service to service (shared key): the saved task job cron, blank when none.
+	TaskJobSettingsDto pickTaskCron(String serviceKey);
 }

@@ -38,7 +38,7 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 	public String insertSubscription(WealthSubscriptionEntity entity) {
 		setActor(entity);
 		List<String> ids = jdbcTemplate.queryForList(BillQueryConstants.INSERT_SUBSCRIPTION, String.class, entity.getUserId(), entity.getProviderKey(), entity.getProviderName(), entity.getMandateKey(), entity.getAmount(),
-				entity.getFrequency(), entity.getSourceAccountId(), entity.getNextDueDate());
+				entity.getAmount(), entity.getFrequency(), entity.getSourceAccountId(), entity.getNextDueDate());
 		return ids.isEmpty() ? null : ids.get(0);
 	}
 
@@ -46,7 +46,7 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 	@Transactional
 	public boolean updateSubscription(WealthSubscriptionEntity entity) {
 		setActor(entity);
-		return jdbcTemplate.update(BillQueryConstants.UPDATE_SUBSCRIPTION, entity.getProviderName(), entity.getAmount(), entity.getFrequency(), entity.getSourceAccountId(), entity.getNextDueDate(),
+		return jdbcTemplate.update(BillQueryConstants.UPDATE_SUBSCRIPTION, entity.getProviderName(), entity.getAmount(), entity.getAmount(), entity.getFrequency(), entity.getSourceAccountId(), entity.getNextDueDate(),
 				entity.getUserId(), entity.getId()) == 1;
 	}
 

@@ -38,6 +38,7 @@ class EnvironmentServiceImpleTest {
 	private com.wealth.bss.config.EvidenceJobSettings evidenceJob;
 	private com.wealth.bss.config.InterestJobSettings interestJob;
 	private com.wealth.bss.config.ResearchJobSettings researchJob;
+	private com.wealth.bss.config.TaskJobSettings taskJob;
 	private com.wealth.bss.config.DatabaseCopyJobSettings databaseCopyJob;
 	private EnvironmentServiceImple service;
 
@@ -53,8 +54,9 @@ class EnvironmentServiceImpleTest {
 		evidenceJob = new com.wealth.bss.config.EvidenceJobSettings();
 		interestJob = new com.wealth.bss.config.InterestJobSettings();
 		researchJob = new com.wealth.bss.config.ResearchJobSettings();
+		taskJob = new com.wealth.bss.config.TaskJobSettings();
 		databaseCopyJob = new com.wealth.bss.config.DatabaseCopyJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, "the-service-key", "deployed-code");
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -267,6 +269,47 @@ class EnvironmentServiceImpleTest {
 		var back = service.interestJobReset();
 		verify(settings).resetInterestJob();
 		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+
+	private com.wealth.common.model.dto.admin.TaskJobSettingsDto taskRequest(String cron) {
+		com.wealth.common.model.dto.admin.TaskJobSettingsDto r = new com.wealth.common.model.dto.admin.TaskJobSettingsDto();
+		r.setCron(cron);
+		return r;
+	}
+
+	@Test
+	void theTaskJobCronStartsBlankAnUpdateIsSavedBeforeItIsUsedAndResetGoesBackToBlank() {
+		var now = service.taskJobGet();
+		assertEquals("", now.getCron());
+		assertTrue(!now.isCustomised());
+
+		var changed = service.taskJobUpdate(taskRequest(" 0 */10 * * * * "));
+		verify(settings).saveTaskJob(new com.wealth.bss.config.TaskJobSettings.Values("0 */10 * * * *"));
+		assertEquals("0 */10 * * * *", changed.getCron());
+		assertTrue(changed.isCustomised());
+		assertEquals("0 */10 * * * *", service.pickTaskCron("the-service-key").getCron());
+
+		var back = service.taskJobReset();
+		verify(settings).resetTaskJob();
+		assertTrue(back.getCron().isEmpty() && !back.isCustomised());
+	}
+
+	@Test
+	void aTaskJobCronThatIsNotACronIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.taskJobUpdate(null)));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.taskJobUpdate(taskRequest(null))));
+		for (String bad : new String[] { "every day", "* * *", "0 61 * * * *", "0 */5 * * * * *", "x".repeat(101) }) {
+			assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.taskJobUpdate(taskRequest(bad))));
+		}
+		verify(settings, never()).saveTaskJob(any());
+		assertEquals("", taskJob.current().cron());
+	}
+
+	@Test
+	void theTaskCronIsGivenToAnotherServiceOnlyWithTheSharedKey() {
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickTaskCron("wrong")));
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickTaskCron(null)));
 	}
 
 	private com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto databaseCopyRequest(String cron) {
@@ -644,7 +687,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

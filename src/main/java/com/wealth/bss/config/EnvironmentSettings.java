@@ -21,6 +21,7 @@ import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
+import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -43,13 +44,15 @@ public class EnvironmentSettings {
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
+	private final TaskJobSettings taskJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob, DatabaseCopyJobSettings databaseCopyJob) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
+		this.taskJob = taskJob;
 		this.databaseCopyJob = databaseCopyJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
@@ -72,6 +75,7 @@ public class EnvironmentSettings {
 			pickEvidenceJob(find(rows, WealthServiceConstants.SETTING_JOB_EVIDENCE));
 			pickInterestJob(find(rows, WealthServiceConstants.SETTING_JOB_INTEREST));
 			pickResearchJob(find(rows, WealthServiceConstants.SETTING_JOB_RESEARCH));
+			pickTaskJob(find(rows, WealthServiceConstants.SETTING_JOB_TASK));
 			pickDatabaseCopyJob(find(rows, WealthServiceConstants.SETTING_JOB_DATABASE_COPY));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
@@ -229,6 +233,43 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The news research job settings could not be written", e);
+		}
+	}
+
+	// Same again for the task job cron: on its own, so a missing migration or a row that is not valid leaves no override (the BFF env cron is used).
+	private void pickTaskJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_TASK, taskJson(TaskJobSettings.defaults()), null, null)));
+				return;
+			}
+			TaskJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), TaskJobSettingsDto.class);
+			TaskJobSettings.Values values = new TaskJobSettings.Values(saved.getCron() == null ? "" : saved.getCron().trim());
+			if (TaskJobSettings.valid(values)) {
+				taskJob.set(values);
+			} else {
+				LOGGER.warn("The saved task job cron is not valid; the BFF env cron is used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The task job cron could not be picked from wealth_settings; the BFF env cron is used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveTaskJob(TaskJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_TASK, taskJson(values), null, null));
+	}
+
+	public void resetTaskJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_TASK, taskJson(TaskJobSettings.defaults()), null, null));
+	}
+
+	private static String taskJson(TaskJobSettings.Values values) {
+		TaskJobSettingsDto dto = new TaskJobSettingsDto();
+		dto.setCron(values.cron());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The task job cron could not be written", e);
 		}
 	}
 

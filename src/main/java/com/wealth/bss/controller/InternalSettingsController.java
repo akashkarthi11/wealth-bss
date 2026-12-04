@@ -12,6 +12,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 
 @RestController
 public class InternalSettingsController implements IfInternalSettingsContract {
@@ -30,5 +31,11 @@ public class InternalSettingsController implements IfInternalSettingsContract {
 	public ResponseEntity<ApiResponse<ConnectionDto, Void>> pick(String serviceKey, ConnectionRequestDto request) throws KarthiException {
 		LOGGER.info("Entering pick");
 		return responseTemplate.apires(environmentService.pickAddress(serviceKey, request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskCron(String serviceKey) throws KarthiException {
+		LOGGER.info("Entering taskCron");
+		return responseTemplate.apires(environmentService.pickTaskCron(serviceKey), BaseError.Success);
 	}
 }
