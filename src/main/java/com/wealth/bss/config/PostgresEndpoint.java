@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.sql.DataSource;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -124,8 +126,13 @@ public class PostgresEndpoint {
 		LOGGER.info("Postgres settings reset to the deployed ones by an admin");
 	}
 
-	// Whether these settings (null user or password = the current one) can open a connection, on a throwaway pool.
+	// Whether these settings (null user or password = the current one) can open a connection. The live pool is reused, not rebuilt, when the
+	// settings checked are exactly the ones already in use (no host, port, user or password change) - the common case, checked every few seconds
+	// by the failover watch and the Environment screen; a genuinely different candidate still gets its own throwaway pool.
 	public boolean isUp(String checkHost, int checkPort, String checkUsername, String checkPassword) {
+		if (checkHost.equals(host) && checkPort == port && checkUsername == null && checkPassword == null) {
+			return works(dataSource.current());
+		}
 		HikariDataSource probe = pool(checkHost, checkPort, checkUsername != null ? checkUsername : username,
 				checkPassword != null ? checkPassword : password, CHECK_MILLIS, 1);
 		try {
@@ -177,7 +184,7 @@ public class PostgresEndpoint {
 		this.changed = customised;
 	}
 
-	private boolean works(HikariDataSource pool) {
+	private boolean works(DataSource pool) {
 		try (Connection connection = pool.getConnection()) {
 			return connection.isValid((int) (CHECK_MILLIS / 1000));
 		} catch (Exception e) {

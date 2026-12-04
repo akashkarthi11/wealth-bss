@@ -54,6 +54,17 @@ class PostgresEndpointTest {
 	}
 
 	@Test
+	void checkingTheCurrentSettingsReusesTheLivePoolAndLeavesItUsable() {
+		PostgresEndpoint endpoint = new PostgresEndpoint("jdbc:postgresql://db.example.com/neondb?sslmode=require", "alice", "secret", 5, 1000);
+		assertFalse(endpoint.isPrimaryUp());
+		assertFalse(endpoint.isUp("db.example.com", 5432, null, null));
+		// The live pool was borrowed from, not replaced: the deployed address is unchanged and still the one in use.
+		assertEquals("db.example.com:5432", endpoint.current());
+		assertFalse(endpoint.isCustomised());
+		endpoint.dataSource().close();
+	}
+
+	@Test
 	void resetRestoresTheDeployedSettings() {
 		PostgresEndpoint endpoint = new PostgresEndpoint("jdbc:postgresql://db.example.com/neondb", "alice", "secret", 5, 1000);
 		endpoint.reset();
