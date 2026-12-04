@@ -67,9 +67,9 @@ public final class BillQueryConstants {
 	public static final String FIND_CARD_PAYMENTS = CANDIDATE_SELECT + "AND T.ACCOUNT_ID = CAST(? AS UUID) AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND = 'transfer' "
 			+ "AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
-	// A subscription payment: money out from the days before its date until today, on its account when it has one, for the same amount or with its name in the text.
+	// A subscription payment (an expense, or an investment such as a mandate or SIP): money out from the days before its date until today, on its account when it has one, for the same amount or with its name in the text.
 	public static final String FIND_SUBSCRIPTION_PAYMENTS = CANDIDATE_SELECT + "AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) "
-			+ "AND T.KIND = 'expense' AND (T.AMOUNT = ? OR LOWER(COALESCE(T.DESCRIPTION, '') || ' ' || COALESCE(T.CATEGORY, '')) LIKE ? ESCAPE '\\') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
+			+ "AND T.KIND IN ('expense', 'investment') AND (T.AMOUNT = ? OR LOWER(COALESCE(T.DESCRIPTION, '') || ' ' || COALESCE(T.CATEGORY, '')) LIKE ? ESCAPE '\\') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
 	public static final String MARK_PAID = "UPDATE " + OCCURRENCES + " SET STATUS = 'paid', TRANSACTION_ID = CAST(? AS UUID), ACTUAL_AMOUNT = ?, PAID_AT = NOW(), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'planned'";
