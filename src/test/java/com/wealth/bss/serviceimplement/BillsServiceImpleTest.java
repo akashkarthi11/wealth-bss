@@ -374,6 +374,15 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
+	void aCardsTotalDueThatIsPaidIsClosedAndItsNextPaymentDateMovesOneMonthOn() {
+		totalDueAfterPayment("26131.69");
+		when(bills.skipOccurrence(any(), any())).thenReturn(true);
+		assertTrue(service.alerts().getItems().isEmpty());
+		verify(bills).skipOccurrence(any(), any());
+		verify(bills).advanceSubscription(any(), any(), org.mockito.ArgumentMatchers.eq("2027-01-05"));
+	}
+
+	@Test
 	void aVariableSubscriptionWhoseCardHasNoBilledAmountShowsNoAmount() {
 		WealthSubscriptionEntity variable = subscription("2026-12-05", "monthly");
 		variable.setAmount(null);

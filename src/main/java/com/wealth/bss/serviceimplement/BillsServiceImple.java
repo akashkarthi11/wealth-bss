@@ -118,6 +118,7 @@ public class BillsServiceImple implements IfBillsService {
 			}
 			// a card's total due (a subscription with no fixed amount on a card) is gone once the card's billed amount is paid
 			if (isCardTotalDue(waiting, accounts) && !owes(accounts.get(waiting.getAccountId()), owed)) {
+				settleCardTotalDue(userId, waiting, subscriptions);
 				continue;
 			}
 			List<WealthBillCandidateEntity> found = candidatesOf(userId, waiting, today, accounts, subscriptions);
@@ -227,7 +228,18 @@ public class BillsServiceImple implements IfBillsService {
 		if (!billDao.markPaid(userId, waiting.getId(), transactionId, amount)) {
 			return false;
 		}
-		WealthSubscriptionEntity subscription = waiting.getSubscriptionId() == null ? null : subscriptions.get(waiting.getSubscriptionId());
+		advanceSubscription(userId, waiting, waiting.getSubscriptionId() == null ? null : subscriptions.get(waiting.getSubscriptionId()));
+		return true;
+	}
+
+	// A card's total due whose billed amount is already paid: the payment is closed and the next payment date moves one period on.
+	private void settleCardTotalDue(String userId, WealthBillOccurrenceEntity waiting, Map<String, WealthSubscriptionEntity> subscriptions) {
+		if (billDao.skipOccurrence(userId, waiting.getId())) {
+			advanceSubscription(userId, waiting, waiting.getSubscriptionId() == null ? null : subscriptions.get(waiting.getSubscriptionId()));
+		}
+	}
+
+	private void advanceSubscription(String userId, WealthBillOccurrenceEntity waiting, WealthSubscriptionEntity subscription) {
 		if (subscription != null && waiting.getDueDate().equals(subscription.getNextDueDate())) {
 			LocalDate next = nextDate(LocalDate.parse(waiting.getDueDate()), subscription.getFrequency());
 			if (next != null) {
@@ -235,7 +247,6 @@ public class BillsServiceImple implements IfBillsService {
 				subscription.setNextDueDate(next.toString());
 			}
 		}
-		return true;
 	}
 
 	// One period after a date; null for a frequency that has no period.
@@ -353,6 +364,8 @@ public class BillsServiceImple implements IfBillsService {
 
 	@Override
 	public SubscriptionsDto subscriptions() {
+		// the alerts are worked out first (kept for hours), so a card's paid total due has moved on before the dates are listed
+		alerts();
 		String userId = RequestHeaderUtil.getUserId();
 		LocalDate today = LocalDate.now(clock);
 		SubscriptionsDto result = new SubscriptionsDto();
