@@ -270,7 +270,12 @@ class EnvironmentServiceImpleTest {
 	}
 
 	private com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto databaseCopyRequest(String cron) {
+		return databaseCopyRequest(true, cron);
+	}
+
+	private com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto databaseCopyRequest(boolean enabled, String cron) {
 		com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto r = new com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto();
+		r.setEnabled(enabled);
 		r.setCron(cron);
 		return r;
 	}
@@ -279,16 +284,24 @@ class EnvironmentServiceImpleTest {
 	void theDatabaseCopyJobCronStartsBlankAnUpdateIsSavedBeforeItIsUsedAndResetGoesBackToBlank() {
 		var now = service.databaseCopyJobGet();
 		assertEquals("", now.getCron());
+		assertTrue(now.isEnabled());
 		assertTrue(!now.isCustomised());
 
 		var changed = service.databaseCopyJobUpdate(databaseCopyRequest(" 0 7 * * * * "));
-		verify(settings).saveDatabaseCopyJob(new com.wealth.bss.config.DatabaseCopyJobSettings.Values("0 7 * * * *"));
+		verify(settings).saveDatabaseCopyJob(new com.wealth.bss.config.DatabaseCopyJobSettings.Values(true, "0 7 * * * *"));
 		assertEquals("0 7 * * * *", changed.getCron());
 		assertTrue(changed.isCustomised());
 
 		var back = service.databaseCopyJobReset();
 		verify(settings).resetDatabaseCopyJob();
 		assertTrue(back.getCron().isEmpty() && !back.isCustomised());
+	}
+
+	@Test
+	void theDatabaseCopyJobCanBeTurnedOff() {
+		var changed = service.databaseCopyJobUpdate(databaseCopyRequest(false, "0 7 * * * *"));
+		verify(settings).saveDatabaseCopyJob(new com.wealth.bss.config.DatabaseCopyJobSettings.Values(false, "0 7 * * * *"));
+		assertTrue(!changed.isEnabled());
 	}
 
 	@Test

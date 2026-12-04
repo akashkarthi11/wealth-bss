@@ -14,13 +14,13 @@ public class DatabaseCopyJobSettings {
 	private static final KarthiLogger LOGGER = new KarthiLogger(DatabaseCopyJobSettings.class);
 
 	// One immutable value, swapped whole.
-	public record Values(String cron) {
+	public record Values(boolean enabled, String cron) {
 	}
 
 	private volatile Values values = defaults();
 
 	public static Values defaults() {
-		return new Values("");
+		return new Values(true, "");
 	}
 
 	public Values current() {
@@ -33,12 +33,12 @@ public class DatabaseCopyJobSettings {
 
 	public void set(Values next) {
 		this.values = next;
-		LOGGER.info("Database copy job cron set by an admin");
+		LOGGER.info("Database copy job settings set by an admin: " + (next.enabled() ? "on" : "off"));
 	}
 
 	public void reset() {
 		this.values = defaults();
-		LOGGER.info("Database copy job cron reset: the BFF env cron is used");
+		LOGGER.info("Database copy job settings reset: the BFF env cron is used");
 	}
 
 	// Blank (no override) or a six-field Spring cron expression.

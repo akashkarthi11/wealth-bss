@@ -63,6 +63,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	public DatabaseCopyJobSettingsDto pickCron(String presentedKey) {
 		requireServiceKey(presentedKey);
 		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setEnabled(jobSettings.current().enabled());
 		dto.setCron(jobSettings.current().cron());
 		dto.setCustomised(jobSettings.isCustomised());
 		return dto;

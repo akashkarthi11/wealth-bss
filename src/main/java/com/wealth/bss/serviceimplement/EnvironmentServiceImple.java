@@ -375,7 +375,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		String methodName = "databaseCopyJobUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		DatabaseCopyJobSettings.Values values = request == null || request.getCron() == null ? null : new DatabaseCopyJobSettings.Values(request.getCron().trim());
+		DatabaseCopyJobSettings.Values values = request == null || request.getCron() == null ? null : new DatabaseCopyJobSettings.Values(request.isEnabled(), request.getCron().trim());
 		if (!DatabaseCopyJobSettings.valid(values)) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -395,6 +395,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	private DatabaseCopyJobSettingsDto databaseCopyJobInfo() {
 		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setEnabled(databaseCopyJob.current().enabled());
 		dto.setCron(databaseCopyJob.current().cron());
 		dto.setCustomised(databaseCopyJob.isCustomised());
 		return dto;

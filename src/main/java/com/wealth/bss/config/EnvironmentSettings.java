@@ -240,7 +240,7 @@ public class EnvironmentSettings {
 				return;
 			}
 			DatabaseCopyJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), DatabaseCopyJobSettingsDto.class);
-			DatabaseCopyJobSettings.Values values = new DatabaseCopyJobSettings.Values(saved.getCron() == null ? "" : saved.getCron().trim());
+			DatabaseCopyJobSettings.Values values = new DatabaseCopyJobSettings.Values(saved.isEnabled(), saved.getCron() == null ? "" : saved.getCron().trim());
 			if (DatabaseCopyJobSettings.valid(values)) {
 				databaseCopyJob.set(values);
 			} else {
@@ -261,6 +261,7 @@ public class EnvironmentSettings {
 
 	private static String databaseCopyJson(DatabaseCopyJobSettings.Values values) {
 		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setEnabled(values.enabled());
 		dto.setCron(values.cron());
 		try {
 			return JSON.writeValueAsString(dto);

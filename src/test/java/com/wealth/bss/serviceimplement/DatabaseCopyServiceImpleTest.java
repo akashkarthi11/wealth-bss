@@ -39,10 +39,11 @@ class DatabaseCopyServiceImpleTest {
 
 	@Test
 	void pickCronReturnsTheSavedCronAndRejectsAWrongKey() {
-		jobSettings.set(new DatabaseCopyJobSettings.Values("0 15 * * * *"));
+		jobSettings.set(new DatabaseCopyJobSettings.Values(true, "0 15 * * * *"));
 		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, jobSettings, "the-key");
 		DatabaseCopyJobSettingsDto dto = service.pickCron("the-key");
 		assertEquals("0 15 * * * *", dto.getCron());
+		assertTrue(dto.isEnabled());
 		assertTrue(dto.isCustomised());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.pickCron("wrong")).getMessage());
 	}
