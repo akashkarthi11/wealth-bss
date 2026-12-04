@@ -21,6 +21,8 @@ public class DatabaseFailover {
 	private final String username;
 	private final String password;
 	private int failures;
+	private boolean primaryOff;
+	private boolean standbyOff;
 
 	public DatabaseFailover(PostgresEndpoint postgres, @Value("${WEALTH_FALLBACK_JDBC_URL:}") String url, @Value("${WEALTH_FALLBACK_DB_USERNAME:}") String username,
 			@Value("${WEALTH_FALLBACK_DB_PASSWORD:}") String password) {
@@ -45,6 +47,36 @@ public class DatabaseFailover {
 		return postgres.isOnFallback();
 	}
 
+	public boolean isPrimaryActive() {
+		return !primaryOff;
+	}
+
+	public boolean isStandbyActive() {
+		return !standbyOff;
+	}
+
+	// Admin switch (kept in memory; a restart turns both on). Off serves every query from the standby, read-only.
+	public synchronized boolean setPrimaryActive(boolean on) {
+		if (on) {
+			if (!postgres.isPrimaryUp()) {
+				return false;
+			}
+			postgres.restorePrimary();
+			failures = 0;
+			primaryOff = false;
+		} else {
+			postgres.fallbackTo(url, username, password);
+			primaryOff = true;
+		}
+		return true;
+	}
+
+	// Off stops the automatic switch to the standby and the copy into it.
+	public synchronized void setStandbyActive(boolean on) {
+		standbyOff = !on;
+		failures = 0;
+	}
+
 	public String url() {
 		return url;
 	}
@@ -61,6 +93,15 @@ public class DatabaseFailover {
 	@Scheduled(fixedDelayString = "${WEALTH_FALLBACK_CHECK_MILLIS:15000}", initialDelayString = "${WEALTH_FALLBACK_CHECK_MILLIS:15000}")
 	public synchronized void check() {
 		if (!isConfigured()) {
+			return;
+		}
+		if (primaryOff) {
+			if (!postgres.isOnFallback()) {
+				postgres.fallbackTo(url, username, password);
+			}
+			return;
+		}
+		if (standbyOff) {
 			return;
 		}
 		boolean up = postgres.isPrimaryUp();

@@ -86,7 +86,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	@Override
 	public int run(String presentedKey) {
 		requireServiceKey(presentedKey);
-		if (!failover.isConfigured() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+		if (!failover.isConfigured() || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
 		long started = System.currentTimeMillis();
@@ -111,7 +111,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	@Override
 	public int pullAgent(String presentedKey) {
 		requireServiceKey(presentedKey);
-		if (!failover.isConfigured() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+		if (!failover.isConfigured() || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
 		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {

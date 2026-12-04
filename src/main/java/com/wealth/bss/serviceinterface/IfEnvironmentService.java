@@ -42,6 +42,12 @@ public interface IfEnvironmentService {
 	// The standby database, read only: its address, whether it answers, and (customised) whether the BSS is serving from it now.
 	ConnectionDto postgresStandbyGet();
 
+	// Switch the main database on or off; off serves from the standby, read only.
+	ConnectionDto postgresActive(ConnectionRequestDto request);
+
+	// Switch the standby on or off; off stops the copy into it and the automatic fallback.
+	ConnectionDto postgresStandbyActive(ConnectionRequestDto request);
+
 	ConnectionDto postgresUpdate(ConnectionRequestDto request);
 
 	ConnectionDto postgresReset();

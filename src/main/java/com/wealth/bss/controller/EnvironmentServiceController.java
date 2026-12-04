@@ -219,6 +219,18 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresActive(ConnectionRequestDto request) throws KarthiException {
+		LOGGER.info("Entering postgresActive");
+		return responseTemplate.apires(environmentService.postgresActive(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresStandbyActive(ConnectionRequestDto request) throws KarthiException {
+		LOGGER.info("Entering postgresStandbyActive");
+		return responseTemplate.apires(environmentService.postgresStandbyActive(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<ConnectionDto, Void>> addressSave(ConnectionRequestDto request) throws KarthiException {
 		LOGGER.info("Entering addressSave");
 		return responseTemplate.apires(environmentService.addressSave(request), BaseError.Success);

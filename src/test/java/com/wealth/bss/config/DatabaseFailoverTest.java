@@ -60,4 +60,43 @@ class DatabaseFailoverTest {
 		org.junit.jupiter.api.Assertions.assertEquals("", DatabaseFailover.hostPort(null));
 		org.junit.jupiter.api.Assertions.assertEquals("", DatabaseFailover.hostPort("mysql://x/y"));
 	}
+
+	@Test
+	void switchingTheMainDatabaseOffServesFromTheStandbyAndStaysThereUntilItIsSwitchedOn() {
+		DatabaseFailover failover = failover("jdbc:postgresql://standby/db");
+		assertTrue(failover.setPrimaryActive(false));
+		verify(postgres).fallbackTo("jdbc:postgresql://standby/db", "u", "p");
+		assertFalse(failover.isPrimaryActive());
+		when(postgres.isOnFallback()).thenReturn(true);
+		when(postgres.isPrimaryUp()).thenReturn(true);
+		failover.check();
+		verify(postgres, never()).restorePrimary();
+		assertTrue(failover.setPrimaryActive(true));
+		verify(postgres).restorePrimary();
+		assertTrue(failover.isPrimaryActive());
+	}
+
+	@Test
+	void theMainDatabaseCannotBeSwitchedOnWhileItDoesNotAnswer() {
+		DatabaseFailover failover = failover("jdbc:postgresql://standby/db");
+		failover.setPrimaryActive(false);
+		when(postgres.isPrimaryUp()).thenReturn(false);
+		assertFalse(failover.setPrimaryActive(true));
+		verify(postgres, never()).restorePrimary();
+		assertFalse(failover.isPrimaryActive());
+	}
+
+	@Test
+	void withTheStandbyOffTheMainDatabaseIsNotProbedForASwitch() {
+		DatabaseFailover failover = failover("jdbc:postgresql://standby/db");
+		failover.setStandbyActive(false);
+		when(postgres.isPrimaryUp()).thenReturn(false);
+		for (int i = 0; i < 5; i++) {
+			failover.check();
+		}
+		verify(postgres, never()).fallbackTo(any(), any(), any());
+		assertFalse(failover.isStandbyActive());
+		failover.setStandbyActive(true);
+		assertTrue(failover.isStandbyActive());
+	}
 }

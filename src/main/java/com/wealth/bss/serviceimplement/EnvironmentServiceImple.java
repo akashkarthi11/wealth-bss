@@ -546,6 +546,52 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	}
 
 	@Override
+	public ConnectionDto postgresActive(ConnectionRequestDto request) {
+		String methodName = "postgresActive";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		boolean on = switchValue(request);
+		if (failover == null || !failover.isConfigured()) {
+			if (!on) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			return postgresInfo();
+		}
+		// Off needs a standby that is on and answering; on needs the main database to answer.
+		if (!on && !standbyAnswering()) {
+			throw new KarthiException(BaseError.CONNECTION_NOT_UP);
+		}
+		if (!failover.setPrimaryActive(on)) {
+			throw new KarthiException(BaseError.CONNECTION_NOT_UP);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return postgresInfo();
+	}
+
+	@Override
+	public ConnectionDto postgresStandbyActive(ConnectionRequestDto request) {
+		String methodName = "postgresStandbyActive";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		boolean on = switchValue(request);
+		if (failover == null || !failover.isConfigured()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		// The standby in use cannot be switched off.
+		if (!on && failover.isOnFallback()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		failover.setStandbyActive(on);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return postgresStandbyGet();
+	}
+
+	private boolean standbyAnswering() {
+		Matcher standby = HOST_PORT.matcher(DatabaseFailover.hostPort(failover.url()));
+		return failover.isStandbyActive() && standby.matches() && postgres.isUp(standby.group(1), Integer.parseInt(standby.group(3)), null, null);
+	}
+
+	@Override
 	public ConnectionDto postgresStandbyGet() {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		ConnectionDto dto = new ConnectionDto();
@@ -557,7 +603,12 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setUsername(failover.username());
 		dto.setPasswordSet(true);
 		dto.setCustomised(failover.isOnFallback());
+		dto.setEnabled(failover.isStandbyActive());
 		Matcher standby = HOST_PORT.matcher(dto.getUrl());
+		if (!failover.isStandbyActive()) {
+			dto.setStatus(WealthServiceConstants.STATUS_OFF);
+			return dto;
+		}
 		dto.setStatus(standby.matches() && postgres.isUp(standby.group(1), Integer.parseInt(standby.group(3)), null, null) ? WealthServiceConstants.STATUS_UP
 				: WealthServiceConstants.STATUS_DOWN);
 		return dto;
@@ -570,7 +621,13 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(postgres.isCustomised());
 		dto.setUsername(postgres.username());
 		dto.setPasswordSet(postgres.isPasswordSet());
+		boolean primaryOn = failover == null || failover.isPrimaryActive();
+		dto.setEnabled(primaryOn);
 		Matcher now = HOST_PORT.matcher(dto.getUrl());
+		if (!primaryOn) {
+			dto.setStatus(WealthServiceConstants.STATUS_OFF);
+			return dto;
+		}
 		dto.setStatus(now.matches() && postgres.isUp(now.group(1), Integer.parseInt(now.group(3)), null, null) ? WealthServiceConstants.STATUS_UP
 				: WealthServiceConstants.STATUS_DOWN);
 		return dto;

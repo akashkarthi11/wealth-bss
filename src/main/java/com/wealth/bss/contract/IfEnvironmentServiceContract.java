@@ -61,6 +61,12 @@ public interface IfEnvironmentServiceContract {
 	@PostMapping(WealthServiceConstants.ENV_POSTGRES_STANDBY_GET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresStandbyGet() throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.ENV_POSTGRES_ACTIVE)
+	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresActive(@RequestBody ConnectionRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_POSTGRES_STANDBY_ACTIVE)
+	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresStandbyActive(@RequestBody ConnectionRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.ENV_ADDRESS_SAVE)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> addressSave(@RequestBody ConnectionRequestDto request) throws KarthiException;
 
