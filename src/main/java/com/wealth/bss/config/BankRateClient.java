@@ -46,7 +46,8 @@ public class BankRateClient {
 	static final List<Source> SOURCES = List.of(
 			new Source("HDFC Bank", "https://www.hdfc.bank.in/savings-account/savings-interest-rate", Pattern.compile("Across All Account Balances " + FIGURE), "quarterly"),
 			new Source("Slice", "https://help.slice.bank.in/support/solutions/articles/84000396023-what-is-the-slice-savings-account-",
-					Pattern.compile("100% of the RBI repo rate, currently " + FIGURE), "daily"));
+					Pattern.compile("100% of the RBI repo rate, currently " + FIGURE), "daily"),
+			new Source("ICICI Bank", "https://www.icici.bank.in/personal-banking/accounts/savings-account/interest-rates", Pattern.compile("ICICI Bank currently offers a " + FIGURE + " per annum interest rate on all balances"), "quarterly"));
 
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final IfApiUsageService usage;

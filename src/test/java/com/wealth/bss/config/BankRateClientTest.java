@@ -28,6 +28,10 @@ class BankRateClientTest {
 	private static final String SLICE = "<html><head><meta name=\"description\" content=\" The slice savings account is designed for anyone seeking for simple and transparent banking. "
 			+ "You earn interest at 100% of the RBI repo rate, currently 6%, with daily interest payouts so your money grows from the moment you deposit.   There is no ...\" /></head></html>";
 
+	// As ICICI Bank's page carries it on 2026-12-04.
+	private static final String ICICI = "<p>This daily balance is the sum of all deposits minus withdrawals made during the day. ICICI Bank currently offers a 2.5% per annum interest rate on all balances. "
+			+ "Interest is credited every quarter, at the end of March, June, September and December.</p>";
+
 	private static Source source(String bank) {
 		return BankRateClient.SOURCES.stream().filter(s -> s.bank().equals(bank)).findFirst().orElseThrow();
 	}
@@ -49,6 +53,14 @@ class BankRateClientTest {
 		assertEquals("daily", read.creditFrequency());
 		assertTrue(read.evidence().contains("100% of the RBI repo rate, currently 6%"), read.evidence());
 		assertEquals(new BigDecimal("0.05250000"), BankRateClient.parse(source("Slice"), SLICE.replace("currently 6%", "currently 5.25 %")).annualRate());
+	}
+
+	@Test
+	void iciciRateIsReadFromTheSentenceOnItsPage() {
+		Published read = BankRateClient.parse(source("ICICI Bank"), ICICI);
+		assertEquals(new BigDecimal("0.02500000"), read.annualRate());
+		assertEquals("quarterly", read.creditFrequency());
+		assertTrue(read.evidence().contains("ICICI Bank currently offers a 2.5% per annum interest rate on all balances"), read.evidence());
 	}
 
 	@Test
@@ -77,7 +89,7 @@ class BankRateClientTest {
 			return SLICE;
 		});
 
-		assertEquals(List.of("HDFC Bank", "Slice"), client.banks());
+		assertEquals(List.of("HDFC Bank", "Slice", "ICICI Bank"), client.banks());
 		assertEquals(new BigDecimal("0.06000000"), client.read(" slice ").annualRate());
 		assertEquals(List.of("https://help.slice.bank.in/support/solutions/articles/84000396023-what-is-the-slice-savings-account-"), asked);
 		verify(usage).recordExternal(eq("bank-rates"), eq("Slice"), eq(true), anyLong());
