@@ -42,6 +42,7 @@ import com.wealth.bss.common.model.entity.WealthPersonEntity;
 import com.wealth.bss.common.model.entity.WealthPersonEntryEntity;
 import com.wealth.bss.common.model.entity.WealthPersonRollupEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
@@ -840,6 +841,11 @@ public class PeopleServiceImple implements IfPeopleService {
 			line.setPaid(bill ? item.isPaid() : null);
 			line.setComments(item.getComments());
 			dto.getItems().add(line);
+		}
+		WealthUserEntity pay = peopleDao.findOwnerPay(owner.getUserId());
+		if (pay != null && pay.getUpiId() != null && !pay.getUpiId().isBlank()) {
+			dto.setPayUpiId(pay.getUpiId());
+			dto.setPayName(pay.getDisplayName());
 		}
 		for (WealthLendRequestEntity sent : peopleDao.findLendViewRequests(me.getId())) {
 			LendViewRequestRowDto row = new LendViewRequestRowDto();

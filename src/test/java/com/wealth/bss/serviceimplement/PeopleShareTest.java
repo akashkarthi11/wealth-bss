@@ -212,9 +212,16 @@ class PeopleShareTest {
 		bill.setStatus("active");
 		when(dao.findShares(any())).thenReturn(List.of(bill));
 
+		com.wealth.bss.common.model.entity.WealthUserEntity ownerUser = new com.wealth.bss.common.model.entity.WealthUserEntity();
+		ownerUser.setDisplayName("Karthi");
+		ownerUser.setUpiId("karthi@oksbi");
+		when(dao.findOwnerPay(USER)).thenReturn(ownerUser);
+
 		LendViewDto dto = service.lendView(view(TOKEN));
 
 		assertEquals("Dev", dto.getName());
+		assertEquals("karthi@oksbi", dto.getPayUpiId());
+		assertEquals("Karthi", dto.getPayName());
 		assertEquals(new BigDecimal("1100.00"), dto.getOwed());
 		assertEquals(2, dto.getItems().size(), "only this person's lines");
 		assertTrue(dto.getItems().stream().noneMatch(i -> i.getAmount().compareTo(new BigDecimal("77777.00")) == 0));
@@ -223,5 +230,10 @@ class PeopleShareTest {
 		String everything = dto.getItems().toString() + dto.getName();
 		assertFalse(everything.contains("6136") || everything.contains("HDFC") || everything.contains("998877") || everything.contains("Secret Sam"));
 		verify(limiter).attempt(eq("lendview:203.0.113.5"), anyLong(), anyLong());
+
+		ownerUser.setUpiId("  ");
+		LendViewDto without = service.lendView(view(TOKEN));
+		assertNull(without.getPayUpiId(), "no pay details when the owner has no UPI ID");
+		assertNull(without.getPayName());
 	}
 }

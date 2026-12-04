@@ -14,6 +14,7 @@ import com.wealth.bss.common.model.entity.WealthPersonEntity;
 import com.wealth.bss.common.model.entity.WealthPersonEntryEntity;
 import com.wealth.bss.common.model.entity.WealthPersonRollupEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.wealth.bss.common.model.entity.WealthUserEntity;
 
 // Reads for the People list. userId (in the PaginationDto) is the caller; every method returns that user's own rows only.
 public interface IfWealthPeopleDao {
@@ -150,6 +151,9 @@ public interface IfWealthPeopleDao {
 
 	// The person's ten latest "I've paid" messages with their state, newest first.
 	List<WealthLendRequestEntity> findLendViewRequests(String personId);
+
+	// The owner's name and UPI ID (display name and upiId set), for the pay button on the share link; null when the user is not found.
+	WealthUserEntity findOwnerPay(String userId);
 
 	// True when the line (not deleted) belongs to the person.
 	boolean entryOfPerson(String entryId, String personId);

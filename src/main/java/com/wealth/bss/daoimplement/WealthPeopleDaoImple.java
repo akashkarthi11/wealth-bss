@@ -22,6 +22,7 @@ import com.wealth.bss.common.model.entity.WealthPersonEntity;
 import com.wealth.bss.common.model.entity.WealthPersonEntryEntity;
 import com.wealth.bss.common.model.entity.WealthPersonRollupEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.QueryConstants;
 import com.wealth.bss.query.RepaymentQueryConstants;
@@ -430,6 +431,12 @@ public class WealthPeopleDaoImple extends WealthBaseDaoImple implements IfWealth
 	@Override
 	public List<WealthLendRequestEntity> findLendViewRequests(String personId) {
 		return jdbcTemplate.query(QueryConstants.FIND_LEND_VIEW_REQUESTS, new BeanPropertyRowMapper<>(WealthLendRequestEntity.class), personId);
+	}
+
+	@Override
+	public WealthUserEntity findOwnerPay(String userId) {
+		List<WealthUserEntity> rows = jdbcTemplate.query(QueryConstants.FIND_OWNER_PAY, new BeanPropertyRowMapper<>(WealthUserEntity.class), userId);
+		return rows.isEmpty() ? null : rows.get(0);
 	}
 
 	@Override
