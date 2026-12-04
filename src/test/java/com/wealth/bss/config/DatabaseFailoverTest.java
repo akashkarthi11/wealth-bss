@@ -51,4 +51,13 @@ class DatabaseFailoverTest {
 		verify(postgres, times(1)).restorePrimary();
 		assertTrue(failover.isConfigured());
 	}
+
+	@Test
+	void theHostAndPortAreReadFromAJdbcAddressWithoutAnyLogin() {
+		org.junit.jupiter.api.Assertions.assertEquals("ep-x.neon.tech:5432", DatabaseFailover.hostPort("jdbc:postgresql://ep-x.neon.tech/neondb?sslmode=require"));
+		org.junit.jupiter.api.Assertions.assertEquals("127.0.0.1:15432", DatabaseFailover.hostPort("jdbc:postgresql://127.0.0.1:15432/wealth"));
+		org.junit.jupiter.api.Assertions.assertEquals("db:6000", DatabaseFailover.hostPort("postgresql://user:secret@db:6000/x"));
+		org.junit.jupiter.api.Assertions.assertEquals("", DatabaseFailover.hostPort(null));
+		org.junit.jupiter.api.Assertions.assertEquals("", DatabaseFailover.hostPort("mysql://x/y"));
+	}
 }

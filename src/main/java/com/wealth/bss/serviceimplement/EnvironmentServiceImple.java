@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,7 @@ import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.KafkaEndpoint;
+import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.PostgresEndpoint;
 import com.wealth.bss.config.RedisEndpoint;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -533,6 +535,32 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			throw new KarthiException(BaseError.CONNECTION_ADDRESS_INVALID);
 		}
 		return url;
+	}
+
+	// Set by Spring after construction; absent when no standby is configured.
+	private DatabaseFailover failover;
+
+	@Autowired(required = false)
+	public void setFailover(DatabaseFailover failover) {
+		this.failover = failover;
+	}
+
+	@Override
+	public ConnectionDto postgresStandbyGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		ConnectionDto dto = new ConnectionDto();
+		if (failover == null || !failover.isConfigured()) {
+			dto.setStatus(WealthServiceConstants.STATUS_NOT_CONFIGURED);
+			return dto;
+		}
+		dto.setUrl(DatabaseFailover.hostPort(failover.url()));
+		dto.setUsername(failover.username());
+		dto.setPasswordSet(true);
+		dto.setCustomised(failover.isOnFallback());
+		Matcher standby = HOST_PORT.matcher(dto.getUrl());
+		dto.setStatus(standby.matches() && postgres.isUp(standby.group(1), Integer.parseInt(standby.group(3)), null, null) ? WealthServiceConstants.STATUS_UP
+				: WealthServiceConstants.STATUS_DOWN);
+		return dto;
 	}
 
 	private ConnectionDto postgresInfo() {

@@ -53,6 +53,7 @@ public final class WealthServiceConstants {
 	public static final String ENV_POSTGRES_GET = "/postgres/get";
 	public static final String ENV_POSTGRES_UPDATE = "/postgres/update";
 	public static final String ENV_POSTGRES_RESET = "/postgres/reset";
+	public static final String ENV_POSTGRES_STANDBY_GET = "/postgres-standby/get";
 	public static final String ENV_ADDRESS_SAVE = "/address/save";
 	public static final String ENV_SIGNUP_GET = "/signup/get";
 	public static final String ENV_SIGNUP_UPDATE = "/signup/update";

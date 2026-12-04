@@ -57,6 +57,10 @@ public interface IfEnvironmentServiceContract {
 	@PostMapping(WealthServiceConstants.ENV_POSTGRES_RESET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresReset() throws KarthiException;
 
+	// The standby database (read only), shown next to the main one.
+	@PostMapping(WealthServiceConstants.ENV_POSTGRES_STANDBY_GET)
+	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresStandbyGet() throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.ENV_ADDRESS_SAVE)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> addressSave(@RequestBody ConnectionRequestDto request) throws KarthiException;
 

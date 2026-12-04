@@ -31,6 +31,12 @@ public class DatabaseFailover {
 		this.password = password == null ? "" : password;
 	}
 
+	// host:port of a JDBC address (port 5432 when none is written); blank when it cannot be read.
+	public static String hostPort(String jdbcUrl) {
+		java.util.regex.Matcher found = java.util.regex.Pattern.compile("^(?:jdbc:)?postgres(?:ql)?://(?:[^@/]*@)?([^/:?]+)(?::(\\d{1,5}))?(?:[/?].*)?$").matcher(jdbcUrl == null ? "" : jdbcUrl.trim());
+		return found.matches() ? found.group(1) + ":" + (found.group(2) == null ? "5432" : found.group(2)) : "";
+	}
+
 	public boolean isConfigured() {
 		return !url.isEmpty();
 	}

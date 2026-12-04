@@ -39,6 +39,9 @@ public interface IfEnvironmentService {
 	// request.url holds host:port; the database name and options stay as deployed.
 	ConnectionDto postgresGet();
 
+	// The standby database, read only: its address, whether it answers, and (customised) whether the BSS is serving from it now.
+	ConnectionDto postgresStandbyGet();
+
 	ConnectionDto postgresUpdate(ConnectionRequestDto request);
 
 	ConnectionDto postgresReset();
