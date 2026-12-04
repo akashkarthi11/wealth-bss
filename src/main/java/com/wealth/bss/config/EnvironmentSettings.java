@@ -17,6 +17,7 @@ import com.wealth.bss.common.model.dao.IfWealthSettingDao;
 import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -42,12 +43,14 @@ public class EnvironmentSettings {
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
+	private final DatabaseCopyJobSettings databaseCopyJob;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
+		this.databaseCopyJob = databaseCopyJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
@@ -69,6 +72,7 @@ public class EnvironmentSettings {
 			pickEvidenceJob(find(rows, WealthServiceConstants.SETTING_JOB_EVIDENCE));
 			pickInterestJob(find(rows, WealthServiceConstants.SETTING_JOB_INTEREST));
 			pickResearchJob(find(rows, WealthServiceConstants.SETTING_JOB_RESEARCH));
+			pickDatabaseCopyJob(find(rows, WealthServiceConstants.SETTING_JOB_DATABASE_COPY));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -225,6 +229,43 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The news research job settings could not be written", e);
+		}
+	}
+
+	// Same again for the standby database copy job cron: on its own, so a missing migration or a row that is not valid leaves no override (the BFF env cron is used).
+	private void pickDatabaseCopyJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_DATABASE_COPY, databaseCopyJson(DatabaseCopyJobSettings.defaults()), null, null)));
+				return;
+			}
+			DatabaseCopyJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), DatabaseCopyJobSettingsDto.class);
+			DatabaseCopyJobSettings.Values values = new DatabaseCopyJobSettings.Values(saved.getCron() == null ? "" : saved.getCron().trim());
+			if (DatabaseCopyJobSettings.valid(values)) {
+				databaseCopyJob.set(values);
+			} else {
+				LOGGER.warn("The saved database copy job cron is not valid; the BFF env cron is used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The database copy job cron could not be picked from wealth_settings; the BFF env cron is used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveDatabaseCopyJob(DatabaseCopyJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_DATABASE_COPY, databaseCopyJson(values), null, null));
+	}
+
+	public void resetDatabaseCopyJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_DATABASE_COPY, databaseCopyJson(DatabaseCopyJobSettings.defaults()), null, null));
+	}
+
+	private static String databaseCopyJson(DatabaseCopyJobSettings.Values values) {
+		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setCron(values.cron());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The database copy job cron could not be written", e);
 		}
 	}
 

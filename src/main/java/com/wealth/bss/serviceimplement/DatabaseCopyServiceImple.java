@@ -22,12 +22,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.wealth.bss.config.DatabaseCopyJobSettings;
 import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.PostgresEndpoint;
 import com.wealth.bss.serviceinterface.IfDatabaseCopyService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
 // Hourly full copy of the main database into the standby in one standby transaction; the standby's triggers are off meanwhile, so the copy stays exact.
 // Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added; a table whose columns differ is skipped and logged.
@@ -45,21 +47,30 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 
 	private final PostgresEndpoint postgres;
 	private final DatabaseFailover failover;
+	private final DatabaseCopyJobSettings jobSettings;
 	private final String serviceKey;
 	private final AtomicBoolean running = new AtomicBoolean(false);
 
-	public DatabaseCopyServiceImple(PostgresEndpoint postgres, DatabaseFailover failover, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+	public DatabaseCopyServiceImple(PostgresEndpoint postgres, DatabaseFailover failover, DatabaseCopyJobSettings jobSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
 		this.postgres = postgres;
 		this.failover = failover;
+		this.jobSettings = jobSettings;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
+	}
+
+	// The BFF reads this once a tick (no admin token, the shared service key only) to learn the cron saved on the Environment screen.
+	@Override
+	public DatabaseCopyJobSettingsDto pickCron(String presentedKey) {
+		requireServiceKey(presentedKey);
+		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setCron(jobSettings.current().cron());
+		dto.setCustomised(jobSettings.isCustomised());
+		return dto;
 	}
 
 	@Override
 	public int run(String presentedKey) {
-		if (serviceKey.isEmpty() || presentedKey == null
-				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
-			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
-		}
+		requireServiceKey(presentedKey);
 		if (!failover.isConfigured() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
@@ -74,6 +85,13 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			return 0;
 		} finally {
 			running.set(false);
+		}
+	}
+
+	private void requireServiceKey(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
 	}
 

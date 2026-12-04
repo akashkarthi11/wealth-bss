@@ -12,6 +12,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -83,6 +84,24 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException {
 		LOGGER.info("Entering researchJobReset");
 		return responseTemplate.apires(environmentService.researchJobReset(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobGet() throws KarthiException {
+		LOGGER.info("Entering databaseCopyJobGet");
+		return responseTemplate.apires(environmentService.databaseCopyJobGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobUpdate(DatabaseCopyJobSettingsDto request) throws KarthiException {
+		LOGGER.info("Entering databaseCopyJobUpdate");
+		return responseTemplate.apires(environmentService.databaseCopyJobUpdate(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobReset() throws KarthiException {
+		LOGGER.info("Entering databaseCopyJobReset");
+		return responseTemplate.apires(environmentService.databaseCopyJobReset(), BaseError.Success);
 	}
 
 	@Override

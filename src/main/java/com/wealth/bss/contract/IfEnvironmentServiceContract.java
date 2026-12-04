@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -94,6 +95,15 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_RESEARCH_JOBS_RESET)
 	ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DATABASE_COPY_JOBS_GET)
+	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DATABASE_COPY_JOBS_UPDATE)
+	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobUpdate(@RequestBody DatabaseCopyJobSettingsDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DATABASE_COPY_JOBS_RESET)
+	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobReset() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_GMAIL_JOBS_GET)
 	ResponseEntity<ApiResponse<GmailJobSettingsDto, Void>> gmailJobsGet() throws KarthiException;

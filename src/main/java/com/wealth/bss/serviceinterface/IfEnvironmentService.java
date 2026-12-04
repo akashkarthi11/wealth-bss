@@ -2,6 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -83,6 +84,13 @@ public interface IfEnvironmentService {
 
 	// Admin: back to the deployed news research settings.
 	ResearchJobSettingsDto researchJobReset();
+
+	// Admin: the BFF database copy job cron (blank means the BFF env cron is used). INVALID_REQUEST for a text that is not a six-field cron.
+	DatabaseCopyJobSettingsDto databaseCopyJobGet();
+
+	DatabaseCopyJobSettingsDto databaseCopyJobUpdate(DatabaseCopyJobSettingsDto request);
+
+	DatabaseCopyJobSettingsDto databaseCopyJobReset();
 
 	// Admin: saves the address a service uses (request.key ui_to_bff or bff_to_bss, request.url the address) in wealth_settings.
 	ConnectionDto addressSave(ConnectionRequestDto request);

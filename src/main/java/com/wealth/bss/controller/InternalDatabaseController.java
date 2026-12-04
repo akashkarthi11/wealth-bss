@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
 @RestController
 public class InternalDatabaseController implements IfInternalDatabaseContract {
@@ -28,5 +29,10 @@ public class InternalDatabaseController implements IfInternalDatabaseContract {
 	public ResponseEntity<ApiResponse<Integer, Void>> copy(String serviceKey) throws KarthiException {
 		LOGGER.info("Entering database copy");
 		return responseTemplate.apires(copyService.run(serviceKey), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> copyCron(String serviceKey) throws KarthiException {
+		return responseTemplate.apires(copyService.pickCron(serviceKey), BaseError.Success);
 	}
 }

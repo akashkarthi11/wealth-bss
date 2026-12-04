@@ -74,6 +74,13 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_EVIDENCE_RUN_DUE = "/run-due";
 	public static final String INTERNAL_DATABASE_BASE = "/wealth-service/api/v1/internal/database";
 	public static final String INTERNAL_DATABASE_COPY = "/copy";
+	// The standby database copy job cron: its setting row, the Environment screen routes and the service-to-service read.
+	public static final String SETTING_JOB_DATABASE_COPY = "job_database_copy";
+	public static final String ENV_DATABASE_COPY_JOBS_GET = "/jobs/database-copy/get";
+	public static final String ENV_DATABASE_COPY_JOBS_UPDATE = "/jobs/database-copy/update";
+	public static final String ENV_DATABASE_COPY_JOBS_RESET = "/jobs/database-copy/reset";
+	public static final String INTERNAL_DATABASE_COPY_CRON = "/copy-cron";
+	public static final int DATABASE_COPY_JOB_CRON_MAX_LENGTH = 100;
 	public static final String EVIDENCE_JOB_LOCK_PREFIX = "wealth:evidence-job:";
 	public static final int EVIDENCE_JOB_LOCK_HOURS = 20;
 	// A stock someone just added gets its price history, evidence and Stock Advisor run at once; this lock keeps the next ticks from starting that chain again while it runs or has just failed.

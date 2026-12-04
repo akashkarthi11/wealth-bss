@@ -13,21 +13,24 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import com.wealth.bss.config.DatabaseCopyJobSettings;
 import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.PostgresEndpoint;
 import com.wealth.bss.serviceimplement.DatabaseCopyServiceImple.ForeignKey;
 import com.wealth.bss.serviceimplement.DatabaseCopyServiceImple.Plan;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
 class DatabaseCopyServiceImpleTest {
 
 	private final PostgresEndpoint postgres = mock(PostgresEndpoint.class);
 	private final DatabaseFailover failover = mock(DatabaseFailover.class);
+	private final DatabaseCopyJobSettings jobSettings = new DatabaseCopyJobSettings();
 
 	@Test
 	void aWrongOrMissingServiceKeyIsRefusedBeforeAnythingIsTouched() {
-		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, "the-key");
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, jobSettings, "the-key");
 		for (String key : new String[] { null, "", "wrong" }) {
 			assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.run(key)).getMessage());
 		}
@@ -35,8 +38,18 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void pickCronReturnsTheSavedCronAndRejectsAWrongKey() {
+		jobSettings.set(new DatabaseCopyJobSettings.Values("0 15 * * * *"));
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, jobSettings, "the-key");
+		DatabaseCopyJobSettingsDto dto = service.pickCron("the-key");
+		assertEquals("0 15 * * * *", dto.getCron());
+		assertTrue(dto.isCustomised());
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.pickCron("wrong")).getMessage());
+	}
+
+	@Test
 	void nothingRunsWithoutAStandbyOrWhileTheAppServesFromTheStandby() {
-		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, "the-key");
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, jobSettings, "the-key");
 		when(failover.isConfigured()).thenReturn(false);
 		assertEquals(0, service.run("the-key"));
 		when(failover.isConfigured()).thenReturn(true);

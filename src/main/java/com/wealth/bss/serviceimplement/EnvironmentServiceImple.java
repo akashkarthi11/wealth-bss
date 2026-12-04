@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.wealth.bss.config.DatabaseCopyJobSettings;
 import com.wealth.bss.config.EnvironmentSettings;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.InterestJobSettings;
@@ -27,6 +28,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -52,14 +54,17 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
+	private final DatabaseCopyJobSettings databaseCopyJob;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob,
+			DatabaseCopyJobSettings databaseCopyJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
+		this.databaseCopyJob = databaseCopyJob;
 		this.jobs = jobs;
 		this.gmailJobs = gmailJobs;
 		this.requestContextService = requestContextService;
@@ -356,6 +361,42 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(researchJob.isCustomised());
 		dto.setLastRunAt(researchJob.lastRunAt() == null ? null : researchJob.lastRunAt().toString());
 		dto.setLastNote(researchJob.lastNote());
+		return dto;
+	}
+
+	@Override
+	public DatabaseCopyJobSettingsDto databaseCopyJobGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		return databaseCopyJobInfo();
+	}
+
+	@Override
+	public DatabaseCopyJobSettingsDto databaseCopyJobUpdate(DatabaseCopyJobSettingsDto request) {
+		String methodName = "databaseCopyJobUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		DatabaseCopyJobSettings.Values values = request == null || request.getCron() == null ? null : new DatabaseCopyJobSettings.Values(request.getCron().trim());
+		if (!DatabaseCopyJobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveDatabaseCopyJob(values);
+		databaseCopyJob.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return databaseCopyJobInfo();
+	}
+
+	@Override
+	public DatabaseCopyJobSettingsDto databaseCopyJobReset() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		settings.resetDatabaseCopyJob();
+		databaseCopyJob.reset();
+		return databaseCopyJobInfo();
+	}
+
+	private DatabaseCopyJobSettingsDto databaseCopyJobInfo() {
+		DatabaseCopyJobSettingsDto dto = new DatabaseCopyJobSettingsDto();
+		dto.setCron(databaseCopyJob.current().cron());
+		dto.setCustomised(databaseCopyJob.isCustomised());
 		return dto;
 	}
 

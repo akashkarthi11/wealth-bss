@@ -38,6 +38,7 @@ class EnvironmentServiceImpleTest {
 	private com.wealth.bss.config.EvidenceJobSettings evidenceJob;
 	private com.wealth.bss.config.InterestJobSettings interestJob;
 	private com.wealth.bss.config.ResearchJobSettings researchJob;
+	private com.wealth.bss.config.DatabaseCopyJobSettings databaseCopyJob;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -52,7 +53,8 @@ class EnvironmentServiceImpleTest {
 		evidenceJob = new com.wealth.bss.config.EvidenceJobSettings();
 		interestJob = new com.wealth.bss.config.InterestJobSettings();
 		researchJob = new com.wealth.bss.config.ResearchJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, "the-service-key", "deployed-code");
+		databaseCopyJob = new com.wealth.bss.config.DatabaseCopyJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -265,6 +267,39 @@ class EnvironmentServiceImpleTest {
 		var back = service.interestJobReset();
 		verify(settings).resetInterestJob();
 		assertTrue(back.isEnabled() && !back.isCustomised());
+	}
+
+	private com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto databaseCopyRequest(String cron) {
+		com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto r = new com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto();
+		r.setCron(cron);
+		return r;
+	}
+
+	@Test
+	void theDatabaseCopyJobCronStartsBlankAnUpdateIsSavedBeforeItIsUsedAndResetGoesBackToBlank() {
+		var now = service.databaseCopyJobGet();
+		assertEquals("", now.getCron());
+		assertTrue(!now.isCustomised());
+
+		var changed = service.databaseCopyJobUpdate(databaseCopyRequest(" 0 7 * * * * "));
+		verify(settings).saveDatabaseCopyJob(new com.wealth.bss.config.DatabaseCopyJobSettings.Values("0 7 * * * *"));
+		assertEquals("0 7 * * * *", changed.getCron());
+		assertTrue(changed.isCustomised());
+
+		var back = service.databaseCopyJobReset();
+		verify(settings).resetDatabaseCopyJob();
+		assertTrue(back.getCron().isEmpty() && !back.isCustomised());
+	}
+
+	@Test
+	void aDatabaseCopyJobCronThatIsNotACronIsRefusedAndNothingIsSavedOrChanged() {
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.databaseCopyJobUpdate(null)));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.databaseCopyJobUpdate(databaseCopyRequest(null))));
+		for (String bad : new String[] { "every day", "* * *", "0 61 * * * *", "0 */5 * * * * *", "x".repeat(101) }) {
+			assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.databaseCopyJobUpdate(databaseCopyRequest(bad))));
+		}
+		verify(settings, never()).saveDatabaseCopyJob(any());
+		assertEquals("", databaseCopyJob.current().cron());
 	}
 
 	@Test
@@ -596,7 +631,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 
