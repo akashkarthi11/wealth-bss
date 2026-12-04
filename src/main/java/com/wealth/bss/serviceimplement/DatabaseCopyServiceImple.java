@@ -6,6 +6,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Savepoint;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -45,6 +46,19 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			+ "WHERE contype = 'f' AND connamespace = 'public'::regnamespace";
 	private static final String SEQUENCES = "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL";
 
+	// What the AI agent writes on the standby (it cannot reach the main): table, created column, updated column; parents before children. Pulled back into the main before every copy.
+	private static final List<String[]> AGENT_TABLES = List.of(
+			new String[] { "wealth_stock_advisor_runs", "created_at", "updated_at" },
+			new String[] { "wealth_stock_advisor_run_jobs", "created_at", "updated_at" },
+			new String[] { "wealth_stock_advisor_messages", "created_at", "updt_dt" },
+			new String[] { "wealth_stock_advisor_agent_outputs", "created_at", "updt_dt" },
+			new String[] { "wealth_stock_advisor_bull_bear_cases", "created_at", "updated_at" },
+			new String[] { "wealth_stock_advisor_predictions", "created_at", "updt_dt" },
+			new String[] { "wealth_stock_advisor_reports", "created_at", "updt_dt" },
+			new String[] { "wealth_stock_advisor_research_sources", "created_at", "updt_dt" });
+	private static final int FULL_PULL_MINUTES = 1440;
+	private static final int QUICK_PULL_MINUTES = 15;
+
 	private final PostgresEndpoint postgres;
 	private final DatabaseFailover failover;
 	private final DatabaseCopyJobSettings jobSettings;
@@ -77,7 +91,11 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		}
 		long started = System.currentTimeMillis();
 		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {
+			long pulled = pullAgentWrites(source, standby, FULL_PULL_MINUTES);
 			Result result = copy(source, standby);
+			if (pulled > 0) {
+				LOGGER.info("Database copy: " + pulled + " AI agent rows pulled back into the main first");
+			}
 			LOGGER.info("Database copy: " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
 					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
 			return result.tables;
@@ -87,6 +105,91 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		} finally {
 			running.set(false);
 		}
+	}
+
+	// Every minute: the AI agent's recent writes on the standby are merged into the main, so the Stock Advisor screens and the BSS see a run as it moves.
+	@Override
+	public int pullAgent(String presentedKey) {
+		requireServiceKey(presentedKey);
+		if (!failover.isConfigured() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+			return 0;
+		}
+		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {
+			return (int) pullAgentWrites(source, standby, QUICK_PULL_MINUTES);
+		} catch (Exception e) {
+			LOGGER.warn("Pulling the AI agent's rows back failed (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+			return 0;
+		} finally {
+			running.set(false);
+		}
+	}
+
+	// Rows the agent created or changed in the last minutes are written into the main when the main has no such row or an older one. A row that clashes with another key is skipped and logged.
+	// A failure stops the whole copy, so nothing the agent wrote is wiped.
+	private long pullAgentWrites(Connection main, Connection standby, int minutes) throws SQLException {
+		Map<String, Map<String, String>> here = columns(main);
+		Map<String, Map<String, String>> there = columns(standby);
+		long pulled = 0;
+		main.setAutoCommit(false);
+		try {
+			for (String[] table : AGENT_TABLES) {
+				Map<String, String> columns = here.get(table[0]);
+				if (columns == null || !columns.equals(there.get(table[0]))) {
+					LOGGER.warn("AI agent rows not pulled for " + table[0] + ": the columns differ between the main and the standby");
+					continue;
+				}
+				pulled += pullTable(main, standby, table, columns, minutes);
+			}
+			main.commit();
+			return pulled;
+		} catch (SQLException | RuntimeException e) {
+			main.rollback();
+			throw e;
+		} finally {
+			main.setAutoCommit(true);
+		}
+	}
+
+	private long pullTable(Connection main, Connection standby, String[] table, Map<String, String> columns, int minutes) throws SQLException {
+		List<String> names = new ArrayList<>(columns.keySet());
+		long rows = 0;
+		long skipped = 0;
+		try (PreparedStatement read = standby.prepareStatement(pullSelect(table, names)); PreparedStatement write = main.prepareStatement(upsertSql(table, columns))) {
+			read.setInt(1, minutes);
+			read.setInt(2, minutes);
+			try (ResultSet rs = read.executeQuery()) {
+				while (rs.next()) {
+					for (int i = 1; i <= names.size(); i++) {
+						write.setString(i, rs.getString(i));
+					}
+					Savepoint point = main.setSavepoint();
+					try {
+						rows += write.executeUpdate();
+					} catch (SQLException e) {
+						main.rollback(point);
+						skipped++;
+					}
+				}
+			}
+		}
+		if (skipped > 0) {
+			LOGGER.warn("AI agent rows skipped in " + table[0] + ": " + skipped + " clash with another key in the main");
+		}
+		return rows;
+	}
+
+	static String pullSelect(String[] table, List<String> names) {
+		return "SELECT " + String.join(", ", names.stream().map(c -> quote(c) + "::text").toList()) + " FROM " + quote(table[0])
+				+ " WHERE " + quote(table[1]) + " > now() - make_interval(mins => ?) OR " + quote(table[2]) + " > now() - make_interval(mins => ?)";
+	}
+
+	// Insert by id; an existing row is replaced only when the standby's copy was changed later.
+	static String upsertSql(String[] table, Map<String, String> columns) {
+		List<String> names = new ArrayList<>(columns.keySet());
+		return "INSERT INTO " + quote(table[0]) + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
+				+ String.join(", ", names.stream().map(c -> "?::" + columns.get(c)).toList()) + ") ON CONFLICT (id) DO UPDATE SET "
+				+ String.join(", ", names.stream().filter(c -> !c.equals("id")).map(c -> quote(c) + " = EXCLUDED." + quote(c)).toList())
+				+ " WHERE " + quote(table[0]) + "." + quote(table[2]) + " < EXCLUDED." + quote(table[2]);
 	}
 
 	private void requireServiceKey(String presentedKey) {

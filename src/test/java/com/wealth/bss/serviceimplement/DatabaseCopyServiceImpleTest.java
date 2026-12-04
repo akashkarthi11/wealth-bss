@@ -76,4 +76,25 @@ class DatabaseCopyServiceImpleTest {
 		assertTrue(plan.order.indexOf("tree") < plan.order.indexOf("leaf"));
 		assertEquals(Set.of("a_b", "b_a", "tree_self"), plan.loop.stream().map(k -> k.name).collect(java.util.stream.Collectors.toSet()));
 	}
+
+	@Test
+	void theAgentRowsAreUpsertedByIdAndOnlyWhenTheStandbysCopyIsNewer() {
+		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
+		columns.put("id", "uuid");
+		columns.put("status", "text");
+		columns.put("updated_at", "timestamp with time zone");
+		String[] table = { "wealth_stock_advisor_runs", "created_at", "updated_at" };
+
+		assertEquals("INSERT INTO \"wealth_stock_advisor_runs\" (\"id\", \"status\", \"updated_at\") VALUES (?::uuid, ?::text, ?::timestamp with time zone) ON CONFLICT (id) DO UPDATE SET "
+				+ "\"status\" = EXCLUDED.\"status\", \"updated_at\" = EXCLUDED.\"updated_at\" WHERE \"wealth_stock_advisor_runs\".\"updated_at\" < EXCLUDED.\"updated_at\"",
+				DatabaseCopyServiceImple.upsertSql(table, columns));
+		assertEquals("SELECT \"id\"::text, \"status\"::text, \"updated_at\"::text FROM \"wealth_stock_advisor_runs\" WHERE \"created_at\" > now() - make_interval(mins => ?) OR \"updated_at\" > now() - make_interval(mins => ?)",
+				DatabaseCopyServiceImple.pullSelect(table, java.util.List.copyOf(columns.keySet())));
+	}
+
+	@Test
+	void pullingTheAgentRowsNeedsTheServiceKey() {
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(mock(PostgresEndpoint.class), mock(DatabaseFailover.class), mock(com.wealth.bss.config.DatabaseCopyJobSettings.class), "the-key");
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.pullAgent("wrong")).getMessage());
+	}
 }

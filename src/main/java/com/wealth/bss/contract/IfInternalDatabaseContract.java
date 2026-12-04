@@ -18,6 +18,10 @@ public interface IfInternalDatabaseContract {
 	@PostMapping(WealthServiceConstants.INTERNAL_DATABASE_COPY)
 	ResponseEntity<ApiResponse<Integer, Void>> copy(@RequestHeader(value = WealthServiceConstants.HEADER_SERVICE_KEY, required = false) String serviceKey) throws KarthiException;
 
+	// Rows of the AI agent's writes merged from the standby into the main (the BFF calls it every minute).
+	@PostMapping(WealthServiceConstants.INTERNAL_DATABASE_PULL_AGENT)
+	ResponseEntity<ApiResponse<Integer, Void>> pullAgent(@RequestHeader(value = WealthServiceConstants.HEADER_SERVICE_KEY, required = false) String serviceKey) throws KarthiException;
+
 	// The saved cron for the BFF's copy tick, set on the Environment screen. Blank means no override: the BFF uses its own env cron.
 	@PostMapping(WealthServiceConstants.INTERNAL_DATABASE_COPY_CRON)
 	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> copyCron(@RequestHeader(value = WealthServiceConstants.HEADER_SERVICE_KEY, required = false) String serviceKey)

@@ -74,6 +74,7 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_EVIDENCE_RUN_DUE = "/run-due";
 	public static final String INTERNAL_DATABASE_BASE = "/wealth-service/api/v1/internal/database";
 	public static final String INTERNAL_DATABASE_COPY = "/copy";
+	public static final String INTERNAL_DATABASE_PULL_AGENT = "/pull-agent";
 	// The standby database copy job cron: its setting row, the Environment screen routes and the service-to-service read.
 	public static final String SETTING_JOB_DATABASE_COPY = "job_database_copy";
 	public static final String ENV_DATABASE_COPY_JOBS_GET = "/jobs/database-copy/get";

@@ -32,6 +32,11 @@ public class InternalDatabaseController implements IfInternalDatabaseContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<Integer, Void>> pullAgent(String serviceKey) throws KarthiException {
+		return responseTemplate.apires(copyService.pullAgent(serviceKey), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> copyCron(String serviceKey) throws KarthiException {
 		return responseTemplate.apires(copyService.pickCron(serviceKey), BaseError.Success);
 	}
