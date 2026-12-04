@@ -19,6 +19,7 @@ public class WealthUserEntity extends GenericEntity {
 	private String mobile;
 	private String prefDateFormat;
 	private String prefHome;
+	private String upiId;
 
 	@Override
 	public String tableName() {

@@ -17,6 +17,7 @@ import com.wealth.bss.common.model.entity.WealthUserCredentialEntity;
 import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.common.utils.security.PasswordUtil;
+import com.wealth.bss.config.PersonMatcher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfCustomerUserService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -141,6 +142,7 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 		dto.setMobile(user.getMobile());
 		dto.setDateFormat(user.getPrefDateFormat());
 		dto.setHomeScreen(user.getPrefHome());
+		dto.setUpiId(user.getUpiId());
 		return dto;
 	}
 
@@ -159,7 +161,8 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 		String mobile = blankToNull(request.getMobile());
 		String format = blankToNull(request.getDateFormat());
 		String home = blankToNull(request.getHomeScreen());
-		if ((name != null && (name.length() > WealthServiceConstants.PROFILE_NAME_MAX || name.chars().anyMatch(c -> c < ' ' || c == 127))) || (mobile != null && !MOBILE.matcher(mobile).matches())
+		String upi = blankToNull(request.getUpiId());
+		if ((upi != null && (upi.length() > WealthServiceConstants.PROFILE_UPI_MAX || !PersonMatcher.UPI_ID.matcher(upi).matches())) || (name != null && (name.length() > WealthServiceConstants.PROFILE_NAME_MAX || name.chars().anyMatch(c -> c < ' ' || c == 127))) || (mobile != null && !MOBILE.matcher(mobile).matches())
 				|| (format != null && !WealthServiceConstants.PROFILE_DATE_FORMATS.contains(format)) || (home != null && !HOME_KEY.matcher(home).matches())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -169,6 +172,7 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 		entity.setMobile(mobile);
 		entity.setPrefDateFormat(format);
 		entity.setPrefHome(home);
+		entity.setUpiId(upi);
 		WealthUserEntity saved = wealthUserDao.updateProfile(entity);
 		if (saved == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);

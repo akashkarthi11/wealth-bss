@@ -482,6 +482,7 @@ public final class WealthServiceConstants {
 	public static final String PROFILE_SAVE = "/profile/save";
 	public static final String PASSWORD_CHANGE = "/password/change";
 	public static final int PROFILE_NAME_MAX = 60;
+	public static final int PROFILE_UPI_MAX = 60;
 	public static final java.util.List<String> PROFILE_DATE_FORMATS = java.util.List.of("short", "numeric", "iso");
 	public static final String GEMINI_PROVIDER = "gemini";
 	public static final String GEMINI_MODEL = "gemini-2.5-flash";

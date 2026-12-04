@@ -32,7 +32,7 @@ public class WealthUserDaoImple extends WealthBaseDaoImple implements IfWealthUs
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(entity);
 		List<WealthUserEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_WEALTH_USER_PROFILE, new BeanPropertyRowMapper<>(WealthUserEntity.class), entity.getDisplayName(), entity.getMobile(),
-				entity.getPrefDateFormat(), entity.getPrefHome(), entity.getId());
+				entity.getPrefDateFormat(), entity.getPrefHome(), entity.getUpiId(), entity.getId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
 	}

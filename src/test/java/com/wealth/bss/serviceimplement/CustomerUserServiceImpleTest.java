@@ -344,6 +344,27 @@ class CustomerUserServiceImpleTest {
 		verify(dao, never()).updateProfile(any(WealthUserEntity.class));
 	}
 
+	@Test
+	void theUpiIdIsSavedWithTheProfileAndAnInvalidOneIsRefused() {
+		callerIs("user");
+		when(dao.updateProfile(any(WealthUserEntity.class))).thenAnswer(call -> {
+			WealthUserEntity sent = call.getArgument(0);
+			WealthUserEntity back = savedUser();
+			back.setUpiId(sent.getUpiId());
+			return back;
+		});
+		when(dao.findMenusByRole(any(PaginationDto.class))).thenReturn("overview");
+		com.wealth.common.model.dto.customer.ProfileSaveRequestDto request = profile(null, null, null, null);
+		request.setUpiId("  karthi@oksbi  ");
+		assertEquals("karthi@oksbi", service.profileSave(request).getUpiId());
+		request.setUpiId("");
+		assertNull(service.profileSave(request).getUpiId());
+		for (String bad : new String[] { "no-at-sign", "a b@oksbi", "x@", "@oksbi", "karthi@ok sbi", "k".repeat(70) + "@oksbi" }) {
+			request.setUpiId(bad);
+			assertEquals(BaseError.INVALID_REQUEST, code(() -> service.profileSave(request)), bad);
+		}
+	}
+
 	private com.wealth.common.model.dto.customer.PasswordChangeRequestDto change(String current, String next) {
 		com.wealth.common.model.dto.customer.PasswordChangeRequestDto r = new com.wealth.common.model.dto.customer.PasswordChangeRequestDto();
 		r.setCurrentPassword(current);
