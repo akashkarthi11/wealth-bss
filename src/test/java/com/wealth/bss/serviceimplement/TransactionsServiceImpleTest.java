@@ -204,6 +204,21 @@ class TransactionsServiceImpleTest {
 	}
 
 	@Test
+	void aTransactionCarriesTheExactTimeWithSecondsWhenTheSourceGaveOneAndNoneOtherwise() {
+		WealthTransactionEntity timed = row("a1111111-2222-3333-4444-555555555555", "2026-12-04", "2026-12-04T08:17:50.000000Z");
+		timed.setOccurredAt(java.sql.Timestamp.from(java.time.Instant.parse("2026-12-04T08:17:49Z")));
+		WealthTransactionEntity dateOnly = row("a1111112-2222-3333-4444-555555555555", "2026-12-03", "2026-12-04T08:17:51.000000Z");
+		when(dao.findPage(any())).thenReturn(List.of(timed, dateOnly));
+		TransactionPageRequestDto request = new TransactionPageRequestDto();
+		request.setCategory("Food");
+
+		var items = service.list(request).getItems();
+
+		assertEquals("2026-12-04T08:17:49Z", items.get(0).getOccurredAt());
+		assertNull(items.get(1).getOccurredAt());
+	}
+
+	@Test
 	void aFullPageGivesACursorThatTheNextCallContinuesAfterAndFiltersSkipTheCache() {
 		List<WealthTransactionEntity> rows = new ArrayList<>();
 		for (int i = 0; i < 2; i++) {

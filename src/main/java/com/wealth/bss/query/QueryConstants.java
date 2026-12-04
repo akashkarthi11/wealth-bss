@@ -434,7 +434,7 @@ public final class QueryConstants {
 	// ---- transactions (table wealth_transactions) ----
 	private static final String TRANSACTION_COLUMNS = "T.ID, T.KIND, T.CATEGORY, T.DESCRIPTION, T.AMOUNT, T.ACCOUNT_ID, "
 			+ "COALESCE(NULLIF(TRIM(A.ACCOUNT_NAME || ' ' || COALESCE(A.MASKED_IDENTIFIER, '')), ''), NULLIF(T.ACCOUNT, ''), 'Unassigned') AS ACCOUNT, "
-			+ "TO_CHAR(T.OCCURRED_ON, 'YYYY-MM-DD') AS OCCURRED_ON, T.EXTERNAL_REF, T.REVIEW_STATUS, T.DUPLICATE_OF, "
+			+ "TO_CHAR(T.OCCURRED_ON, 'YYYY-MM-DD') AS OCCURRED_ON, T.OCCURRED_AT AS OCCURRED_AT, T.EXTERNAL_REF, T.REVIEW_STATUS, T.DUPLICATE_OF, "
 			+ "TO_CHAR(T.CREATED_AT AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS CREATED_KEY, (T.DUPLICATE_OF IS NOT NULL OR COALESCE(T.REVIEW_STATUS, '') = 'dismissed') AS INACTIVE, "
 			+ "(SELECT COUNT(*) FROM WEALTH_BILL_SPLIT_SHARES S JOIN WEALTH_BILL_SPLITS B ON B.ID = S.SPLIT_ID WHERE B.TRANSACTION_ID = T.ID AND B.USER_ID = T.USER_ID) AS SPLIT_PEOPLE, "
 			+ "(SELECT B.STATUS FROM WEALTH_BILL_SPLITS B WHERE B.TRANSACTION_ID = T.ID AND B.USER_ID = T.USER_ID ORDER BY B.CREATED_AT DESC LIMIT 1) AS SPLIT_STATUS, "
@@ -576,7 +576,7 @@ public final class QueryConstants {
 
 	// ---- statement lines: matching, and the workflow table for the doubtful ones (table wealth_transaction_workflow) ----
 	// the caller's transactions on one account with the same amount and direction within a day of the statement line (a dismissed alert and a copy are not candidates)
-	public static final String FIND_STATEMENT_MATCHES = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
+	public static final String FIND_STATEMENT_MATCHES = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? AND T.DUPLICATE_OF IS NULL "
 			+ "AND T.REVIEW_STATUS <> 'dismissed' AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) - 1 AND CAST(? AS DATE) + 1 "
 			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' OR (T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment')) THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.OCCURRED_ON, T.CREATED_AT";
@@ -589,7 +589,7 @@ public final class QueryConstants {
 	public static final String ASSIGN_TRANSACTION_ACCOUNT = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND ACCOUNT_ID IS NULL";
 
 	// The caller's transaction with that amount and direction at that very second (a bank SMS or mail time): the same amount at the same time on one account is one transaction. Not copies or dismissed.
-	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + ", T.OCCURRED_AT AS OCCURRED_AT FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
+	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? "
 			+ "AND T.DUPLICATE_OF IS NULL AND T.REVIEW_STATUS <> 'dismissed' AND DATE_TRUNC('second', T.OCCURRED_AT) = DATE_TRUNC('second', CAST(? AS TIMESTAMPTZ)) "
 			+ "AND (CASE WHEN T.KIND = 'income' OR T.CATEGORY ~* 'received' OR (T.KIND = 'transfer' AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment')) THEN 'credit' ELSE 'debit' END) = ? ORDER BY T.CREATED_AT";

@@ -327,6 +327,7 @@ public class TransactionsServiceImple implements IfTransactionsService {
 		dto.setAccountId(row.getAccountId());
 		dto.setAccount(account);
 		dto.setOccurredOn(row.getOccurredOn());
+		dto.setOccurredAt(row.getOccurredAt() == null ? null : row.getOccurredAt().toInstant().toString());
 		dto.setExternalRef(row.getExternalRef());
 		dto.setReviewStatus(row.getReviewStatus());
 		dto.setSplitPeople(row.getSplitPeople());
