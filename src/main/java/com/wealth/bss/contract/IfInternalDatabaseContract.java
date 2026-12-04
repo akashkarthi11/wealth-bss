@@ -9,7 +9,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 
-// Service to service, not for users: no token, the caller (the BFF) shows the shared service key (WEALTH_SERVICE_KEY). The BFF's hourly tick for the standby database copy.
+// Service to service, not for users: no token (public in the Interceptor), the caller (the BFF) shows the shared service key (WEALTH_SERVICE_KEY). The BFF's hourly tick for the standby database copy.
 @RequestMapping(WealthServiceConstants.INTERNAL_DATABASE_BASE)
 public interface IfInternalDatabaseContract {
 
