@@ -80,6 +80,20 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void aLineReadAgainGivesItsExactTimeToTheOldRowThatHadNone() {
+		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("sms:old"));
+		when(transactions.setTimeIfMissing(eq(USER), eq("sms:old"), any())).thenReturn(true);
+		BankLineDto again = line("sms:old", "SWIGGY", "250", true);
+		again.setOccurredAt("2026-12-01T10:15:30Z");
+
+		BankImportResultDto result = service.importLines("alert", List.of(again));
+
+		verify(transactions).setTimeIfMissing(USER, "sms:old", java.sql.Timestamp.from(java.time.Instant.parse("2026-12-01T10:15:30Z")));
+		assertEquals(1, result.getFilled());
+		assertEquals(1, result.getRepeated());
+	}
+
+	@Test
 	void theBalanceStatedInARecentSmsBecomesTheAccountsReportedBalanceOnceTheLineIsStored() {
 		BankLineDto fresh = line("sms:bal", "SWIGGY", "250", true);
 		fresh.setOccurredAt(java.time.Instant.now().minusSeconds(600).toString());

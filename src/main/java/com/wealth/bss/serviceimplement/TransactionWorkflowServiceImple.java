@@ -169,6 +169,11 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			}
 			String accountId = key == null ? accountOf(userId, line, digits) : placed.get(key);
 			if (seen.contains(line.getRef())) {
+				// A row imported before times were kept takes the exact time when its source is read again.
+				Timestamp exact = timeOf(line.getOccurredAt());
+				if (exact != null && transactionDao.setTimeIfMissing(userId, line.getRef(), exact)) {
+					result.setFilled(result.getFilled() + 1);
+				}
 				if (accountId != null && transactionDao.assignAccountIfMissing(userId, line.getRef(), accountId)) {
 					result.setMapped(result.getMapped() + 1);
 				}

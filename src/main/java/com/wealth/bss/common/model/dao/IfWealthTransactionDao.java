@@ -45,6 +45,9 @@ public interface IfWealthTransactionDao {
 	// Gives the account to the user's transaction with that reference, only when it has none yet. True when one was changed.
 	boolean assignAccountIfMissing(String userId, String reference, String accountId);
 
+	// Gives the user's transaction with that reference the exact time, only when it has none yet. True when one was changed.
+	boolean setTimeIfMissing(String userId, String reference, java.sql.Timestamp at);
+
 	// The ids of the caller's active accounts that carry those last digits (one, when the statement can be placed).
 	List<String> findAccountIdsByDigits(String userId, String digits);
 

@@ -131,6 +131,11 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public boolean setTimeIfMissing(String userId, String reference, java.sql.Timestamp at) {
+		return jdbcTemplate.update(QueryConstants.SET_TRANSACTION_TIME, at, userId, reference) > 0;
+	}
+
+	@Override
 	public List<String> findReferences(String userId, List<String> references) {
 		return references.isEmpty() ? List.of() : jdbcTemplate.queryForList(QueryConstants.FIND_TRANSACTION_REFERENCES, String.class, userId, String.join("\u001f", references));
 	}

@@ -588,6 +588,9 @@ public final class QueryConstants {
 
 	public static final String ASSIGN_TRANSACTION_ACCOUNT = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND ACCOUNT_ID IS NULL";
 
+	// Gives an old row the exact time its source states, only when it has none yet (rows imported before the time column existed).
+	public static final String SET_TRANSACTION_TIME = "UPDATE WEALTH_TRANSACTIONS SET OCCURRED_AT = ? WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND OCCURRED_AT IS NULL";
+
 	// The caller's transaction with that amount and direction at that very second (a bank SMS or mail time): the same amount at the same time on one account is one transaction. Not copies or dismissed.
 	public static final String FIND_SAME_SECOND_TRANSACTION = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.AMOUNT = ? "
