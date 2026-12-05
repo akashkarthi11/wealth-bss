@@ -60,6 +60,18 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void theAgentPullBackReadsTheSecondStandbyToo() {
+		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(postgres, failover, jobSettings, "the-key");
+		when(postgres.dataSource()).thenThrow(new IllegalStateException("no main in this test"));
+		assertEquals(0, service.pullAgent("the-key"));
+		verify(postgres, never()).dataSource();
+		when(failover.isSecondConfigured()).thenReturn(true);
+		when(failover.isSecondActive()).thenReturn(true);
+		assertEquals(0, service.pullAgent("the-key"));
+		verify(postgres).dataSource();
+	}
+
+	@Test
 	void parentsAreCopiedBeforeTheirChildren() {
 		Plan plan = DatabaseCopyServiceImple.plan(Set.of("child", "parent", "other"), List.of(new ForeignKey("fk", "child", "parent", "FOREIGN KEY (p) REFERENCES parent(id)")));
 		assertTrue(plan.order.indexOf("parent") < plan.order.indexOf("child"));

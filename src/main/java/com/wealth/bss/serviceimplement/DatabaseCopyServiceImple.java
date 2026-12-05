@@ -98,12 +98,12 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		}
 	}
 
-	// One standby's copy, on its own source connection: a standby that does not answer leaves the other one's copy untouched. The AI agent lives on the first standby only.
+	// One standby's copy, on its own source connection: a standby that does not answer leaves the other one's copy untouched. The AI agent may write to either standby, so its rows are pulled back first.
 	private int copyInto(boolean second) {
 		String name = second ? "second standby" : "standby";
 		long started = System.currentTimeMillis();
 		try (Connection source = postgres.dataSource().getConnection(); Connection standby = second ? openSecondStandby() : openStandby()) {
-			long pulled = second ? 0 : pullAgentWrites(source, standby, FULL_PULL_MINUTES);
+			long pulled = pullAgentWrites(source, standby, FULL_PULL_MINUTES);
 			Result result = copy(source, standby);
 			if (pulled > 0) {
 				LOGGER.info("Database copy: " + pulled + " AI agent rows pulled back into the main first");
@@ -117,20 +117,31 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		}
 	}
 
-	// Every minute: the AI agent's recent writes on the standby are merged into the main, so the Stock Advisor screens and the BSS see a run as it moves.
+	// Every minute: the AI agent's recent writes on either standby are merged into the main, so the Stock Advisor screens and the BSS see a run as it moves.
 	@Override
 	public int pullAgent(String presentedKey) {
 		requireServiceKey(presentedKey);
-		if (!failover.isConfigured() || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+		boolean first = failover.isConfigured() && failover.isStandbyActive();
+		boolean second = failover.isSecondConfigured() && failover.isSecondActive();
+		if ((!first && !second) || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
-		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {
-			return (int) pullAgentWrites(source, standby, QUICK_PULL_MINUTES);
-		} catch (Exception e) {
-			LOGGER.warn("Pulling the AI agent's rows back failed (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
-			return 0;
+		try {
+			return pullFrom(false, first) + pullFrom(true, second);
 		} finally {
 			running.set(false);
+		}
+	}
+
+	private int pullFrom(boolean second, boolean on) {
+		if (!on) {
+			return 0;
+		}
+		try (Connection source = postgres.dataSource().getConnection(); Connection standby = second ? openSecondStandby() : openStandby()) {
+			return (int) pullAgentWrites(source, standby, QUICK_PULL_MINUTES);
+		} catch (Exception e) {
+			LOGGER.warn("Pulling the AI agent's rows back from the " + (second ? "second standby" : "standby") + " failed (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+			return 0;
 		}
 	}
 
