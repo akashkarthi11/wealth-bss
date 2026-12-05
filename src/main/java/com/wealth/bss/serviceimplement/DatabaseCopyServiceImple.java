@@ -86,12 +86,12 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	@Override
 	public int run(String presentedKey) {
 		requireServiceKey(presentedKey);
-		if ((!failover.isConfigured() && !failover.isSecondConfigured()) || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+		if ((!failover.isConfigured() && !failover.isSecondConfigured()) || !failover.isAnyStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
 		try {
-			int first = failover.isConfigured() && jobSettings.copiesToFirst() ? copyInto(false) : 0;
-			int second = failover.isSecondConfigured() && jobSettings.copiesToSecond() ? copyInto(true) : 0;
+			int first = failover.isConfigured() && failover.isStandbyActive() && jobSettings.copiesToFirst() ? copyInto(false) : 0;
+			int second = failover.isSecondConfigured() && failover.isSecondActive() && jobSettings.copiesToSecond() ? copyInto(true) : 0;
 			return Math.max(first, second);
 		} finally {
 			running.set(false);

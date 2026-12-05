@@ -151,4 +151,32 @@ class DatabaseFailoverTest {
 		assertTrue(failover.isStandbyUp());
 		assertFalse(failover("").isStandbyUp());
 	}
+
+	@Test
+	void aSwitchedOffFirstStandbyIsSkippedAndTheSecondIsUsed() {
+		DatabaseFailover failover = twoStandbys();
+		failover.setStandbyActive(false);
+		when(postgres.isPrimaryUp()).thenReturn(false);
+		when(postgres.canConnect("jdbc:postgresql://second/db", "u2", "p2")).thenReturn(true);
+		for (int i = 0; i < 3; i++) {
+			failover.check();
+		}
+		verify(postgres).fallbackTo("jdbc:postgresql://second/db", "u2", "p2");
+		verify(postgres, never()).fallbackTo("jdbc:postgresql://first/db", "u", "p");
+	}
+
+	@Test
+	void eachStandbyHasItsOwnSwitchAndBothOffMeansNoAutomaticSwitch() {
+		DatabaseFailover failover = twoStandbys();
+		assertTrue(failover.isStandbyActive() && failover.isSecondActive() && failover.isAnyStandbyActive());
+		failover.setSecondActive(false);
+		assertTrue(failover.isStandbyActive() && !failover.isSecondActive() && failover.isAnyStandbyActive());
+		failover.setStandbyActive(false);
+		assertFalse(failover.isAnyStandbyActive());
+		when(postgres.isPrimaryUp()).thenReturn(false);
+		for (int i = 0; i < 4; i++) {
+			failover.check();
+		}
+		verify(postgres, never()).fallbackTo(any(), any(), any());
+	}
 }

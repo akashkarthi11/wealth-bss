@@ -755,17 +755,25 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		if (failover == null || !failover.isConfigured()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		// The standby in use cannot be switched off.
-		if (!on && failover.isOnFallback()) {
+		boolean second = "second".equals(request.getKey());
+		if (second && !failover.isSecondConfigured()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		failover.setStandbyActive(on);
+		// The standby in use cannot be switched off.
+		if (!on && failover.isOnFallback() && failover.isServingSecond() == second) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (second) {
+			failover.setSecondActive(on);
+		} else {
+			failover.setStandbyActive(on);
+		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return postgresStandbyGet();
 	}
 
 	private boolean standbyAnswering() {
-		return failover.isStandbyActive() && failover.isStandbyUp();
+		return (failover.isStandbyActive() && failover.isStandbyUp()) || (failover.isSecondActive() && failover.isSecondUp());
 	}
 
 	@Override
@@ -776,7 +784,8 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			dto.setSecondUrl(DatabaseFailover.hostPort(failover.url2()));
 			dto.setSecondUsername(failover.username2());
 			dto.setSecondServing(failover.isServingSecond());
-			dto.setSecondStatus(failover.isStandbyActive() ? (failover.isSecondUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN) : WealthServiceConstants.STATUS_OFF);
+			dto.setSecondEnabled(failover.isSecondActive());
+			dto.setSecondStatus(failover.isSecondActive() ? (failover.isSecondUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN) : WealthServiceConstants.STATUS_OFF);
 		}
 		if (failover == null || !failover.isConfigured()) {
 			dto.setStatus(WealthServiceConstants.STATUS_NOT_CONFIGURED);

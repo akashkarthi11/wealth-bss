@@ -788,6 +788,7 @@ class EnvironmentServiceImpleTest {
 		when(failover.url()).thenReturn("jdbc:postgresql://first.example:5432/db");
 		when(failover.username()).thenReturn("first_user");
 		when(failover.isStandbyActive()).thenReturn(true);
+		when(failover.isSecondActive()).thenReturn(true);
 		when(failover.isStandbyUp()).thenReturn(false);
 		when(failover.isSecondConfigured()).thenReturn(true);
 		when(failover.url2()).thenReturn("jdbc:postgresql://second.example:20873/db?sslmode=require");

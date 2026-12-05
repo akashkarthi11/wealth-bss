@@ -24,6 +24,7 @@ public class DatabaseFailover {
 	private int failures;
 	private boolean primaryOff;
 	private boolean standbyOff;
+	private boolean secondOff;
 	private int active;
 
 	private final String url2;
@@ -74,13 +75,13 @@ public class DatabaseFailover {
 
 	// The standby queries move to: the first when it answers, else the second when it answers, else the first.
 	private int pickStandby() {
-		if (isConfigured() && (!isSecondConfigured() || postgres.canConnect(url, username, password))) {
+		if (usable1() && (!usable2() || postgres.canConnect(url, username, password))) {
 			return 1;
 		}
-		if (isSecondConfigured() && postgres.canConnect(url2, username2, password2)) {
+		if (usable2() && postgres.canConnect(url2, username2, password2)) {
 			return 2;
 		}
-		return isConfigured() ? 1 : 2;
+		return usable1() ? 1 : (usable2() ? 2 : (isConfigured() ? 1 : 2));
 	}
 
 	private void switchTo(int standby) {
@@ -98,7 +99,7 @@ public class DatabaseFailover {
 
 	// Serving from one standby that stops answering while the other one does: queries move to the other.
 	private void hopIfStandbyDown() {
-		if (!isConfigured() || !isSecondConfigured() || active == 0 || !postgres.isOnFallback()) {
+		if (!usable1() || !usable2() || active == 0 || !postgres.isOnFallback()) {
 			return;
 		}
 		boolean onFirst = active == 1;
@@ -140,6 +141,23 @@ public class DatabaseFailover {
 		return !standbyOff;
 	}
 
+	public boolean isSecondActive() {
+		return !secondOff;
+	}
+
+	// A standby the automatic switch and the copy may use: set and switched on.
+	private boolean usable1() {
+		return isConfigured() && !standbyOff;
+	}
+
+	private boolean usable2() {
+		return isSecondConfigured() && !secondOff;
+	}
+
+	public boolean isAnyStandbyActive() {
+		return usable1() || usable2();
+	}
+
 	// Admin switch (kept in memory; a restart turns both on). Off serves every query from the standby, read-only.
 	public synchronized boolean setPrimaryActive(boolean on) {
 		if (on) {
@@ -159,6 +177,12 @@ public class DatabaseFailover {
 	// Off stops the automatic switch to the standby and the copy into it.
 	public synchronized void setStandbyActive(boolean on) {
 		standbyOff = !on;
+		failures = 0;
+	}
+
+	// The same for the second standby.
+	public synchronized void setSecondActive(boolean on) {
+		secondOff = !on;
 		failures = 0;
 	}
 
@@ -200,7 +224,7 @@ public class DatabaseFailover {
 			}
 			return;
 		}
-		if (standbyOff) {
+		if (!usable1() && !usable2()) {
 			return;
 		}
 		boolean up = postgres.isPrimaryUp();
