@@ -81,4 +81,53 @@ class RedisEndpointTest {
 		assertFalse(new RedisEndpoint(factory, "redis://x").isUp("127.0.0.1", 9, null, null));
 		factory.destroy();
 	}
+
+	@Test
+	void theSecondRedisServesWhileTheFirstIsInactiveAndEitherCanBeSwitched() {
+		LettuceConnectionFactory factory = factory();
+		RedisEndpoint endpoint = new RedisEndpoint(factory, "redis://default:secret@redis.example.com:6379", "redis://default:other@second.example.com:6380");
+		assertTrue(endpoint.isSecondConfigured());
+		assertEquals("second.example.com:6380", endpoint.secondAddress());
+		assertFalse(endpoint.isServingSecond());
+
+		endpoint.setEnabled(false);
+		assertTrue(endpoint.isEnabled());
+		assertTrue(endpoint.isServingSecond());
+		assertEquals("second.example.com", factory.getHostName());
+		assertEquals(6380, factory.getPort());
+		assertEquals("other", new String(factory.getStandaloneConfiguration().getPassword().get()));
+		assertEquals("redis.example.com:6379", endpoint.current());
+
+		endpoint.setSecondEnabled(false);
+		assertFalse(endpoint.isEnabled());
+
+		endpoint.setEnabled(true);
+		assertFalse(endpoint.isServingSecond());
+		assertEquals("redis.example.com", factory.getHostName());
+		assertEquals("secret", new String(factory.getStandaloneConfiguration().getPassword().get()));
+		factory.destroy();
+	}
+
+	@Test
+	void changingTheFirstWhileTheSecondServesDoesNotMoveTheLiveConnection() {
+		LettuceConnectionFactory factory = factory();
+		RedisEndpoint endpoint = new RedisEndpoint(factory, "redis://x", "redis://second.example.com:6380");
+		endpoint.setEnabled(false);
+		endpoint.set("other.example.com", 6381, null, null);
+		assertEquals("second.example.com", factory.getHostName());
+		endpoint.setEnabled(true);
+		assertEquals("other.example.com", factory.getHostName());
+		assertEquals(6381, factory.getPort());
+		factory.destroy();
+	}
+
+	@Test
+	void withoutASecondRedisInactiveMeansOff() {
+		LettuceConnectionFactory factory = factory();
+		RedisEndpoint endpoint = new RedisEndpoint(factory, "redis://x", "");
+		assertFalse(endpoint.isSecondConfigured());
+		endpoint.setEnabled(false);
+		assertFalse(endpoint.isEnabled());
+		factory.destroy();
+	}
 }

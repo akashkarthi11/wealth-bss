@@ -1,5 +1,8 @@
 package com.wealth.bss.config;
 
+import java.net.URI;
+
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -10,8 +13,9 @@ import org.springframework.stereotype.Component;
 
 import com.wealth.common.logger.KarthiLogger;
 
-// The Redis host, port, user and password the BSS uses. An admin can point it elsewhere or change the sign-in; the database and TLS setting stay as
-// deployed. The password is never returned or logged. Kept in memory, so a restart returns to the deployed settings.
+// The Redis host, port, user and password the BSS uses. An admin can point the first Redis elsewhere or change its sign-in; the database and TLS setting
+// stay as deployed. An optional second Redis can stand in for it: each has its own Active / Inactive switch and the first one that is active is used.
+// The password is never returned or logged. Kept in memory, so a restart returns to the deployed settings.
 @Component
 public class RedisEndpoint {
 
@@ -23,11 +27,28 @@ public class RedisEndpoint {
 	private final int defaultPort;
 	private final String defaultUsername;
 	private final RedisPassword defaultPassword;
+	private String host1;
+	private int port1;
+	private String username1;
+	private RedisPassword password1;
 	private volatile boolean credentialsChanged;
-	// The Active / Inactive switch. Inactive: nothing reads or writes Redis (cache, login limits, the sync lock). Kept in memory; a restart turns it on.
-	private volatile boolean enabled = true;
+	// The second Redis, from its own deployed URL. Blank means there is none.
+	private final String host2;
+	private final int port2;
+	private final String username2;
+	private final RedisPassword password2;
+	// The Active / Inactive switches. With both inactive nothing reads or writes Redis (cache, login limits, the sync lock). Kept in memory; a restart turns them on.
+	private volatile boolean firstOn = true;
+	private volatile boolean secondOn = true;
+	// Which Redis the live connection points at now: 1, 2 or 0 (neither).
+	private volatile int applied = 1;
 
-	public RedisEndpoint(RedisConnectionFactory connectionFactory, @Value("${spring.data.redis.url:}") String url) {
+	public RedisEndpoint(RedisConnectionFactory connectionFactory, String url) {
+		this(connectionFactory, url, "");
+	}
+
+	@Autowired
+	public RedisEndpoint(RedisConnectionFactory connectionFactory, @Value("${spring.data.redis.url:}") String url, @Value("${WEALTH_REDIS2_URL:}") String secondUrl) {
 		if (!(connectionFactory instanceof LettuceConnectionFactory lettuce)) {
 			throw new IllegalStateException("The BSS expects a Lettuce Redis connection");
 		}
@@ -38,19 +59,93 @@ public class RedisEndpoint {
 		this.defaultPort = lettuce.getPort();
 		this.defaultUsername = config.getUsername();
 		this.defaultPassword = config.getPassword();
+		this.host1 = defaultHost;
+		this.port1 = defaultPort;
+		this.username1 = defaultUsername;
+		this.password1 = defaultPassword;
+		URI second = parse(secondUrl);
+		this.host2 = second == null ? null : second.getHost();
+		this.port2 = second == null || second.getPort() < 0 ? 6379 : second.getPort();
+		String[] login = second == null || second.getUserInfo() == null ? new String[0] : second.getUserInfo().split(":", 2);
+		this.username2 = login.length > 0 && !login[0].isEmpty() ? login[0] : null;
+		this.password2 = login.length > 1 ? RedisPassword.of(login[1]) : RedisPassword.none();
+	}
+
+	private static URI parse(String text) {
+		if (text == null || text.isBlank()) {
+			return null;
+		}
+		try {
+			URI uri = URI.create(text.trim());
+			return uri.getHost() == null ? null : uri;
+		} catch (IllegalArgumentException e) {
+			LOGGER.warn("The second Redis address is not a valid URL and is ignored");
+			return null;
+		}
 	}
 
 	public boolean isConfigured() {
 		return configured;
 	}
 
+	// True while some Redis is active and in use.
 	public boolean isEnabled() {
-		return enabled;
+		return serving() != 0;
+	}
+
+	public boolean isFirstOn() {
+		return firstOn;
+	}
+
+	public boolean isSecondConfigured() {
+		return host2 != null;
+	}
+
+	public boolean isSecondOn() {
+		return secondOn;
+	}
+
+	// True while the second Redis is the one in use (the first is inactive).
+	public boolean isServingSecond() {
+		return serving() == 2;
 	}
 
 	public void setEnabled(boolean enabled) {
-		this.enabled = enabled;
+		this.firstOn = enabled;
 		LOGGER.info("Redis switched " + (enabled ? "on" : "off") + " by an admin");
+		reconcile();
+	}
+
+	public void setSecondEnabled(boolean enabled) {
+		this.secondOn = enabled;
+		LOGGER.info("The second Redis switched " + (enabled ? "on" : "off") + " by an admin");
+		reconcile();
+	}
+
+	private int serving() {
+		if (firstOn) {
+			return 1;
+		}
+		return secondOn && isSecondConfigured() ? 2 : 0;
+	}
+
+	// Points the live connection at the Redis that should serve now, when that is not the one it points at.
+	private synchronized void reconcile() {
+		int target = serving();
+		if (target != 0 && target != applied) {
+			push(target);
+		}
+	}
+
+	private void push(int which) {
+		RedisStandaloneConfiguration config = factory.getStandaloneConfiguration();
+		config.setHostName(which == 1 ? host1 : host2);
+		config.setPort(which == 1 ? port1 : port2);
+		config.setUsername(which == 1 ? username1 : username2);
+		config.setPassword(which == 1 ? password1 : password2);
+		factory.stop();
+		factory.start();
+		applied = which;
 	}
 
 	public String defaultAddress() {
@@ -58,59 +153,74 @@ public class RedisEndpoint {
 	}
 
 	public String current() {
-		return factory.getHostName() + ":" + factory.getPort();
+		return host1 + ":" + port1;
+	}
+
+	public String secondAddress() {
+		return host2 == null ? "" : host2 + ":" + port2;
+	}
+
+	public String secondUsername() {
+		return username2 == null ? "" : username2;
 	}
 
 	public String username() {
-		String user = factory.getStandaloneConfiguration().getUsername();
-		return user == null ? "" : user;
+		return username1 == null ? "" : username1;
 	}
 
 	public boolean isPasswordSet() {
-		return factory.getStandaloneConfiguration().getPassword().isPresent();
+		return password1.isPresent();
 	}
 
 	public boolean isCustomised() {
 		return !current().equals(defaultAddress()) || credentialsChanged;
 	}
 
-	// Points the live connection at another host and port and, when given, another user and password (null keeps the current one).
+	// Points the first Redis at another host and port and, when given, another user and password (null keeps the current one).
 	public synchronized void set(String host, int port, String username, String password) {
-		RedisStandaloneConfiguration config = factory.getStandaloneConfiguration();
-		config.setHostName(host);
-		config.setPort(port);
+		host1 = host;
+		port1 = port;
 		if (username != null) {
-			config.setUsername(username);
+			username1 = username;
 			credentialsChanged = true;
 		}
 		if (password != null) {
-			config.setPassword(RedisPassword.of(password));
+			password1 = RedisPassword.of(password);
 			credentialsChanged = true;
 		}
-		factory.stop();
-		factory.start();
+		if (applied == 1) {
+			push(1);
+		}
 		LOGGER.info("Redis settings changed by an admin");
 	}
 
 	public synchronized void reset() {
-		RedisStandaloneConfiguration config = factory.getStandaloneConfiguration();
-		config.setHostName(defaultHost);
-		config.setPort(defaultPort);
-		config.setUsername(defaultUsername);
-		config.setPassword(defaultPassword);
+		host1 = defaultHost;
+		port1 = defaultPort;
+		username1 = defaultUsername;
+		password1 = defaultPassword;
 		credentialsChanged = false;
-		factory.stop();
-		factory.start();
+		if (applied == 1) {
+			push(1);
+		}
 		LOGGER.info("Redis settings reset to the deployed ones by an admin");
 	}
 
-	// A PING with these settings (null user or password = the current one), on a throwaway connection.
+	// A PING with these settings (null user or password = the first Redis's own), on a throwaway connection.
 	public boolean isUp(String host, int port, String username, String password) {
-		RedisStandaloneConfiguration current = factory.getStandaloneConfiguration();
+		return ping(host, port, username != null ? username : username1, password != null ? RedisPassword.of(password) : password1);
+	}
+
+	// A PING of the second Redis with its deployed settings.
+	public boolean isSecondUp() {
+		return isSecondConfigured() && ping(host2, port2, username2, password2);
+	}
+
+	private boolean ping(String host, int port, String username, RedisPassword password) {
 		RedisStandaloneConfiguration config = new RedisStandaloneConfiguration(host, port);
-		config.setUsername(username != null ? username : current.getUsername());
-		config.setPassword(password != null ? RedisPassword.of(password) : current.getPassword());
-		config.setDatabase(current.getDatabase());
+		config.setUsername(username);
+		config.setPassword(password);
+		config.setDatabase(factory.getStandaloneConfiguration().getDatabase());
 		LettuceConnectionFactory probe = new LettuceConnectionFactory(config, factory.getClientConfiguration());
 		try {
 			probe.afterPropertiesSet();

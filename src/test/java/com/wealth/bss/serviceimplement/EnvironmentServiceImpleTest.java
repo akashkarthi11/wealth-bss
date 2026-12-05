@@ -64,7 +64,7 @@ class EnvironmentServiceImpleTest {
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.isConfigured()).thenReturn(true);
-		when(redis.isEnabled()).thenReturn(true);
+		when(redis.isFirstOn()).thenReturn(true);
 		when(kafka.isEnabled()).thenReturn(true);
 		when(kafka.current()).thenReturn("");
 		when(kafka.defaultServers()).thenReturn("");
@@ -486,7 +486,7 @@ class EnvironmentServiceImpleTest {
 
 	@Test
 	void switchingRedisOffReportsOffWithoutCheckingTheServer() {
-		when(redis.isEnabled()).thenReturn(false);
+		when(redis.isFirstOn()).thenReturn(false);
 		ConnectionDto dto = service.redisActive(active(false));
 		verify(redis).setEnabled(false);
 		assertEquals("OFF", dto.getStatus());
@@ -501,6 +501,21 @@ class EnvironmentServiceImpleTest {
 		verify(redis).setEnabled(true);
 		assertEquals("UP", dto.getStatus());
 		assertTrue(dto.isEnabled());
+	}
+
+	@Test
+	void theSecondRedisHasItsOwnSwitchAndShowsInTheAnswer() {
+		when(redis.isSecondConfigured()).thenReturn(true);
+		when(redis.secondAddress()).thenReturn("second.example.com:6380");
+		when(redis.isSecondOn()).thenReturn(false);
+		ConnectionRequestDto request = active(false);
+		request.setKey("second");
+		ConnectionDto dto = service.redisActive(request);
+		verify(redis).setSecondEnabled(false);
+		verify(redis, never()).setEnabled(org.mockito.ArgumentMatchers.anyBoolean());
+		assertEquals("second.example.com:6380", dto.getSecondUrl());
+		assertEquals("OFF", dto.getSecondStatus());
+		assertEquals(false, dto.isSecondEnabled());
 	}
 
 	private ConnectionRequestDto refreshTime(Integer seconds) {

@@ -131,7 +131,15 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		String methodName = "redisActive";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		redis.setEnabled(switchValue(request));
+		boolean on = switchValue(request);
+		if ("second".equals(request.getKey())) {
+			if (!redis.isSecondConfigured()) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			redis.setSecondEnabled(on);
+		} else {
+			redis.setEnabled(on);
+		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return redisInfo();
 	}
@@ -813,8 +821,15 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(redis.isCustomised());
 		dto.setUsername(redis.username());
 		dto.setPasswordSet(redis.isPasswordSet());
-		dto.setEnabled(redis.isEnabled());
-		if (!redis.isEnabled()) {
+		dto.setEnabled(redis.isFirstOn());
+		if (redis.isSecondConfigured()) {
+			dto.setSecondUrl(redis.secondAddress());
+			dto.setSecondUsername(redis.secondUsername());
+			dto.setSecondEnabled(redis.isSecondOn());
+			dto.setSecondServing(redis.isServingSecond());
+			dto.setSecondStatus(!redis.isSecondOn() ? WealthServiceConstants.STATUS_OFF : (redis.isSecondUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN));
+		}
+		if (!redis.isFirstOn()) {
 			dto.setStatus(WealthServiceConstants.STATUS_OFF);
 		} else if (!redis.isConfigured()) {
 			dto.setStatus(WealthServiceConstants.STATUS_NOT_CONFIGURED);
