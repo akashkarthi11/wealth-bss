@@ -764,6 +764,12 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto postgresStandbyGet() {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		ConnectionDto dto = new ConnectionDto();
+		if (failover != null && failover.isSecondConfigured()) {
+			dto.setSecondUrl(DatabaseFailover.hostPort(failover.url2()));
+			dto.setSecondUsername(failover.username2());
+			dto.setSecondServing(failover.isServingSecond());
+			dto.setSecondStatus(failover.isStandbyActive() ? (failover.isSecondUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN) : WealthServiceConstants.STATUS_OFF);
+		}
 		if (failover == null || !failover.isConfigured()) {
 			dto.setStatus(WealthServiceConstants.STATUS_NOT_CONFIGURED);
 			return dto;
@@ -771,7 +777,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setUrl(DatabaseFailover.hostPort(failover.url()));
 		dto.setUsername(failover.username());
 		dto.setPasswordSet(true);
-		dto.setCustomised(failover.isOnFallback());
+		dto.setCustomised(failover.isOnFallback() && !failover.isServingSecond());
 		dto.setEnabled(failover.isStandbyActive());
 		if (!failover.isStandbyActive()) {
 			dto.setStatus(WealthServiceConstants.STATUS_OFF);

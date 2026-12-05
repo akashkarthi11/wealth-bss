@@ -767,6 +767,30 @@ class EnvironmentServiceImpleTest {
 	}
 
 	@Test
+	void theStandbyAnswerAlsoShowsTheSecondStandbyWithoutItsPassword() {
+		com.wealth.bss.config.DatabaseFailover failover = mock(com.wealth.bss.config.DatabaseFailover.class);
+		when(failover.isConfigured()).thenReturn(true);
+		when(failover.url()).thenReturn("jdbc:postgresql://first.example:5432/db");
+		when(failover.username()).thenReturn("first_user");
+		when(failover.isStandbyActive()).thenReturn(true);
+		when(failover.isStandbyUp()).thenReturn(false);
+		when(failover.isSecondConfigured()).thenReturn(true);
+		when(failover.url2()).thenReturn("jdbc:postgresql://second.example:20873/db?sslmode=require");
+		when(failover.username2()).thenReturn("second_user");
+		when(failover.isSecondUp()).thenReturn(true);
+		when(failover.isOnFallback()).thenReturn(true);
+		when(failover.isServingSecond()).thenReturn(true);
+		service.setFailover(failover);
+		ConnectionDto dto = service.postgresStandbyGet();
+		assertEquals("DOWN", dto.getStatus());
+		assertEquals("second.example:20873", dto.getSecondUrl());
+		assertEquals("second_user", dto.getSecondUsername());
+		assertEquals("UP", dto.getSecondStatus());
+		assertTrue(dto.isSecondServing());
+		assertEquals(false, dto.isCustomised());
+	}
+
+	@Test
 	void theSignupCodeIsAdminOnlyAndNeverReturned() {
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.signupGet()));

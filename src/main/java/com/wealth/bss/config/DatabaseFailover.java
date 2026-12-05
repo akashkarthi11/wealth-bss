@@ -57,6 +57,16 @@ public class DatabaseFailover {
 		return !url2.isEmpty();
 	}
 
+	// Whether the second standby answers with its own address and sign-in.
+	public boolean isSecondUp() {
+		return isSecondConfigured() && postgres.canConnect(url2, username2, password2);
+	}
+
+	// Queries are served from the second standby right now.
+	public boolean isServingSecond() {
+		return active == 2 && postgres.isOnFallback();
+	}
+
 	// Either standby is set: the automatic switch has somewhere to go.
 	private boolean anyConfigured() {
 		return isConfigured() || isSecondConfigured();
