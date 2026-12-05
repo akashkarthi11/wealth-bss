@@ -52,6 +52,50 @@ class DatabaseFailoverTest {
 		assertTrue(failover.isConfigured());
 	}
 
+	private DatabaseFailover twoStandbys() {
+		return new DatabaseFailover(postgres, "jdbc:postgresql://first/db", "u", "p", "postgresql://second/db", "u2", "p2");
+	}
+
+	@Test
+	void theSecondStandbyServesWhenTheFirstDoesNotAnswer() {
+		DatabaseFailover failover = twoStandbys();
+		when(postgres.canConnect("jdbc:postgresql://first/db", "u", "p")).thenReturn(false);
+		when(postgres.canConnect("jdbc:postgresql://second/db", "u2", "p2")).thenReturn(true);
+		assertTrue(failover.isSecondConfigured());
+		assertTrue(failover.setPrimaryActive(false));
+		verify(postgres).fallbackTo("jdbc:postgresql://second/db", "u2", "p2");
+	}
+
+	@Test
+	void theFirstStandbyIsPreferredWhileItAnswers() {
+		DatabaseFailover failover = twoStandbys();
+		when(postgres.canConnect("jdbc:postgresql://first/db", "u", "p")).thenReturn(true);
+		assertTrue(failover.setPrimaryActive(false));
+		verify(postgres).fallbackTo("jdbc:postgresql://first/db", "u", "p");
+	}
+
+	@Test
+	void whileServingFromOneStandbyThatFailsTheOtherTakesOver() {
+		DatabaseFailover failover = twoStandbys();
+		when(postgres.canConnect("jdbc:postgresql://first/db", "u", "p")).thenReturn(true, false);
+		when(postgres.canConnect("jdbc:postgresql://second/db", "u2", "p2")).thenReturn(true);
+		assertTrue(failover.setPrimaryActive(false));
+		verify(postgres).fallbackTo("jdbc:postgresql://first/db", "u", "p");
+		when(postgres.isOnFallback()).thenReturn(true);
+		failover.check();
+		verify(postgres).fallbackTo("jdbc:postgresql://second/db", "u2", "p2");
+	}
+
+	@Test
+	void aSecondStandbyAloneIsEnoughForTheAutomaticSwitch() {
+		DatabaseFailover failover = new DatabaseFailover(postgres, "", "", "", "jdbc:postgresql://second/db", "u2", "p2");
+		when(postgres.isPrimaryUp()).thenReturn(false);
+		for (int i = 0; i < 3; i++) {
+			failover.check();
+		}
+		verify(postgres).fallbackTo("jdbc:postgresql://second/db", "u2", "p2");
+	}
+
 	@Test
 	void theHostAndPortAreReadFromAJdbcAddressWithoutAnyLogin() {
 		org.junit.jupiter.api.Assertions.assertEquals("ep-x.neon.tech:5432", DatabaseFailover.hostPort("jdbc:postgresql://ep-x.neon.tech/neondb?sslmode=require"));

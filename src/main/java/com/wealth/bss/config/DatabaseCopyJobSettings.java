@@ -14,13 +14,29 @@ public class DatabaseCopyJobSettings {
 	private static final KarthiLogger LOGGER = new KarthiLogger(DatabaseCopyJobSettings.class);
 
 	// One immutable value, swapped whole.
-	public record Values(boolean enabled, String cron) {
+	public static final String TARGET_STANDBY = "standby";
+	public static final String TARGET_SECOND = "second";
+	public static final String TARGET_BOTH = "both";
+
+	// target: which standby the copy goes into (standby, second or both).
+	public record Values(boolean enabled, String cron, String target) {
+		public Values(boolean enabled, String cron) {
+			this(enabled, cron, TARGET_BOTH);
+		}
 	}
 
 	private volatile Values values = defaults();
 
 	public static Values defaults() {
-		return new Values(true, "");
+		return new Values(true, "", TARGET_BOTH);
+	}
+
+	public boolean copiesToFirst() {
+		return !TARGET_SECOND.equals(values.target());
+	}
+
+	public boolean copiesToSecond() {
+		return !TARGET_STANDBY.equals(values.target());
 	}
 
 	public Values current() {
@@ -43,7 +59,7 @@ public class DatabaseCopyJobSettings {
 
 	// Blank (no override) or a six-field Spring cron expression.
 	public static boolean valid(Values candidate) {
-		if (candidate == null || candidate.cron() == null) {
+		if (candidate == null || candidate.cron() == null || !(TARGET_STANDBY.equals(candidate.target()) || TARGET_SECOND.equals(candidate.target()) || TARGET_BOTH.equals(candidate.target()))) {
 			return false;
 		}
 		String cron = candidate.cron().trim();

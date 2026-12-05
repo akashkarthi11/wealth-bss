@@ -86,24 +86,34 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	@Override
 	public int run(String presentedKey) {
 		requireServiceKey(presentedKey);
-		if (!failover.isConfigured() || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
+		if ((!failover.isConfigured() && !failover.isSecondConfigured()) || !failover.isStandbyActive() || failover.isOnFallback() || !running.compareAndSet(false, true)) {
 			return 0;
 		}
+		try {
+			int first = failover.isConfigured() && jobSettings.copiesToFirst() ? copyInto(false) : 0;
+			int second = failover.isSecondConfigured() && jobSettings.copiesToSecond() ? copyInto(true) : 0;
+			return Math.max(first, second);
+		} finally {
+			running.set(false);
+		}
+	}
+
+	// One standby's copy, on its own source connection: a standby that does not answer leaves the other one's copy untouched. The AI agent lives on the first standby only.
+	private int copyInto(boolean second) {
+		String name = second ? "second standby" : "standby";
 		long started = System.currentTimeMillis();
-		try (Connection source = postgres.dataSource().getConnection(); Connection standby = openStandby()) {
-			long pulled = pullAgentWrites(source, standby, FULL_PULL_MINUTES);
+		try (Connection source = postgres.dataSource().getConnection(); Connection standby = second ? openSecondStandby() : openStandby()) {
+			long pulled = second ? 0 : pullAgentWrites(source, standby, FULL_PULL_MINUTES);
 			Result result = copy(source, standby);
 			if (pulled > 0) {
 				LOGGER.info("Database copy: " + pulled + " AI agent rows pulled back into the main first");
 			}
-			LOGGER.info("Database copy: " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
+			LOGGER.info("Database copy into the " + name + ": " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
 					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
 			return result.tables;
 		} catch (Exception e) {
-			LOGGER.warn("Database copy failed, the standby keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+			LOGGER.warn("Database copy into the " + name + " failed, it keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
 			return 0;
-		} finally {
-			running.set(false);
 		}
 	}
 
@@ -205,6 +215,14 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		properties.setProperty("password", failover.password());
 		properties.setProperty("connectTimeout", String.valueOf(CONNECT_SECONDS));
 		return DriverManager.getConnection(failover.url(), properties);
+	}
+
+	private Connection openSecondStandby() throws SQLException {
+		Properties properties = new Properties();
+		properties.setProperty("user", failover.username2());
+		properties.setProperty("password", failover.password2());
+		properties.setProperty("connectTimeout", String.valueOf(CONNECT_SECONDS));
+		return DriverManager.getConnection(failover.url2(), properties);
 	}
 
 	static final class Result {
