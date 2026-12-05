@@ -278,6 +278,8 @@ public class TransactionsServiceImple implements IfTransactionsService {
 		entity.setOccurredOn(date);
 		String reference = cut(request.getExternalRef(), WealthServiceConstants.TRANSACTION_REFERENCE_MAX_LENGTH);
 		entity.setExternalRef(reference.isEmpty() ? null : reference);
+		// Typed in by the owner, so it needs no review: it counts at once.
+		entity.setReviewStatus(WealthServiceConstants.REVIEW_ACCEPTED);
 		WealthTransactionEntity saved = transactionDao.insert(entity);
 		if (saved == null) {
 			throw new KarthiException(BaseError.TRANSACTION_REFERENCE_EXISTS);

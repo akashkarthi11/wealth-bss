@@ -287,7 +287,7 @@ class TransactionsServiceImpleTest {
 		var saved = service.create(request);
 
 		verify(dao).insert(argThat(e -> USER.equals(e.getUserId()) && "Food".equals(e.getCategory()) && new BigDecimal("450.46").equals(e.getAmount()) && ACCOUNT.equals(e.getAccountId())
-				&& "ref-1".equals(e.getExternalRef()) && "2026-11-26".equals(e.getOccurredOn())));
+				&& "ref-1".equals(e.getExternalRef()) && "2026-11-26".equals(e.getOccurredOn()) && "accepted".equals(e.getReviewStatus())));
 		verify(nexus).evict("transactions", USER);
 		assertEquals("HDFC Salary 4521", saved.getAccount());
 	}
