@@ -322,9 +322,23 @@ public class WealthPeopleDaoImple extends WealthBaseDaoImple implements IfWealth
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(person);
 		List<String> ids = jdbcTemplate.queryForList(QueryConstants.INSERT_PERSON_FULL, String.class, userId, person.getName(), person.getKind(), person.getDueOn(), person.getAnnualRate(), person.getStatus(),
-				person.getNote(), person.isHidden());
+				person.getNote(), person.isHidden(), person.getMobile(), person.getEmail());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | added=" + !ids.isEmpty());
 		return ids.isEmpty() ? null : ids.get(0);
+	}
+
+	@Override
+	@Transactional
+	public boolean claimReminder(String userId, String personId, java.sql.Timestamp dayStart) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "claimReminder");
+		return jdbcTemplate.update(QueryConstants.CLAIM_PERSON_REMINDER, personId, userId, dayStart) == 1;
+	}
+
+	@Override
+	@Transactional
+	public void releaseReminder(String userId, String personId, java.sql.Timestamp previous) {
+		LOGGER.info(WealthServiceConstants.ENTERING + "releaseReminder");
+		jdbcTemplate.update(QueryConstants.RELEASE_PERSON_REMINDER, previous, personId, userId);
 	}
 
 	@Override
@@ -338,7 +352,8 @@ public class WealthPeopleDaoImple extends WealthBaseDaoImple implements IfWealth
 			updated = jdbcTemplate.update(QueryConstants.UPDATE_PERSON, changed.contains(WealthServiceConstants.PEOPLE_FIELD_NAME), values.getName(), changed.contains(WealthServiceConstants.PEOPLE_FIELD_KIND),
 					values.getKind(), changed.contains(WealthServiceConstants.PEOPLE_FIELD_DUE_ON), values.getDueOn(), changed.contains(WealthServiceConstants.PEOPLE_FIELD_RATE), values.getAnnualRate(),
 					changed.contains(WealthServiceConstants.PEOPLE_FIELD_STATUS), values.getStatus(), changed.contains(WealthServiceConstants.PEOPLE_FIELD_NOTE), values.getNote(),
-					changed.contains(WealthServiceConstants.PEOPLE_FIELD_HIDDEN), values.isHidden(), personId, userId) == 1;
+					changed.contains(WealthServiceConstants.PEOPLE_FIELD_HIDDEN), values.isHidden(), changed.contains(WealthServiceConstants.PEOPLE_FIELD_MOBILE), values.getMobile(),
+					changed.contains(WealthServiceConstants.PEOPLE_FIELD_EMAIL), values.getEmail(), personId, userId) == 1;
 		} catch (DuplicateKeyException e) {
 			throw new KarthiException(BaseError.PERSON_NAME_TAKEN);
 		}

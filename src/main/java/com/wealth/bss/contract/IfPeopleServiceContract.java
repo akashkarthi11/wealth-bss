@@ -28,6 +28,8 @@ import com.wealth.common.model.dto.people.ShareUpdateRequestDto;
 import com.wealth.common.model.dto.people.ShareUpdateResultDto;
 import com.wealth.common.model.dto.people.PersonEntryRequestDto;
 import com.wealth.common.model.dto.people.PersonEntryResultDto;
+import com.wealth.common.model.dto.people.ReminderSendRequestDto;
+import com.wealth.common.model.dto.people.ReminderSendResultDto;
 import com.wealth.common.model.dto.people.PersonSaveRequestDto;
 import com.wealth.common.model.dto.people.PersonSaveResultDto;
 import com.wealth.common.model.dto.people.RecordStatusRequestDto;
@@ -68,6 +70,9 @@ public interface IfPeopleServiceContract {
 
 	@PostMapping(WealthServiceConstants.PEOPLE_SAVE)
 	ResponseEntity<ApiResponse<PersonSaveResultDto, Void>> savePerson(@RequestBody PersonSaveRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_REMINDER_EMAIL)
+	ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> sendEmailReminders(@RequestBody ReminderSendRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.PEOPLE_SHARE_UPDATE)
 	ResponseEntity<ApiResponse<ShareUpdateResultDto, Void>> updateShare(@RequestBody ShareUpdateRequestDto request) throws KarthiException;

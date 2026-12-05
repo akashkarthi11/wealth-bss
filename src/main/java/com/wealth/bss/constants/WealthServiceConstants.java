@@ -272,6 +272,11 @@ public final class WealthServiceConstants {
 	public static final String PEOPLE_FIELD_STATUS = "status";
 	public static final String PEOPLE_FIELD_NOTE = "note";
 	public static final String PEOPLE_FIELD_HIDDEN = "hidden";
+	public static final String PEOPLE_FIELD_MOBILE = "mobile";
+	public static final String PEOPLE_FIELD_EMAIL = "email";
+	public static final int PEOPLE_EMAIL_MAX_LENGTH = 254;
+	public static final String PEOPLE_REMINDER_EMAIL = "/reminders/email";
+	public static final int PEOPLE_REMINDER_MAX = 50;
 	public static final String PEOPLE_SHARE_UPDATE = "/share/update";
 	public static final String PEOPLE_MERGE = "/persons/merge";
 	public static final String PEOPLE_REPAYMENT_DECIDE = "/repayments/decide";

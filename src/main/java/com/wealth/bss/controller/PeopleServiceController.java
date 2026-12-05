@@ -4,6 +4,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfPeopleServiceContract;
+import com.wealth.bss.serviceinterface.IfPeopleReminderService;
 import com.wealth.bss.serviceinterface.IfPeopleService;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.ApiResponseTemplate;
@@ -30,6 +31,8 @@ import com.wealth.common.model.dto.people.ShareUpdateRequestDto;
 import com.wealth.common.model.dto.people.ShareUpdateResultDto;
 import com.wealth.common.model.dto.people.PersonEntryRequestDto;
 import com.wealth.common.model.dto.people.PersonEntryResultDto;
+import com.wealth.common.model.dto.people.ReminderSendRequestDto;
+import com.wealth.common.model.dto.people.ReminderSendResultDto;
 import com.wealth.common.model.dto.people.PersonSaveRequestDto;
 import com.wealth.common.model.dto.people.PersonSaveResultDto;
 import com.wealth.common.model.dto.people.RecordStatusRequestDto;
@@ -46,23 +49,31 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 	private static final KarthiLogger LOGGER = new KarthiLogger(PeopleServiceController.class);
 
 	private final IfPeopleService peopleService;
+	private final IfPeopleReminderService reminderService;
 	private final ApiResponseTemplate responseTemplate;
 
-	public PeopleServiceController(IfPeopleService peopleService, ApiResponseTemplate responseTemplate) {
+	public PeopleServiceController(IfPeopleService peopleService, IfPeopleReminderService reminderService, ApiResponseTemplate responseTemplate) {
 		this.peopleService = peopleService;
+		this.reminderService = reminderService;
 		this.responseTemplate = responseTemplate;
+	}
+
+	// The screen shows the email reminder button only when the server has an email sender.
+	private PeopleOverviewDto withReminders(PeopleOverviewDto overview) {
+		overview.setEmailReminders(reminderService.isConfigured());
+		return overview;
 	}
 
 	@Override
 	public ResponseEntity<ApiResponse<PeopleOverviewDto, Void>> list() throws KarthiException {
 		LOGGER.info("Entering list");
-		return responseTemplate.apires(peopleService.list(), BaseError.Success);
+		return responseTemplate.apires(withReminders(peopleService.list()), BaseError.Success);
 	}
 
 	@Override
 	public ResponseEntity<ApiResponse<PeopleOverviewDto, Void>> refresh() throws KarthiException {
 		LOGGER.info("Entering refresh");
-		return responseTemplate.apires(peopleService.refresh(), BaseError.Success);
+		return responseTemplate.apires(withReminders(peopleService.refresh()), BaseError.Success);
 	}
 
 	@Override
@@ -105,6 +116,12 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 	public ResponseEntity<ApiResponse<PersonSaveResultDto, Void>> savePerson(PersonSaveRequestDto request) throws KarthiException {
 		LOGGER.info("Entering savePerson");
 		return responseTemplate.apires(peopleService.savePerson(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> sendEmailReminders(ReminderSendRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sendEmailReminders");
+		return responseTemplate.apires(reminderService.sendEmails(request), BaseError.Success);
 	}
 
 	@Override

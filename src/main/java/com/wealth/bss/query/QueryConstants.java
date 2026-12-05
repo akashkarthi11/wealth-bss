@@ -292,7 +292,7 @@ public final class QueryConstants {
 
 	// ---- people: money lent and split bills (tables wealth_people, wealth_person_aliases, wealth_person_entries, wealth_person_rollups, wealth_bill_splits, ----
 	// ---- wealth_bill_split_shares, wealth_lend_requests, wealth_lend_comments); every query is the caller's own rows (parameter 1 is the user) ----
-	public static final String FIND_PEOPLE = "SELECT ID, NAME, KIND, CAST(DUE_ON AS TEXT) AS DUE_ON, ANNUAL_RATE, STATUS, NOTE, SHARE_CREATED_AT, HIDDEN FROM WEALTH_PEOPLE "
+	public static final String FIND_PEOPLE = "SELECT ID, NAME, KIND, CAST(DUE_ON AS TEXT) AS DUE_ON, ANNUAL_RATE, STATUS, NOTE, SHARE_CREATED_AT, HIDDEN, MOBILE, EMAIL, LAST_REMINDED_AT FROM WEALTH_PEOPLE "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND STATUS <> 'removed' ORDER BY LOWER(NAME)";
 
 	public static final String FIND_PERSON_ENTRIES = "SELECT E.ID, E.PERSON_ID, E.DIRECTION, E.AMOUNT, CAST(E.OCCURRED_ON AS TEXT) AS ON, E.TRANSACTION_ID, E.NOTE, E.SPLIT_ID, "
@@ -394,13 +394,17 @@ public final class QueryConstants {
 	public static final String FIND_PERSON_BY_SHARE_HASH = "SELECT ID, USER_ID, NAME, STATUS FROM WEALTH_PEOPLE WHERE SHARE_TOKEN_HASH = ? AND STATUS <> 'removed'";
 
 	// ---- a person added or changed (table wealth_people; the name is unique per user, ignoring case) ----
-	public static final String INSERT_PERSON_FULL = "INSERT INTO WEALTH_PEOPLE (USER_ID, NAME, KIND, DUE_ON, ANNUAL_RATE, STATUS, NOTE, HIDDEN) VALUES (CAST(? AS UUID), ?, ?, CAST(? AS DATE), CAST(? AS NUMERIC), ?, ?, ?) "
+	public static final String INSERT_PERSON_FULL = "INSERT INTO WEALTH_PEOPLE (USER_ID, NAME, KIND, DUE_ON, ANNUAL_RATE, STATUS, NOTE, HIDDEN, MOBILE, EMAIL) VALUES (CAST(? AS UUID), ?, ?, CAST(? AS DATE), CAST(? AS NUMERIC), ?, ?, ?, ?, ?) "
 			+ "ON CONFLICT (USER_ID, LOWER(NAME)) DO NOTHING RETURNING ID";
 	// Each field is a pair: whether it changes, then its new value; a field that does not change keeps what it has.
 	public static final String UPDATE_PERSON = "UPDATE WEALTH_PEOPLE SET NAME = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE NAME END, KIND = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE KIND END, "
 			+ "DUE_ON = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS DATE) ELSE DUE_ON END, ANNUAL_RATE = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS NUMERIC) ELSE ANNUAL_RATE END, "
 			+ "STATUS = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE STATUS END, NOTE = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE NOTE END, "
-			+ "HIDDEN = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS BOOLEAN) ELSE HIDDEN END, UPDATED_AT = NOW() WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID)";
+			+ "HIDDEN = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS BOOLEAN) ELSE HIDDEN END, MOBILE = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE MOBILE END, "
+			+ "EMAIL = CASE WHEN CAST(? AS BOOLEAN) THEN CAST(? AS TEXT) ELSE EMAIL END, UPDATED_AT = NOW() WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID)";
+	// One email reminder per person per day: the claim succeeds only when none was sent since the start of today (IST); a failed send gives it back.
+	public static final String CLAIM_PERSON_REMINDER = "UPDATE WEALTH_PEOPLE SET LAST_REMINDED_AT = NOW() WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID) AND (LAST_REMINDED_AT IS NULL OR LAST_REMINDED_AT < ?)";
+	public static final String RELEASE_PERSON_REMINDER = "UPDATE WEALTH_PEOPLE SET LAST_REMINDED_AT = ? WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID)";
 	public static final String COUNT_PERSON_RECORDS = "SELECT (SELECT COUNT(*) FROM WEALTH_PERSON_ENTRIES WHERE PERSON_ID = CAST(? AS UUID) AND STATUS <> 'removed') "
 			+ "+ (SELECT COUNT(*) FROM WEALTH_BILL_SPLIT_SHARES SH JOIN WEALTH_BILL_SPLITS S ON S.ID = SH.SPLIT_ID AND S.STATUS = 'active' WHERE SH.PERSON_ID = CAST(? AS UUID))";
 

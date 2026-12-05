@@ -122,6 +122,12 @@ public interface IfWealthPeopleDao {
 	// False when the person is not theirs; throws when the new name is taken.
 	boolean updatePerson(String userId, String personId, java.util.Set<String> changed, WealthPersonEntity values, String keepAlias);
 
+	// Takes today's one email reminder for a person; false when one was already sent since dayStart.
+	boolean claimReminder(String userId, String personId, java.sql.Timestamp dayStart);
+
+	// Gives a claimed reminder back (the send failed): the earlier time (or null) is put back.
+	void releaseReminder(String userId, String personId, java.sql.Timestamp previous);
+
 	// How many lines (not deleted) and shares of active splits a person has.
 	int countPersonRecords(String personId);
 

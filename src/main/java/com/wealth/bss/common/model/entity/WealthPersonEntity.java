@@ -23,6 +23,9 @@ public class WealthPersonEntity extends GenericEntity {
 	private String note;
 	private Timestamp shareCreatedAt;
 	private boolean hidden;
+	private String mobile;
+	private String email;
+	private Timestamp lastRemindedAt;
 
 	@Override
 	public String tableName() {

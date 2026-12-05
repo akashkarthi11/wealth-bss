@@ -644,6 +644,33 @@ public class PeopleServiceImple implements IfPeopleService {
 		return text.isEmpty() ? null : text;
 	}
 
+	private static final Pattern MOBILE_SHAPE = Pattern.compile("^\\+?[0-9]{8,15}$");
+	private static final Pattern EMAIL_SHAPE = Pattern.compile("^[^@\\s]{1,64}@[^@\\s]+\\.[^@\\s.]{2,}$");
+
+	// Spaces, dashes and brackets are dropped; what is left must be 8 to 15 digits with an optional leading +. Empty clears it.
+	private static String mobileOf(String value) {
+		String text = value.replaceAll("[\\s\\-()]", "");
+		if (text.isEmpty()) {
+			return null;
+		}
+		if (!MOBILE_SHAPE.matcher(text).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return text;
+	}
+
+	// Lower case, one address, no spaces. Empty clears it.
+	private static String emailOf(String value) {
+		String text = value.trim().toLowerCase(java.util.Locale.ROOT);
+		if (text.isEmpty()) {
+			return null;
+		}
+		if (text.length() > WealthServiceConstants.PEOPLE_EMAIL_MAX_LENGTH || !EMAIL_SHAPE.matcher(text).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return text;
+	}
+
 	@Override
 	public PersonSaveResultDto savePerson(PersonSaveRequestDto request) {
 		String methodName = "savePerson";
@@ -710,6 +737,14 @@ public class PeopleServiceImple implements IfPeopleService {
 		if (request.getNote() != null) {
 			values.setNote(noteOf(request.getNote()));
 			changed.add(WealthServiceConstants.PEOPLE_FIELD_NOTE);
+		}
+		if (request.getMobile() != null) {
+			values.setMobile(mobileOf(request.getMobile()));
+			changed.add(WealthServiceConstants.PEOPLE_FIELD_MOBILE);
+		}
+		if (request.getEmail() != null) {
+			values.setEmail(emailOf(request.getEmail()));
+			changed.add(WealthServiceConstants.PEOPLE_FIELD_EMAIL);
 		}
 		if (request.getHidden() != null) {
 			values.setHidden(request.getHidden());
@@ -1307,6 +1342,9 @@ public class PeopleServiceImple implements IfPeopleService {
 		dto.setAnnualRate(person.getAnnualRate());
 		dto.setStatus(person.getStatus());
 		dto.setNote(person.getNote());
+		dto.setMobile(person.getMobile());
+		dto.setEmail(person.getEmail());
+		dto.setLastRemindedAt(person.getLastRemindedAt());
 		dto.setLent(r2(figures.lent()));
 		dto.setRepaid(r2(figures.repaid()));
 		dto.setInterest(r2(figures.interest()));
