@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.wealth.bss.contract.IfPeopleServiceContract;
 import com.wealth.bss.serviceinterface.IfPeopleReminderService;
 import com.wealth.bss.serviceinterface.IfPeopleService;
+import com.wealth.bss.serviceinterface.IfSmsReminderService;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
@@ -50,10 +51,13 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 
 	private final IfPeopleService peopleService;
 	private final IfPeopleReminderService reminderService;
+	private final IfSmsReminderService smsReminderService;
 	private final ApiResponseTemplate responseTemplate;
 
-	public PeopleServiceController(IfPeopleService peopleService, IfPeopleReminderService reminderService, ApiResponseTemplate responseTemplate) {
+	public PeopleServiceController(IfPeopleService peopleService, IfPeopleReminderService reminderService, IfSmsReminderService smsReminderService,
+			ApiResponseTemplate responseTemplate) {
 		this.peopleService = peopleService;
+		this.smsReminderService = smsReminderService;
 		this.reminderService = reminderService;
 		this.responseTemplate = responseTemplate;
 	}
@@ -61,6 +65,7 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 	// The screen shows the email reminder button only when the server has an email sender.
 	private PeopleOverviewDto withReminders(PeopleOverviewDto overview) {
 		overview.setEmailReminders(reminderService.isConfigured());
+		overview.setSmsReady(smsReminderService.isPhoneReady());
 		return overview;
 	}
 
@@ -116,6 +121,24 @@ public class PeopleServiceController implements IfPeopleServiceContract {
 	public ResponseEntity<ApiResponse<PersonSaveResultDto, Void>> savePerson(PersonSaveRequestDto request) throws KarthiException {
 		LOGGER.info("Entering savePerson");
 		return responseTemplate.apires(peopleService.savePerson(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> queueSmsReminder(ReminderSendRequestDto request) throws KarthiException {
+		LOGGER.info("Entering queueSmsReminder");
+		return responseTemplate.apires(smsReminderService.queue(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<Boolean, Void>> cancelSmsReminder(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering cancelSmsReminder");
+		return responseTemplate.apires(smsReminderService.cancel(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> testSmsReminder() throws KarthiException {
+		LOGGER.info("Entering testSmsReminder");
+		return responseTemplate.apires(smsReminderService.queueTest(), BaseError.Success);
 	}
 
 	@Override

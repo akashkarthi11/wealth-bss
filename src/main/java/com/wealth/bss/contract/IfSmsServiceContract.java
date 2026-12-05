@@ -15,6 +15,8 @@ import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsOutboxResultDto;
+import com.wealth.common.model.dto.sms.SmsSentRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
@@ -39,6 +41,12 @@ public interface IfSmsServiceContract {
 
 	@PostMapping(WealthServiceConstants.SMS_BANKS)
 	ResponseEntity<ApiResponse<List<SmsBankDto>, Void>> banks(@RequestBody SmsTokenRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_OUTBOX)
+	ResponseEntity<ApiResponse<SmsOutboxResultDto, Void>> outbox(@RequestBody SmsTokenRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.SMS_SENT)
+	ResponseEntity<ApiResponse<Boolean, Void>> sent(@RequestBody SmsSentRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.SMS_SUGGEST)
 	ResponseEntity<ApiResponse<SmsBankDto, Void>> suggest(@RequestBody SmsSuggestRequestDto request) throws KarthiException;

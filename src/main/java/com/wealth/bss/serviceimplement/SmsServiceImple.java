@@ -23,11 +23,14 @@ import org.springframework.stereotype.Service;
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthBankSenderDao;
 import com.wealth.bss.common.model.dao.IfWealthBillDao;
+import com.wealth.bss.common.model.dao.IfWealthPeopleDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsDeviceDao;
+import com.wealth.bss.common.model.dao.IfWealthSmsOutboxDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthBankSenderEntity;
 import com.wealth.bss.common.model.entity.WealthSmsDeviceEntity;
+import com.wealth.bss.common.model.entity.WealthSmsOutboxEntity;
 import com.wealth.bss.common.model.entity.WealthSubscriptionEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BankAlertParser;
@@ -45,7 +48,11 @@ import com.wealth.common.model.dto.sms.SmsDeviceCreateRequestDto;
 import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsMessageDto;
 import com.wealth.common.model.dto.sms.SmsPhoneStatusDto;
+import com.wealth.common.model.dto.sms.SmsOutboxItemDto;
+import com.wealth.common.model.dto.sms.SmsOutboxResultDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
+import com.wealth.common.model.dto.sms.SmsSentRequestDto;
+import com.wealth.common.model.dto.sms.SmsSentResultDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
@@ -75,6 +82,15 @@ public class SmsServiceImple implements IfSmsService {
 	private final IfRequestContextService requestContextService;
 	private final LoginRateLimiter rateLimiter;
 	private final Clock clock;
+	// Set by Spring after construction (absent in the unit tests): the SMS reminder queue and the people the day is given back to.
+	private IfWealthSmsOutboxDao outboxDao;
+	private IfWealthPeopleDao peopleDao;
+
+	@Autowired(required = false)
+	public void setReminders(IfWealthSmsOutboxDao outboxDao, IfWealthPeopleDao peopleDao) {
+		this.outboxDao = outboxDao;
+		this.peopleDao = peopleDao;
+	}
 
 	@Autowired
 	public SmsServiceImple(IfWealthSmsDeviceDao deviceDao, IfWealthAccountDao accountDao, IfWealthBankSenderDao senderDao, IfBankImportService importService, IfWealthBillDao billDao,
@@ -121,7 +137,14 @@ public class SmsServiceImple implements IfSmsService {
 
 	@Override
 	public List<SmsDeviceDto> listDevices() {
-		return deviceDao.findActive(RequestHeaderUtil.getUserId()).stream().map(row -> {
+		String owner = RequestHeaderUtil.getUserId();
+		java.util.Map<String, WealthSmsOutboxEntity> sends = new java.util.HashMap<>();
+		if (outboxDao != null) {
+			for (WealthSmsOutboxEntity stat : outboxDao.findSendStats(owner, java.sql.Timestamp.from(LocalDate.now(clock).atStartOfDay(ZONE).toInstant()))) {
+				sends.put(stat.getId(), stat);
+			}
+		}
+		return deviceDao.findActive(owner).stream().map(row -> {
 			SmsDeviceDto dto = new SmsDeviceDto();
 			dto.setId(row.getId());
 			dto.setLabel(row.getLabel());
@@ -130,6 +153,11 @@ public class SmsServiceImple implements IfSmsService {
 			dto.setLastRead(row.getLastRead());
 			dto.setLastSaved(row.getLastSaved());
 			dto.setStatus(statusOf(row));
+			WealthSmsOutboxEntity sent = sends.get(row.getId());
+			if (sent != null) {
+				dto.setSentToday(sent.getSentToday());
+				dto.setLastSentAt(sent.getSentAt() == null ? null : sent.getSentAt().toInstant().toString());
+			}
 			return dto;
 		}).toList();
 	}
@@ -191,6 +219,73 @@ public class SmsServiceImple implements IfSmsService {
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | read=" + result.getRead() + " saved=" + result.getSaved() + " review=" + result.getReview() + " skipped=" + result.getSkipped());
 		return result;
+	}
+
+	@Override
+	public SmsOutboxResultDto outbox(SmsTokenRequestDto request) {
+		String methodName = "outbox";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
+		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
+		report(device, request.getStatus());
+		SmsOutboxResultDto result = new SmsOutboxResultDto();
+		if (outboxDao == null || request.getStatus() == null || !Boolean.TRUE.equals(request.getStatus().getCanSend())) {
+			return result;
+		}
+		giveBack(device.getUserId(), outboxDao.reapStale(device.getUserId(), java.sql.Timestamp.from(clock.instant().minus(java.time.Duration.ofMinutes(WealthServiceConstants.SMS_OUTBOX_STALE_MINUTES)))));
+		for (WealthSmsOutboxEntity row : outboxDao.take(device.getUserId(), device.getId(), WealthServiceConstants.SMS_OUTBOX_BATCH)) {
+			SmsOutboxItemDto item = new SmsOutboxItemDto();
+			item.setId(row.getId());
+			item.setTo(row.getToNumber());
+			item.setBody(row.getBody());
+			result.getItems().add(item);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | items=" + result.getItems().size());
+		return result;
+	}
+
+	@Override
+	public Boolean sent(SmsSentRequestDto request) {
+		String methodName = "sent";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		attempt(WealthServiceConstants.SMS_PUSH_RATE_KEY, WealthServiceConstants.SMS_PUSH_IP_LIMIT);
+		WealthSmsDeviceEntity device = deviceOf(request == null ? null : request.getToken());
+		report(device, request.getStatus());
+		List<SmsSentResultDto> results = request.getResults();
+		if (outboxDao == null || results == null || results.isEmpty() || results.size() > WealthServiceConstants.SMS_SENT_MAX) {
+			throw new KarthiException(BaseError.SMS_PUSH_INVALID);
+		}
+		int sent = 0;
+		int failed = 0;
+		for (SmsSentResultDto one : results) {
+			if (one == null || one.getId() == null || !ID_SHAPE.matcher(one.getId()).matches()) {
+				continue;
+			}
+			if (one.isOk()) {
+				sent += outboxDao.markSent(device.getUserId(), device.getId(), one.getId()) ? 1 : 0;
+			} else {
+				String reason = cut(one.getError() == null ? null : one.getError().replaceAll("[\\u0000-\\u001f]", " "), WealthServiceConstants.SMS_OUTBOX_ERROR_MAX);
+				WealthSmsOutboxEntity row = outboxDao.markFailed(device.getUserId(), device.getId(), one.getId(), reason == null ? "The phone could not send it" : reason);
+				if (row != null) {
+					failed++;
+					giveBack(device.getUserId(), List.of(row));
+				}
+			}
+		}
+		if (nexusReadService != null) {
+			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, device.getUserId());
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | sent=" + sent + " failed=" + failed);
+		return Boolean.TRUE;
+	}
+
+	// A failed reminder gives the person's day back, so the owner can try again the same day.
+	private void giveBack(String userId, List<WealthSmsOutboxEntity> rows) {
+		for (WealthSmsOutboxEntity row : rows) {
+			if (row.getPersonId() != null && peopleDao != null) {
+				peopleDao.releaseReminder(userId, row.getPersonId(), row.getPrevRemindedAt());
+			}
+		}
 	}
 
 	@Override
@@ -351,6 +446,9 @@ public class SmsServiceImple implements IfSmsService {
 		}
 		Integer minutes = status.getSyncMinutes() == null || status.getSyncMinutes() < 0 || status.getSyncMinutes() > 1440 ? null : status.getSyncMinutes();
 		deviceDao.report(device.getId(), cut(status.getAppVersion(), 20), auto, minutes, cut(status.getLastSeen(), 160), cut(status.getLastSync(), 160));
+		if (outboxDao != null && status.getCanSend() != null) {
+			outboxDao.setCanSend(device.getId(), status.getCanSend());
+		}
 	}
 
 	private static String cut(String value, int max) {
@@ -371,6 +469,7 @@ public class SmsServiceImple implements IfSmsService {
 		status.setSyncMinutes(row.getSyncMinutes());
 		status.setLastSeen(row.getLastSmsSeen());
 		status.setLastSync(row.getLastCatchUp());
+		status.setCanSend(row.getCanSend());
 		status.setReportedAt(row.getStatusAt().toInstant().toString());
 		return status;
 	}

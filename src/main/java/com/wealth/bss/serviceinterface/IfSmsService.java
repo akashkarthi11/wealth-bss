@@ -8,6 +8,8 @@ import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsOutboxResultDto;
+import com.wealth.common.model.dto.sms.SmsSentRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
@@ -34,6 +36,12 @@ public interface IfSmsService {
 	// Public: the phone's token is in the body. The owner's active banks, each with the shared sender names to read (approved, plus the owner's own pending
 	// suggestions). SMS_TOKEN_INVALID, SMS_RATE_LIMITED.
 	List<SmsBankDto> banks(SmsTokenRequestDto request);
+
+	// Public: the phone's token is in the body. Hands the phone the SMS reminders waiting for it (a few at a time, only when the phone says it can send) and notes what the phone reported about itself.
+	SmsOutboxResultDto outbox(SmsTokenRequestDto request);
+
+	// Public: the phone reports which reminders went out and which failed (a failed one gives the person's day back).
+	Boolean sent(SmsSentRequestDto request);
 
 	// Public: the phone suggests a sender name for one of the owner's banks. It is pending (usable by the owner at once) until an admin decides.
 	// SMS_BANK_UNKNOWN when the bank is not the owner's, SMS_SENDER_INVALID for a bad name, SMS_TOKEN_INVALID, SMS_RATE_LIMITED.

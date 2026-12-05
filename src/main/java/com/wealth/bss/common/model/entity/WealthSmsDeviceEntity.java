@@ -26,6 +26,7 @@ public class WealthSmsDeviceEntity extends GenericEntity {
 	private String lastSmsSeen;
 	private String lastCatchUp;
 	private Timestamp statusAt;
+	private Boolean canSend;
 
 	@Override
 	public String tableName() {
@@ -35,6 +36,14 @@ public class WealthSmsDeviceEntity extends GenericEntity {
 	@Override
 	public String primaryKey() {
 		return "id";
+	}
+
+	public Boolean getCanSend() {
+		return canSend;
+	}
+
+	public void setCanSend(Boolean canSend) {
+		this.canSend = canSend;
 	}
 
 	public String getAppVersion() {

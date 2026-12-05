@@ -18,6 +18,8 @@ import com.wealth.common.model.dto.sms.SmsDeviceDto;
 import com.wealth.common.model.dto.sms.SmsPushRequestDto;
 import com.wealth.common.model.dto.sms.SmsPushResultDto;
 import com.wealth.common.model.dto.sms.SmsBankDto;
+import com.wealth.common.model.dto.sms.SmsOutboxResultDto;
+import com.wealth.common.model.dto.sms.SmsSentRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderAddRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDecideRequestDto;
 import com.wealth.common.model.dto.sms.SmsSenderDto;
@@ -66,6 +68,18 @@ public class SmsServiceController implements IfSmsServiceContract {
 	public ResponseEntity<ApiResponse<List<SmsBankDto>, Void>> banks(SmsTokenRequestDto request) throws KarthiException {
 		LOGGER.info("Entering sms banks");
 		return responseTemplate.apires(smsService.banks(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SmsOutboxResultDto, Void>> outbox(SmsTokenRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms outbox");
+		return responseTemplate.apires(smsService.outbox(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<Boolean, Void>> sent(SmsSentRequestDto request) throws KarthiException {
+		LOGGER.info("Entering sms sent");
+		return responseTemplate.apires(smsService.sent(request), BaseError.Success);
 	}
 
 	@Override

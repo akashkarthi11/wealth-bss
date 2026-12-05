@@ -32,6 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthPeopleDao;
+import com.wealth.bss.common.model.dao.IfWealthSmsOutboxDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthBillSplitEntity;
 import com.wealth.bss.common.model.entity.WealthBillSplitShareEntity;
@@ -39,6 +40,7 @@ import com.wealth.bss.common.model.entity.WealthLendCommentEntity;
 import com.wealth.bss.common.model.entity.WealthLendRequestEntity;
 import com.wealth.bss.common.model.entity.WealthPersonAliasEntity;
 import com.wealth.bss.common.model.entity.WealthPersonEntity;
+import com.wealth.bss.common.model.entity.WealthSmsOutboxEntity;
 import com.wealth.bss.common.model.entity.WealthPersonEntryEntity;
 import com.wealth.bss.common.model.entity.WealthPersonRollupEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
@@ -130,6 +132,13 @@ public class PeopleServiceImple implements IfPeopleService {
 	private final IfNexusReadService nexusReadService;
 	private final Clock clock;
 	private final LoginRateLimiter rateLimiter;
+	// Set by Spring after construction (absent in the unit tests): the SMS reminders each person shows.
+	private IfWealthSmsOutboxDao smsOutbox;
+
+	@Autowired(required = false)
+	public void setSmsOutbox(IfWealthSmsOutboxDao smsOutbox) {
+		this.smsOutbox = smsOutbox;
+	}
 
 	@Autowired
 	public PeopleServiceImple(IfWealthPeopleDao peopleDao, IfNexusReadService nexusReadService, LoginRateLimiter rateLimiter) {
@@ -1182,6 +1191,33 @@ public class PeopleServiceImple implements IfPeopleService {
 		return buildOverview(RequestHeaderUtil.getUserId());
 	}
 
+	// Each person's newest SMS reminder (queued, taken, sent, failed or cancelled). A message the phone took and never confirmed is settled first: it goes back to the queue once, then fails and gives the day back.
+	private void addSmsState(String userId, List<PersonDto> people) {
+		if (smsOutbox == null) {
+			return;
+		}
+		Timestamp before = Timestamp.from(clock.instant().minus(java.time.Duration.ofMinutes(WealthServiceConstants.SMS_OUTBOX_STALE_MINUTES)));
+		for (WealthSmsOutboxEntity failed : smsOutbox.reapStale(userId, before)) {
+			if (failed.getPersonId() != null) {
+				peopleDao.releaseReminder(userId, failed.getPersonId(), failed.getPrevRemindedAt());
+			}
+		}
+		Map<String, WealthSmsOutboxEntity> latest = new HashMap<>();
+		for (WealthSmsOutboxEntity row : smsOutbox.findLatestPerPerson(userId)) {
+			latest.put(row.getPersonId(), row);
+		}
+		for (PersonDto person : people) {
+			WealthSmsOutboxEntity row = latest.get(person.getId());
+			if (row != null) {
+				person.setLastSmsId(row.getId());
+				person.setLastSmsStatus(row.getStatus());
+				person.setLastSmsAt(row.getSentAt());
+				person.setLastSmsError(row.getError());
+				person.setSmsQueued(row.getQueued());
+			}
+		}
+	}
+
 	private PeopleOverviewDto buildOverview(String userId) {
 		String methodName = "list";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
@@ -1240,6 +1276,7 @@ public class PeopleServiceImple implements IfPeopleService {
 		for (WealthPersonEntity person : people) {
 			out.add(toPerson(person, entries, shares, rollups, requests, aliases, unlinked, keyToPerson, splitById, commentsByEntry, commentsByShare, paidShare, today));
 		}
+		addSmsState(userId, out);
 		List<PersonDto> shown = out.stream().filter(p -> !p.isHidden()).toList();
 		Set<String> hiddenIds = new HashSet<>();
 		for (PersonDto person : out) {

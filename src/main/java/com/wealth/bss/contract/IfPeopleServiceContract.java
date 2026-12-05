@@ -71,6 +71,15 @@ public interface IfPeopleServiceContract {
 	@PostMapping(WealthServiceConstants.PEOPLE_SAVE)
 	ResponseEntity<ApiResponse<PersonSaveResultDto, Void>> savePerson(@RequestBody PersonSaveRequestDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.PEOPLE_REMINDER_SMS)
+	ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> queueSmsReminder(@RequestBody ReminderSendRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_REMINDER_SMS_CANCEL)
+	ResponseEntity<ApiResponse<Boolean, Void>> cancelSmsReminder(@RequestBody IdRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.PEOPLE_REMINDER_SMS_TEST)
+	ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> testSmsReminder() throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.PEOPLE_REMINDER_EMAIL)
 	ResponseEntity<ApiResponse<ReminderSendResultDto, Void>> sendEmailReminders(@RequestBody ReminderSendRequestDto request) throws KarthiException;
 
