@@ -78,6 +78,17 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void aTableThatAnUncopiedTablePointsAtIsLeftOutTooAndTheChainFollows() {
+		Set<String> tables = Set.of("users", "people", "orders", "other");
+		List<ForeignKey> keys = List.of(new ForeignKey("p_u", "people", "users", "d1"), new ForeignKey("o_p", "orders", "people", "d2"));
+		// people is not copied (its columns differ): users cannot be emptied; with people gone from the copy, orders is unaffected
+		assertEquals(Set.of("users"), DatabaseCopyServiceImple.blockedParents(Set.of("users", "orders", "other"), keys));
+		// a whole chain: leaf outside the copy blocks mid, which then blocks top
+		assertEquals(Set.of("mid", "top"), DatabaseCopyServiceImple.blockedParents(Set.of("top", "mid"), List.of(new ForeignKey("l_m", "leaf", "mid", "d1"), new ForeignKey("m_t", "mid", "top", "d2"))));
+		assertTrue(DatabaseCopyServiceImple.blockedParents(tables, keys).isEmpty());
+	}
+
+	@Test
 	void theAgentRowsAreUpsertedByIdWhenTheMainHasNoChangeTimeOrTheStandbysCopyIsNewer() {
 		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
 		columns.put("id", "uuid");

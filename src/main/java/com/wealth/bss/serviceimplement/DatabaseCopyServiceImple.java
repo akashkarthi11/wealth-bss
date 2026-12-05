@@ -285,6 +285,24 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		return plan;
 	}
 
+	// A table that a table outside the copy points to cannot be emptied, so it is left out too; repeats until nothing more is blocked.
+	static Set<String> blockedParents(Set<String> tables, List<ForeignKey> keys) {
+		Set<String> kept = new HashSet<>(tables);
+		Set<String> blocked = new TreeSet<>();
+		boolean changed = true;
+		while (changed) {
+			changed = false;
+			for (ForeignKey key : keys) {
+				if (!key.child.equals(key.parent) && !kept.contains(key.child) && kept.contains(key.parent)) {
+					kept.remove(key.parent);
+					blocked.add(key.parent);
+					changed = true;
+				}
+			}
+		}
+		return blocked;
+	}
+
 	private Result copy(Connection source, Connection standby) throws SQLException {
 		Result result = new Result();
 		source.setAutoCommit(false);
@@ -308,6 +326,10 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				while (rs.next()) {
 					keys.add(new ForeignKey(rs.getString(1), unquote(rs.getString(2)), unquote(rs.getString(3)), rs.getString(4)));
 				}
+			}
+			for (String blocked : blockedParents(tables, keys)) {
+				tables.remove(blocked);
+				result.skipped.add(blocked);
 			}
 			Plan plan = plan(tables, keys);
 			try (Statement statement = standby.createStatement()) {
