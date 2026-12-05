@@ -1,6 +1,8 @@
 package com.wealth.bss.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -34,6 +36,7 @@ class EnvironmentSettingsTest {
 	private InterestJobSettings interestJob;
 	private TaskJobSettings taskJob;
 	private ResearchJobSettings researchJob;
+	private KafkaClusters clusters;
 
 	@BeforeEach
 	void setUp() {
@@ -47,7 +50,8 @@ class EnvironmentSettingsTest {
 		interestJob = new InterestJobSettings();
 		taskJob = new TaskJobSettings();
 		researchJob = new ResearchJobSettings();
-		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, new DatabaseCopyJobSettings());
+		clusters = new KafkaClusters(kafka);
+		settings = new EnvironmentSettings(dao, cipher, redis, kafka, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, new DatabaseCopyJobSettings(), clusters);
 		when(redis.defaultAddress()).thenReturn("redis.example.com:6379");
 		when(redis.current()).thenReturn("redis.example.com:6379");
 		when(kafka.defaultServers()).thenReturn("");
@@ -101,7 +105,7 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_broker_fetch".equals(e.getSettingKey())));
 
 		JobSettings fresh = new JobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, fresh, new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(JobSettings.defaults(), fresh.current());
@@ -139,14 +143,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey())));
 
 		GmailJobSettings fresh = new GmailJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh, new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), fresh, new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_gmail_fetch".equals(e.getSettingKey()) && e.getSettingValue().contains("\"minutes\":[5,15,30,60]") && "cron".equals(e.getActor())));
 
 		GmailJobSettings bad = new GmailJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad, new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), bad, new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of(row("job_gmail_fetch", "{\"enabled\":true,\"defaultMinutes\":10,\"minutes\":[10],\"customised\":false}", null, null)));
 		third.pickAtBoot();
 		assertEquals(GmailJobSettings.defaults(), bad.current());
@@ -180,14 +184,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey())));
 
 		EvidenceJobSettings fresh = new EvidenceJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), fresh, new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), fresh, new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(EvidenceJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_evidence".equals(e.getSettingKey()) && e.getSettingValue().contains("\"runHour\":17") && "cron".equals(e.getActor())));
 
 		EvidenceJobSettings bad = new EvidenceJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), bad, new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), bad, new InterestJobSettings(), new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of(row("job_evidence", "{\"enabled\":true,\"runHour\":9,\"runMinute\":0}", null, null)));
 		third.pickAtBoot();
 		assertEquals(EvidenceJobSettings.defaults(), bad.current(), "9:00 is before the market closes");
@@ -219,14 +223,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_interest".equals(e.getSettingKey())));
 
 		InterestJobSettings fresh = new InterestJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), fresh, new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), fresh, new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(InterestJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_interest".equals(e.getSettingKey()) && e.getSettingValue().contains("\"runHour\":2") && "cron".equals(e.getActor())));
 
 		InterestJobSettings bad = new InterestJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), bad, new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), bad, new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of(row("job_interest", "{\"enabled\":true,\"runHour\":24,\"runMinute\":0}", null, null)));
 		third.pickAtBoot();
 		assertEquals(InterestJobSettings.defaults(), bad.current(), "24:00 is not a time of day");
@@ -239,14 +243,14 @@ class EnvironmentSettingsTest {
 		assertEquals(new TaskJobSettings.Values("0 */10 * * * *"), taskJob.current());
 
 		TaskJobSettings fresh = new TaskJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), fresh, new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), fresh, new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(TaskJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_task".equals(e.getSettingKey()) && e.getSettingValue().contains("\"cron\":\"\"")));
 
 		TaskJobSettings bad = new TaskJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), bad, new DatabaseCopyJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), new ResearchJobSettings(), bad, new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of(row("job_task", "{\"cron\":\"every day\"}", null, null)));
 		third.pickAtBoot();
 		assertEquals(TaskJobSettings.defaults(), bad.current());
@@ -278,14 +282,14 @@ class EnvironmentSettingsTest {
 		verify(dao, never()).insertIfMissing(argThat(e -> "job_research".equals(e.getSettingKey())));
 
 		ResearchJobSettings fresh = new ResearchJobSettings();
-		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), fresh, new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), fresh, new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of());
 		second.pickAtBoot();
 		assertEquals(ResearchJobSettings.defaults(), fresh.current());
 		verify(dao).insertIfMissing(argThat(e -> "job_research".equals(e.getSettingKey()) && e.getSettingValue().contains("\"intervalHours\":3") && "cron".equals(e.getActor())));
 
 		ResearchJobSettings bad = new ResearchJobSettings();
-		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), bad, new TaskJobSettings(), new DatabaseCopyJobSettings());
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(), bad, new TaskJobSettings(), new DatabaseCopyJobSettings(), new KafkaClusters(kafka));
 		when(dao.findAll()).thenReturn(List.of(row("job_research", "{\"enabled\":true,\"intervalHours\":0}", null, null)));
 		third.pickAtBoot();
 		assertEquals(ResearchJobSettings.defaults(), bad.current(), "0 hours is not an interval");
@@ -389,5 +393,50 @@ class EnvironmentSettingsTest {
 		verify(dao).upsert(argThat(e -> "signup_code".equals(e.getSettingKey()) && "closed".equals(e.getSettingValue()) && e.getPasswordEnc() == null));
 		settings.resetSignup();
 		verify(dao).upsert(argThat(e -> "signup_code".equals(e.getSettingKey()) && "deployed".equals(e.getSettingValue()) && e.getPasswordEnc() == null));
+	}
+
+	@Test
+	void theKafkaClustersAreSavedAsOneJsonRowWithEncryptedPasswordsAndPickedBackAtBoot() {
+		clusters.put(new KafkaClusters.Cluster("ntail", "eu.example.com:9092", "PLAIN", "default", "s3cret", "", true));
+		clusters.choose("money-events", "ntail");
+		settings.saveKafkaClusters();
+		String[] json = new String[1];
+		verify(dao).upsert(argThat(e -> {
+			json[0] = e.getSettingValue();
+			return "kafka_clusters".equals(e.getSettingKey()) && e.getUsername() == null && e.getPasswordEnc() == null;
+		}));
+		assertFalse(json[0].contains("s3cret"), "the password is stored encrypted");
+		assertTrue(json[0].contains("\"mechanism\":\"PLAIN\""));
+
+		KafkaClusters fresh = new KafkaClusters(kafka);
+		EnvironmentSettings second = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(),
+				new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), fresh);
+		when(dao.findAll()).thenReturn(List.of(row("kafka_clusters", json[0], null, null)));
+		second.pickAtBoot();
+		assertEquals("s3cret", fresh.find("ntail").orElseThrow().password());
+		assertEquals("ntail", fresh.clusterOf("money-events"));
+	}
+
+	@Test
+	void atBootAnAbsentKafkaClustersRowIsCreatedEmptyAndABadOneLeavesOnlyTheDeployedKafka() {
+		when(dao.findAll()).thenReturn(List.of());
+		settings.pickAtBoot();
+		verify(dao).insertIfMissing(argThat(e -> "kafka_clusters".equals(e.getSettingKey()) && e.getSettingValue().contains("\"clusters\":[]") && "cron".equals(e.getActor())));
+		assertTrue(clusters.list().isEmpty());
+
+		String saved = "{\"clusters\":[{\"name\":\"odd\",\"servers\":\"a.example.com:9092\",\"mechanism\":\"GSSAPI\",\"username\":\"u\",\"enabled\":true},"
+				+ "{\"name\":\"ok\",\"servers\":\"b.example.com:9092\",\"mechanism\":\"SCRAM-SHA-512\",\"username\":\"u\",\"enabled\":true}],\"purposes\":{\"money-events\":\"gone\",\"cmd-uploads\":\"ok\"}}";
+		when(dao.findAll()).thenReturn(List.of(row("kafka_clusters", saved, null, null)));
+		settings.pickAtBoot();
+		assertEquals(1, clusters.list().size(), "an unknown login type is dropped");
+		assertEquals("main", clusters.clusterOf("money-events"), "a choice naming an unknown cluster is dropped");
+		assertEquals("ok", clusters.clusterOf("cmd-uploads"));
+
+		KafkaClusters untouched = new KafkaClusters(kafka);
+		EnvironmentSettings third = new EnvironmentSettings(dao, cipher, redis, kafka, new JobSettings(), new GmailJobSettings(), new EvidenceJobSettings(), new InterestJobSettings(),
+				new ResearchJobSettings(), new TaskJobSettings(), new DatabaseCopyJobSettings(), untouched);
+		when(dao.findAll()).thenReturn(List.of(row("kafka_clusters", "not json", null, null)));
+		third.pickAtBoot();
+		assertTrue(untouched.list().isEmpty());
 	}
 }

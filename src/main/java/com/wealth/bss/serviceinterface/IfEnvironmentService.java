@@ -2,6 +2,9 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClustersDto;
+import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
@@ -30,6 +33,15 @@ public interface IfEnvironmentService {
 	ConnectionDto kafkaUpdate(ConnectionRequestDto request);
 
 	ConnectionDto kafkaReset();
+
+	// The extra Kafka clusters and the purpose table (admin only). A cluster is checked (UP) before it is saved; an empty password keeps the saved one.
+	KafkaClustersDto kafkaClustersGet();
+
+	KafkaClustersDto kafkaClusterSave(KafkaClusterRequestDto request);
+
+	KafkaClustersDto kafkaClusterDelete(KafkaClusterRequestDto request);
+
+	KafkaClustersDto kafkaPurposeSet(KafkaPurposeRequestDto request);
 
 	// The Active / Inactive switch (request.enabled). Inactive: the BSS does not connect to Kafka. Kept in memory.
 	ConnectionDto kafkaActive(ConnectionRequestDto request);

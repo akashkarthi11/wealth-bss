@@ -138,7 +138,7 @@ public class KafkaEndpoint {
 		}
 	}
 
-	private static String escape(String value) {
+	static String escape(String value) {
 		return value.replace("\\", "\\\\").replace("\"", "\\\"");
 	}
 }

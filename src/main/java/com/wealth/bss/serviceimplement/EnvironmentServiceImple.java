@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,6 +20,7 @@ import com.wealth.bss.config.TaskJobSettings;
 import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
+import com.wealth.bss.config.KafkaClusters;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.PostgresEndpoint;
@@ -31,6 +33,11 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClusterDto;
+import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClustersDto;
+import com.wealth.common.model.dto.admin.KafkaPurposeDto;
+import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -47,6 +54,8 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private static final int MAX_PORT = 65535;
 	private static final Pattern ORIGIN = Pattern.compile("^(https?)://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::\\d{1,5})?)$");
 	private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+	private static final Pattern KAFKA_NAME = Pattern.compile("^[a-z0-9][a-z0-9-]{0,29}$");
+	private static final Pattern KAFKA_CA_PATH = Pattern.compile("^/[A-Za-z0-9_./-]{1,200}$");
 
 	private final IfRequestContextService requestContextService;
 	private final RedisEndpoint redis;
@@ -60,17 +69,19 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final ResearchJobSettings researchJob;
 	private final TaskJobSettings taskJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
+	private final KafkaClusters kafkaClusters;
 	private final String serviceKey;
 	private final String accessKey;
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
 			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob,
-			DatabaseCopyJobSettings databaseCopyJob, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
 		this.taskJob = taskJob;
 		this.databaseCopyJob = databaseCopyJob;
+		this.kafkaClusters = kafkaClusters;
 		this.jobs = jobs;
 		this.gmailJobs = gmailJobs;
 		this.requestContextService = requestContextService;
@@ -178,6 +189,114 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		settings.resetKafka();
 		kafka.reset();
 		return kafkaInfo();
+	}
+
+	@Override
+	public KafkaClustersDto kafkaClustersGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		return kafkaClustersInfo();
+	}
+
+	@Override
+	public KafkaClustersDto kafkaClusterSave(KafkaClusterRequestDto request) {
+		String methodName = "kafkaClusterSave";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		if (request == null || request.getName() == null || !KAFKA_NAME.matcher(request.getName()).matches() || KafkaClusters.MAIN.equals(request.getName())
+				|| !KafkaClusters.MECHANISMS.contains(request.getMechanism()) || !validCaPath(request.getCaPath())) {
+			throw new KarthiException(BaseError.KAFKA_CLUSTER_INVALID);
+		}
+		boolean isNew = kafkaClusters.find(request.getName()).isEmpty();
+		if (isNew && kafkaClusters.list().size() >= WealthServiceConstants.KAFKA_CLUSTERS_MAX) {
+			throw new KarthiException(BaseError.KAFKA_CLUSTER_INVALID);
+		}
+		String servers = parseList(request.getServers());
+		String typed = credential(request.getUsername() == null ? "" : request.getUsername().trim(), WealthServiceConstants.USERNAME_MAX_LENGTH);
+		String username = typed == null ? "" : typed;
+		String password = credential(request.getPassword() == null ? "" : request.getPassword(), WealthServiceConstants.PASSWORD_MAX_LENGTH);
+		String caPath = request.getCaPath() == null ? "" : request.getCaPath().trim();
+		boolean enabled = request.getEnabled() == null || request.getEnabled();
+		String kept = kafkaClusters.find(request.getName()).map(KafkaClusters.Cluster::password).orElse("");
+		if (enabled && !kafkaClusters.isUp(new KafkaClusters.Cluster(request.getName(), servers, request.getMechanism(), username, password != null ? password : kept, caPath, true))) {
+			throw new KarthiException(BaseError.CONNECTION_NOT_UP);
+		}
+		changeKafkaClusters(() -> kafkaClusters.put(new KafkaClusters.Cluster(request.getName(), servers, request.getMechanism(), username, password, caPath, enabled)));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return kafkaClustersInfo();
+	}
+
+	@Override
+	public KafkaClustersDto kafkaClusterDelete(KafkaClusterRequestDto request) {
+		String methodName = "kafkaClusterDelete";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		if (request == null || request.getName() == null || kafkaClusters.find(request.getName()).isEmpty()) {
+			throw new KarthiException(BaseError.KAFKA_CLUSTER_NOT_FOUND);
+		}
+		changeKafkaClusters(() -> kafkaClusters.remove(request.getName()));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return kafkaClustersInfo();
+	}
+
+	@Override
+	public KafkaClustersDto kafkaPurposeSet(KafkaPurposeRequestDto request) {
+		String methodName = "kafkaPurposeSet";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		if (request == null || !KafkaClusters.PURPOSES.containsKey(request.getPurpose())) {
+			throw new KarthiException(BaseError.KAFKA_CLUSTER_INVALID);
+		}
+		String cluster = request.getCluster() == null ? "" : request.getCluster().trim();
+		if (!cluster.isEmpty() && !KafkaClusters.MAIN.equals(cluster) && kafkaClusters.find(cluster).isEmpty()) {
+			throw new KarthiException(BaseError.KAFKA_CLUSTER_NOT_FOUND);
+		}
+		changeKafkaClusters(() -> kafkaClusters.choose(request.getPurpose(), cluster));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return kafkaClustersInfo();
+	}
+
+	// Applies the change, then saves it; if the save fails the list and choices go back to what they were.
+	private void changeKafkaClusters(Runnable change) {
+		List<KafkaClusters.Cluster> before = kafkaClusters.list();
+		Map<String, String> choicesBefore = kafkaClusters.choices();
+		change.run();
+		try {
+			settings.saveKafkaClusters();
+		} catch (RuntimeException e) {
+			kafkaClusters.load(before, choicesBefore);
+			throw e;
+		}
+	}
+
+	private static boolean validCaPath(String path) {
+		return path == null || path.isBlank() || KAFKA_CA_PATH.matcher(path.trim()).matches();
+	}
+
+	private KafkaClustersDto kafkaClustersInfo() {
+		KafkaClustersDto dto = new KafkaClustersDto();
+		for (KafkaClusters.Cluster cluster : kafkaClusters.list()) {
+			KafkaClusterDto one = new KafkaClusterDto();
+			one.setName(cluster.name());
+			one.setServers(cluster.servers());
+			one.setMechanism(cluster.mechanism());
+			one.setUsername(cluster.username());
+			one.setPasswordSet(!cluster.password().isEmpty());
+			one.setCaPath(cluster.caPath());
+			one.setEnabled(cluster.enabled());
+			one.setStatus(!cluster.enabled() ? WealthServiceConstants.STATUS_OFF
+					: cluster.servers().isBlank() ? WealthServiceConstants.STATUS_NOT_CONFIGURED
+					: kafkaClusters.isUp(cluster) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
+			dto.getClusters().add(one);
+		}
+		KafkaClusters.PURPOSES.forEach((purpose, topic) -> {
+			KafkaPurposeDto row = new KafkaPurposeDto();
+			row.setPurpose(purpose);
+			row.setTopic(topic);
+			row.setCluster(kafkaClusters.clusterOf(purpose));
+			row.setWired(WealthServiceConstants.KAFKA_PURPOSE_MONEY.equals(purpose));
+			dto.getPurposes().add(row);
+		});
+		return dto;
 	}
 
 	@Override

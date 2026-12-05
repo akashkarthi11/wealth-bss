@@ -147,10 +147,33 @@ class NexusEventServiceImpleTest {
 
 	@Test
 	void theSyncWorkerCopyNeverJoinsTheKafkaGroup() throws Exception {
-		NexusEventServiceImple worker = new NexusEventServiceImple(kafka, "worker");
+		NexusEventServiceImple worker = new NexusEventServiceImple(new com.wealth.bss.config.KafkaClusters(kafka), "worker");
 		worker.start();
 		Thread.sleep(300);
 		org.mockito.Mockito.verify(kafka, org.mockito.Mockito.never()).isEnabled();
 		worker.stop();
+	}
+
+	@Test
+	void theMoneyEventsGoToTheClusterChosenOnTheScreenWithItsOwnSignIn() throws Exception {
+		com.wealth.bss.config.KafkaClusters clusters = new com.wealth.bss.config.KafkaClusters(kafka);
+		clusters.put(new com.wealth.bss.config.KafkaClusters.Cluster("ntail", "eu.example.com:9092", "PLAIN", "default", "pw", "", true));
+		clusters.choose("money-events", "ntail");
+		java.util.concurrent.atomic.AtomicReference<java.util.Map<String, Object>> built = new java.util.concurrent.atomic.AtomicReference<>();
+		NexusEventServiceImple chosen = new NexusEventServiceImple(clusters, now::get, props -> {
+			built.set(props);
+			return producer;
+		}, props -> mock(Consumer.class));
+		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
+		field.setAccessible(true);
+		field.setLong(chosen, now.get());
+
+		assertTrue(chosen.publishRefresh("k", "p"));
+
+		assertEquals("eu.example.com:9092", built.get().get("bootstrap.servers"));
+		assertEquals("PLAIN", built.get().get("sasl.mechanism"));
+		assertEquals(1, producer.history().size());
+		clusters.put(new com.wealth.bss.config.KafkaClusters.Cluster("ntail", "eu.example.com:9092", "PLAIN", "default", "pw", "", false));
+		assertFalse(chosen.publishRefresh("k", "p"), "the chosen cluster is Inactive");
 	}
 }

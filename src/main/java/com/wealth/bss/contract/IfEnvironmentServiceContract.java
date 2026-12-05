@@ -10,6 +10,9 @@ import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClustersDto;
+import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
@@ -48,6 +51,18 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_KAFKA_RESET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> kafkaReset() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_KAFKA_CLUSTERS_GET)
+	ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClustersGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_KAFKA_CLUSTER_SAVE)
+	ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClusterSave(@RequestBody KafkaClusterRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_KAFKA_CLUSTER_DELETE)
+	ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClusterDelete(@RequestBody KafkaClusterRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_KAFKA_PURPOSE_SET)
+	ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaPurposeSet(@RequestBody KafkaPurposeRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_POSTGRES_GET)
 	ResponseEntity<ApiResponse<ConnectionDto, Void>> postgresGet() throws KarthiException;

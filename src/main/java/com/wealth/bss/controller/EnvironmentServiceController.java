@@ -12,6 +12,9 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.ConnectionDto;
 import com.wealth.common.model.dto.admin.ConnectionRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
+import com.wealth.common.model.dto.admin.KafkaClustersDto;
+import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
@@ -211,6 +214,30 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public ResponseEntity<ApiResponse<ConnectionDto, Void>> kafkaReset() throws KarthiException {
 		LOGGER.info("Entering kafkaReset");
 		return responseTemplate.apires(environmentService.kafkaReset(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClustersGet() throws KarthiException {
+		LOGGER.info("Entering kafkaClustersGet");
+		return responseTemplate.apires(environmentService.kafkaClustersGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClusterSave(KafkaClusterRequestDto request) throws KarthiException {
+		LOGGER.info("Entering kafkaClusterSave");
+		return responseTemplate.apires(environmentService.kafkaClusterSave(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaClusterDelete(KafkaClusterRequestDto request) throws KarthiException {
+		LOGGER.info("Entering kafkaClusterDelete");
+		return responseTemplate.apires(environmentService.kafkaClusterDelete(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<KafkaClustersDto, Void>> kafkaPurposeSet(KafkaPurposeRequestDto request) throws KarthiException {
+		LOGGER.info("Entering kafkaPurposeSet");
+		return responseTemplate.apires(environmentService.kafkaPurposeSet(request), BaseError.Success);
 	}
 
 	@Override

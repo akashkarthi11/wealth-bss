@@ -1,7 +1,9 @@
 package com.wealth.bss.config;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,9 +48,11 @@ public class EnvironmentSettings {
 	private final ResearchJobSettings researchJob;
 	private final TaskJobSettings taskJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
+	private final KafkaClusters kafkaClusters;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob, DatabaseCopyJobSettings databaseCopyJob) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob, DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters) {
+		this.kafkaClusters = kafkaClusters;
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
@@ -69,6 +73,7 @@ public class EnvironmentSettings {
 			List<WealthSettingEntity> rows = dao.findAll();
 			pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
 			pickKafka(find(rows, WealthServiceConstants.SETTING_KAFKA));
+			pickKafkaClusters(find(rows, WealthServiceConstants.SETTING_KAFKA_CLUSTERS));
 			LOGGER.info("Environment settings picked from wealth_settings");
 			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
 			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
@@ -273,6 +278,50 @@ public class EnvironmentSettings {
 		}
 	}
 
+
+	// The extra Kafka clusters and the purpose choices are one row of JSON; each password inside is stored encrypted. On their own: a missing migration or a row
+	// that is not valid leaves only the deployed Kafka in use.
+	record StoredKafkaCluster(String name, String servers, String mechanism, String username, String passwordEnc, String caPath, boolean enabled) {
+	}
+
+	record StoredKafka(List<StoredKafkaCluster> clusters, Map<String, String> purposes) {
+	}
+
+	private void pickKafkaClusters(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_KAFKA_CLUSTERS, kafkaClustersJson(), null, null)));
+				return;
+			}
+			StoredKafka saved = JSON.readValue(row.get().getSettingValue(), StoredKafka.class);
+			List<KafkaClusters.Cluster> list = new ArrayList<>();
+			for (StoredKafkaCluster c : saved.clusters() == null ? List.<StoredKafkaCluster>of() : saved.clusters()) {
+				if (c.name() != null && c.servers() != null && KafkaClusters.MECHANISMS.contains(c.mechanism())) {
+					list.add(new KafkaClusters.Cluster(c.name(), c.servers(), c.mechanism(), c.username() == null ? "" : c.username(), c.passwordEnc() == null ? "" : cipher.decrypt(c.passwordEnc()),
+							c.caPath() == null ? "" : c.caPath(), c.enabled()));
+				}
+			}
+			kafkaClusters.load(list, saved.purposes() == null ? Map.of() : saved.purposes());
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The Kafka clusters could not be picked from wealth_settings; only the deployed Kafka is used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveKafkaClusters() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_KAFKA_CLUSTERS, kafkaClustersJson(), null, null));
+	}
+
+	private String kafkaClustersJson() {
+		List<StoredKafkaCluster> list = new ArrayList<>();
+		for (KafkaClusters.Cluster c : kafkaClusters.list()) {
+			list.add(new StoredKafkaCluster(c.name(), c.servers(), c.mechanism(), c.username(), c.password().isEmpty() ? null : cipher.encrypt(c.password()), c.caPath(), c.enabled()));
+		}
+		try {
+			return JSON.writeValueAsString(new StoredKafka(list, kafkaClusters.choices()));
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The Kafka clusters could not be written", e);
+		}
+	}
 	// Same again for the standby database copy job cron: on its own, so a missing migration or a row that is not valid leaves no override (the BFF env cron is used).
 	private void pickDatabaseCopyJob(Optional<WealthSettingEntity> row) {
 		try {

@@ -21,6 +21,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
+import com.wealth.bss.config.KafkaClusters;
 import com.wealth.bss.config.KafkaEndpoint;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusEventService;
@@ -36,7 +37,7 @@ public class NexusEventServiceImple implements IfNexusEventService {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(NexusEventServiceImple.class);
 
-	private final KafkaEndpoint kafka;
+	private final KafkaClusters clusters;
 	private final LongSupplier clock;
 	private final Function<Map<String, Object>, Producer<String, String>> producerFactory;
 	private final Function<Map<String, Object>, org.apache.kafka.clients.consumer.Consumer<String, String>> consumerFactory;
@@ -56,14 +57,19 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	private boolean listens = true;
 
 	@Autowired
-	public NexusEventServiceImple(KafkaEndpoint kafka, @org.springframework.beans.factory.annotation.Value("${WEALTH_SYNC_ROLE:all}") String syncRole) {
-		this(kafka, System::currentTimeMillis, NexusEventServiceImple::newProducer, NexusEventServiceImple::newConsumer);
+	public NexusEventServiceImple(KafkaClusters clusters, @org.springframework.beans.factory.annotation.Value("${WEALTH_SYNC_ROLE:all}") String syncRole) {
+		this(clusters, System::currentTimeMillis, NexusEventServiceImple::newProducer, NexusEventServiceImple::newConsumer);
 		this.listens = !WealthServiceConstants.SYNC_ROLE_WORKER.equalsIgnoreCase(syncRole);
 	}
 
 	NexusEventServiceImple(KafkaEndpoint kafka, LongSupplier clock, Function<Map<String, Object>, Producer<String, String>> producerFactory,
 			Function<Map<String, Object>, org.apache.kafka.clients.consumer.Consumer<String, String>> consumerFactory) {
-		this.kafka = kafka;
+		this(new KafkaClusters(kafka), clock, producerFactory, consumerFactory);
+	}
+
+	NexusEventServiceImple(KafkaClusters clusters, LongSupplier clock, Function<Map<String, Object>, Producer<String, String>> producerFactory,
+			Function<Map<String, Object>, org.apache.kafka.clients.consumer.Consumer<String, String>> consumerFactory) {
+		this.clusters = clusters;
 		this.clock = clock;
 		this.producerFactory = producerFactory;
 		this.consumerFactory = consumerFactory;
@@ -139,7 +145,17 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	}
 
 	private boolean usable() {
-		return kafka.isEnabled() && kafka.isConfigured();
+		return target().usable();
+	}
+
+	// The Kafka the money-events purpose is sent to now (main unless an admin chose another cluster on the Environment screen).
+	private KafkaClusters.Target target() {
+		return clusters.forPurpose(WealthServiceConstants.KAFKA_PURPOSE_MONEY);
+	}
+
+	// Changes when the servers or the sign-in change, so the producer and consumer are rebuilt.
+	private static String signature(KafkaClusters.Target target) {
+		return target.servers() + "|" + target.properties().get("sasl.jaas.config");
 	}
 
 	private void loop() {
@@ -153,10 +169,11 @@ public class NexusEventServiceImple implements IfNexusEventService {
 					pause(WealthServiceConstants.KAFKA_RETRY_MILLIS);
 					continue;
 				}
-				if (consumer == null || !servers.equals(kafka.current())) {
+				KafkaClusters.Target now = target();
+				if (consumer == null || !servers.equals(signature(now))) {
 					close(consumer);
-					servers = kafka.current();
-					consumer = consumerFactory.apply(consumerProperties(servers));
+					servers = signature(now);
+					consumer = consumerFactory.apply(consumerProperties(now));
 					consumer.subscribe(List.of(WealthServiceConstants.KAFKA_TOPIC_MONEY));
 				}
 				ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(WealthServiceConstants.KAFKA_POLL_MILLIS));
@@ -200,8 +217,8 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		}
 	}
 
-	private Map<String, Object> consumerProperties(String servers) {
-		Map<String, Object> props = kafka.clientProperties(servers);
+	private Map<String, Object> consumerProperties(KafkaClusters.Target target) {
+		Map<String, Object> props = target.properties();
 		props.put("group.id", WealthServiceConstants.KAFKA_GROUP_NEXUS);
 		props.put("key.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
 		props.put("value.deserializer", "org.apache.kafka.common.serialization.StringDeserializer");
@@ -215,10 +232,11 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	}
 
 	private synchronized Producer<String, String> producer() {
-		String servers = kafka.current();
+		KafkaClusters.Target now = target();
+		String servers = signature(now);
 		if (producer == null || !servers.equals(producerServers)) {
 			closeProducer();
-			Map<String, Object> props = kafka.clientProperties(servers);
+			Map<String, Object> props = now.properties();
 			props.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
 			props.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
 			props.put("max.block.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS);

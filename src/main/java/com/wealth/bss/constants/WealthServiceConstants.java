@@ -50,6 +50,10 @@ public final class WealthServiceConstants {
 	public static final String ENV_KAFKA_RESET = "/kafka/reset";
 	public static final String ENV_KAFKA_ACTIVE = "/kafka/active";
 	public static final String ENV_KAFKA_REFRESH = "/kafka/refresh-time";
+	public static final String ENV_KAFKA_CLUSTERS_GET = "/kafka/clusters/get";
+	public static final String ENV_KAFKA_CLUSTER_SAVE = "/kafka/clusters/save";
+	public static final String ENV_KAFKA_CLUSTER_DELETE = "/kafka/clusters/delete";
+	public static final String ENV_KAFKA_PURPOSE_SET = "/kafka/purposes/set";
 	public static final String ENV_POSTGRES_GET = "/postgres/get";
 	public static final String ENV_POSTGRES_UPDATE = "/postgres/update";
 	public static final String ENV_POSTGRES_RESET = "/postgres/reset";
@@ -135,6 +139,7 @@ public final class WealthServiceConstants {
 	public static final String HEADER_SERVICE_KEY = "X-Service-Key";
 	public static final String SETTING_REDIS = "redis";
 	public static final String SETTING_KAFKA = "kafka";
+	public static final String SETTING_KAFKA_CLUSTERS = "kafka_clusters";
 	public static final String SETTING_UI_TO_BFF = "ui_to_bff";
 	public static final String SETTING_BFF_TO_BSS = "bff_to_bss";
 	// Sign-up access code: saved = the admin's code, closed = no one can sign up, deployed = the WEALTH_ACCESS_KEY of the server.
@@ -149,6 +154,8 @@ public final class WealthServiceConstants {
 	public static final String STATUS_OFF = "OFF";
 	public static final String LINK_LOCAL_PREFIX = "169.254.";
 	public static final int KAFKA_SERVERS_MAX = 5;
+	public static final int KAFKA_CLUSTERS_MAX = 5;
+	public static final String KAFKA_PURPOSE_MONEY = "money-events";
 	public static final int ORIGIN_MAX_LENGTH = 200;
 	public static final int USERNAME_MAX_LENGTH = 100;
 

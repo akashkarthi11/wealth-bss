@@ -40,6 +40,7 @@ class EnvironmentServiceImpleTest {
 	private com.wealth.bss.config.ResearchJobSettings researchJob;
 	private com.wealth.bss.config.TaskJobSettings taskJob;
 	private com.wealth.bss.config.DatabaseCopyJobSettings databaseCopyJob;
+	private com.wealth.bss.config.KafkaClusters clusters;
 	private EnvironmentServiceImple service;
 
 	@BeforeEach
@@ -47,6 +48,7 @@ class EnvironmentServiceImpleTest {
 		context = mock(IfRequestContextService.class);
 		redis = mock(RedisEndpoint.class);
 		kafka = mock(KafkaEndpoint.class);
+		clusters = org.mockito.Mockito.spy(new com.wealth.bss.config.KafkaClusters(kafka));
 		postgres = mock(PostgresEndpoint.class);
 		settings = mock(EnvironmentSettings.class);
 		jobs = new JobSettings();
@@ -56,7 +58,7 @@ class EnvironmentServiceImpleTest {
 		researchJob = new com.wealth.bss.config.ResearchJobSettings();
 		taskJob = new com.wealth.bss.config.TaskJobSettings();
 		databaseCopyJob = new com.wealth.bss.config.DatabaseCopyJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, "the-service-key", "deployed-code");
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, clusters, "the-service-key", "deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -687,7 +689,7 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, taskJob, databaseCopyJob, clusters, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 
@@ -774,5 +776,120 @@ class EnvironmentServiceImpleTest {
 		verify(settings, never()).saveSignupCode(anyString());
 		verify(settings, never()).closeSignup();
 		verify(settings, never()).resetSignup();
+	}
+
+	private com.wealth.common.model.dto.admin.KafkaClusterRequestDto cluster(String name, String servers, String mechanism, String password) {
+		com.wealth.common.model.dto.admin.KafkaClusterRequestDto r = new com.wealth.common.model.dto.admin.KafkaClusterRequestDto();
+		r.setName(name);
+		r.setServers(servers);
+		r.setMechanism(mechanism);
+		r.setUsername("default");
+		r.setPassword(password);
+		return r;
+	}
+
+	@Test
+	void savingAKafkaClusterChecksItIsUpThenKeepsItAndSavesTheList() {
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		com.wealth.common.model.dto.admin.KafkaClustersDto out = service.kafkaClusterSave(cluster("ntail", "eu.example.com:9092", "PLAIN", "s3cret"));
+		assertEquals("ntail", clusters.find("ntail").orElseThrow().name());
+		assertEquals("s3cret", clusters.find("ntail").orElseThrow().password());
+		verify(settings).saveKafkaClusters();
+		assertEquals("UP", out.getClusters().get(0).getStatus());
+		assertTrue(out.getClusters().get(0).isPasswordSet());
+		assertEquals(8, out.getPurposes().size());
+		assertEquals("main", out.getPurposes().get(0).getCluster());
+		assertTrue(out.getPurposes().get(0).isWired());
+	}
+
+	@Test
+	void aKafkaClusterThatDoesNotAnswerIsNotSavedAndAnEmptyPasswordKeepsTheOldOne() {
+		org.mockito.Mockito.doReturn(false).when(clusters).isUp(any());
+		assertEquals(BaseError.CONNECTION_NOT_UP, codeOf(() -> service.kafkaClusterSave(cluster("ntail", "eu.example.com:9092", "PLAIN", "s3cret"))));
+		assertTrue(clusters.find("ntail").isEmpty());
+		verify(settings, never()).saveKafkaClusters();
+
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		service.kafkaClusterSave(cluster("ntail", "eu.example.com:9092", "PLAIN", "s3cret"));
+		service.kafkaClusterSave(cluster("ntail", "eu2.example.com:9092", "PLAIN", ""));
+		assertEquals("s3cret", clusters.find("ntail").orElseThrow().password());
+		assertEquals("eu2.example.com:9092", clusters.find("ntail").orElseThrow().servers());
+	}
+
+	@Test
+	void aKafkaClusterWithABadNameMechanismCertificatePathOrAddressIsRefused() {
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(cluster("Bad Name", "a.example.com:9092", "PLAIN", "p"))));
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(cluster("main", "a.example.com:9092", "PLAIN", "p"))));
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(cluster("ok", "a.example.com:9092", "GSSAPI", "p"))));
+		com.wealth.common.model.dto.admin.KafkaClusterRequestDto badPath = cluster("ok", "a.example.com:9092", "PLAIN", "p");
+		badPath.setCaPath("../ca.pem");
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(badPath)));
+		assertEquals(BaseError.ENVIRONMENT_ADDRESS_INVALID, codeOf(() -> service.kafkaClusterSave(cluster("ok", "not an address", "PLAIN", "p"))));
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(null)));
+		verify(settings, never()).saveKafkaClusters();
+	}
+
+	@Test
+	void atMostFiveExtraKafkaClustersCanBeSaved() {
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		for (int i = 1; i <= 5; i++) {
+			service.kafkaClusterSave(cluster("c" + i, "c" + i + ".example.com:9092", "PLAIN", "p"));
+		}
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaClusterSave(cluster("c6", "c6.example.com:9092", "PLAIN", "p"))));
+		service.kafkaClusterSave(cluster("c3", "other.example.com:9092", "PLAIN", ""));
+		assertEquals(5, clusters.list().size(), "changing one that exists is still allowed");
+	}
+
+	@Test
+	void aPurposeCanBeSentToASavedClusterAndBackToMainAndUnknownOnesAreRefused() {
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		service.kafkaClusterSave(cluster("ntail", "eu.example.com:9092", "PLAIN", "p"));
+		com.wealth.common.model.dto.admin.KafkaPurposeRequestDto set = new com.wealth.common.model.dto.admin.KafkaPurposeRequestDto();
+		set.setPurpose("money-events");
+		set.setCluster("ntail");
+		assertEquals("ntail", service.kafkaPurposeSet(set).getPurposes().get(0).getCluster());
+		set.setCluster("main");
+		assertEquals("main", service.kafkaPurposeSet(set).getPurposes().get(0).getCluster());
+		set.setCluster("nope");
+		assertEquals(BaseError.KAFKA_CLUSTER_NOT_FOUND, codeOf(() -> service.kafkaPurposeSet(set)));
+		set.setPurpose("not-a-purpose");
+		set.setCluster("ntail");
+		assertEquals(BaseError.KAFKA_CLUSTER_INVALID, codeOf(() -> service.kafkaPurposeSet(set)));
+	}
+
+	@Test
+	void deletingAKafkaClusterSendsItsPurposesBackToMainAndAnUnknownNameIsNotFound() {
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		service.kafkaClusterSave(cluster("ntail", "eu.example.com:9092", "PLAIN", "p"));
+		com.wealth.common.model.dto.admin.KafkaPurposeRequestDto set = new com.wealth.common.model.dto.admin.KafkaPurposeRequestDto();
+		set.setPurpose("cmd-uploads");
+		set.setCluster("ntail");
+		service.kafkaPurposeSet(set);
+		com.wealth.common.model.dto.admin.KafkaClusterRequestDto gone = new com.wealth.common.model.dto.admin.KafkaClusterRequestDto();
+		gone.setName("ntail");
+		service.kafkaClusterDelete(gone);
+		assertTrue(clusters.list().isEmpty());
+		assertEquals("main", clusters.clusterOf("cmd-uploads"));
+		assertEquals(BaseError.KAFKA_CLUSTER_NOT_FOUND, codeOf(() -> service.kafkaClusterDelete(gone)));
+	}
+
+	@Test
+	void ifTheSaveFailsTheKafkaClusterListGoesBackToWhatItWas() {
+		org.mockito.Mockito.doReturn(true).when(clusters).isUp(any());
+		service.kafkaClusterSave(cluster("keep", "k.example.com:9092", "PLAIN", "p"));
+		doThrow(new IllegalStateException("db down")).when(settings).saveKafkaClusters();
+		assertThrows(IllegalStateException.class, () -> service.kafkaClusterSave(cluster("lost", "l.example.com:9092", "PLAIN", "p")));
+		assertTrue(clusters.find("lost").isEmpty());
+		assertTrue(clusters.find("keep").isPresent());
+	}
+
+	@Test
+	void theKafkaClusterActionsAreForAnAdminOnly() {
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(service::kafkaClustersGet));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaClusterSave(cluster("a", "a.example.com:9092", "PLAIN", "p"))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaClusterDelete(cluster("a", "a.example.com:9092", "PLAIN", "p"))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaPurposeSet(new com.wealth.common.model.dto.admin.KafkaPurposeRequestDto())));
+		verify(settings, never()).saveKafkaClusters();
 	}
 }
