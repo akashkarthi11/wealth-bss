@@ -101,9 +101,10 @@ class SmsReminderServiceImpleTest {
 	}
 
 	@Test
-	void aQueuedReminderClaimsTheDayAndCarriesTheTemplateAndPayLink() {
+	void aQueuedReminderClaimsTheDayAndEndsWithThePersonsShareLink() {
 		list(person("1500.5", "+919812345678"));
 		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(true);
+		when(peopleDao.setShareToken(eq(USER), eq(P1), anyString())).thenReturn(true);
 		when(outbox.insert(eq(USER), eq(P1), eq("+919812345678"), anyString(), eq("reminder"), any())).thenReturn(MSG);
 
 		ReminderSendResultDto result = service.queue(ask(P1));
@@ -113,19 +114,23 @@ class SmsReminderServiceImpleTest {
 		assertEquals(MSG, result.getOutcomes().get(0).getId());
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
 		verify(outbox).insert(eq(USER), eq(P1), eq("+919812345678"), body.capture(), eq("reminder"), any());
-		assertTrue(body.getValue().startsWith("Karthi: Rs.1,500.50 is pending with me."));
-		assertTrue(body.getValue().contains("https://wealth.example.com/pay?pa=karthi%40okbank&pn=Karthi&am=1500.50"));
-		assertTrue(body.getValue().length() <= 300);
+		assertTrue(body.getValue().matches("^Karthi: Rs\\.1,500\\.50 is pending with me\\. Details and pay: https://wealth\\.example\\.com/l/[A-Za-z0-9_-]{32}$"));
+		assertTrue(body.getValue().length() <= 160);
+		ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
+		verify(peopleDao).setShareToken(eq(USER), eq(P1), hash.capture());
+		String token = body.getValue().substring(body.getValue().lastIndexOf("/l/") + 3);
+		assertEquals(PeopleServiceImple.hashOf(token), hash.getValue());
 		verify(nexus).evict("people", USER);
 	}
 
 	@Test
-	void withoutAPublicAddressTheLinkIsLeftOut() {
+	void withoutAPublicAddressNoLinkIsMade() {
 		service = new SmsReminderServiceImple(people, peopleDao, outbox, users, nexus, "", Clock.systemUTC());
 
-		String body = service.body(USER, new BigDecimal("50"));
+		String body = service.body(USER, P1, new BigDecimal("50"));
 
-		assertEquals("Karthi: Rs.50.00 is pending with me. - Wealth", body);
+		assertEquals("Karthi: Rs.50.00 is pending with me. Please pay when you can.", body);
+		verify(peopleDao, never()).setShareToken(anyString(), anyString(), anyString());
 	}
 
 	@Test

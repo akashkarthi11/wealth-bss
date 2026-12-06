@@ -666,6 +666,10 @@ public final class QueryConstants {
 	public static final String DECIDE_WORKFLOW = "UPDATE WEALTH_TRANSACTION_WORKFLOW SET STATUS = ?, DECIDED_AT = NOW(), DECIDED_BY = CAST(? AS UUID), UPDT_DT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'open' RETURNING ID";
 
+	// undo of a dismissal: only a dismissed line goes back to open; nothing else is touched
+	public static final String RESTORE_WORKFLOW = "UPDATE WEALTH_TRANSACTION_WORKFLOW SET STATUS = 'open', DECIDED_AT = NULL, DECIDED_BY = NULL, UPDT_DT = NOW() "
+			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'dismissed' RETURNING ID";
+
 	// ---- menus (table wealth_menus) ----
 	public static final String FIND_MENUS = "SELECT MENU_KEY, PARENT_KEY, LABEL, ROUTE, MENU_GROUP, SORT_ORDER, ADMIN_ONLY, ACTIVE, CRTD_DT, CRTD_BY, UPDT_DT, UPDT_BY "
 			+ "FROM WEALTH_MENUS ORDER BY SORT_ORDER, MENU_KEY";

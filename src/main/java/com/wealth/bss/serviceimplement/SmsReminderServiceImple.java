@@ -1,14 +1,14 @@
 package com.wealth.bss.serviceimplement;
 
 import java.math.BigDecimal;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -45,7 +45,7 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(SmsReminderServiceImple.class);
 	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 	private static final Pattern ID_SHAPE = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
-	private static final Pattern UPI_ID = Pattern.compile("^[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9]{1,}$");
+	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final Pattern PUBLIC_URL = Pattern.compile("^https?://[^\\s/?#]+$");
 	private static final String KIND_REMINDER = "reminder";
 	private static final String KIND_TEST = "test";
@@ -114,7 +114,7 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		}
 		String id;
 		try {
-			id = outboxDao.insert(userId, personId, person.getMobile(), body(userId, person.getOwed()), KIND_REMINDER, person.getLastRemindedAt());
+			id = outboxDao.insert(userId, personId, person.getMobile(), body(userId, personId, person.getOwed()), KIND_REMINDER, person.getLastRemindedAt());
 		} catch (RuntimeException e) {
 			peopleDao.releaseReminder(userId, personId, person.getLastRemindedAt());
 			throw e;
@@ -197,27 +197,26 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		return out;
 	}
 
-	// The one template. Plain letters and "Rs." keep it in the basic SMS alphabet (160 characters a part). The pay link goes in only when the owner has a UPI ID and the server knows its public address;
-	// a link is dropped rather than cut when the text would pass 300 characters.
-	String body(String userId, BigDecimal owed) {
+	// The one template, kept to plain letters and "Rs." (basic SMS alphabet, 160 characters a part). It ends with the person's own Wealth page, which shows what is owed and how to pay: a fresh private link
+	// is made for each reminder (it replaces the link given to that person before, since only a hash is stored), and sits last so the phone shows it as a tap-to-open link. Without a public address the link is left out.
+	String body(String userId, String personId, BigDecimal owed) {
 		PaginationDto who = new PaginationDto();
 		who.setId(userId);
 		WealthUserEntity owner = userDao.findById(who);
 		String name = owner == null || owner.getDisplayName() == null || owner.getDisplayName().isBlank() ? "Wealth" : owner.getDisplayName().trim().replaceAll("[\\u0000-\\u001f]", " ");
-		String amount = "Rs." + String.format(Locale.ENGLISH, "%,.2f", owed);
-		String upi = owner == null || owner.getUpiId() == null ? "" : owner.getUpiId().trim();
-		String plain = name + ": " + amount + " is pending with me. - Wealth";
-		if (!publicUrl.isEmpty() && UPI_ID.matcher(upi).matches()) {
-			String link = publicUrl + "/pay?pa=" + encode(upi) + (name.equals("Wealth") ? "" : "&pn=" + encode(name)) + "&am=" + String.format(Locale.ENGLISH, "%.2f", owed) + "&tn=Repayment";
-			String withLink = name + ": " + amount + " is pending with me. Pay here " + link + " - Wealth";
-			if (withLink.length() <= WealthServiceConstants.SMS_OUTBOX_BODY_MAX) {
-				return withLink;
+		String lead = name + ": Rs." + String.format(Locale.ENGLISH, "%,.2f", owed) + " is pending with me.";
+		if (!publicUrl.isEmpty()) {
+			byte[] bytes = new byte[WealthServiceConstants.SHARE_TOKEN_BYTES];
+			RANDOM.nextBytes(bytes);
+			String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+			if (peopleDao.setShareToken(userId, personId, PeopleServiceImple.hashOf(token))) {
+				String withLink = lead + " Details and pay: " + publicUrl + WealthServiceConstants.SHARE_PATH_PREFIX + token;
+				if (withLink.length() <= WealthServiceConstants.SMS_OUTBOX_BODY_MAX) {
+					return withLink;
+				}
 			}
 		}
+		String plain = lead + " Please pay when you can.";
 		return plain.length() > WealthServiceConstants.SMS_OUTBOX_BODY_MAX ? plain.substring(0, WealthServiceConstants.SMS_OUTBOX_BODY_MAX) : plain;
-	}
-
-	private static String encode(String value) {
-		return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
 	}
 }

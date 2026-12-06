@@ -222,6 +222,7 @@ class PeopleShareTest {
 		assertEquals("Dev", dto.getName());
 		assertEquals("karthi@oksbi", dto.getPayUpiId());
 		assertEquals("Karthi", dto.getPayName());
+		assertEquals("Karthi", dto.getOwnerName());
 		assertEquals(new BigDecimal("1100.00"), dto.getOwed());
 		assertEquals(2, dto.getItems().size(), "only this person's lines");
 		assertTrue(dto.getItems().stream().noneMatch(i -> i.getAmount().compareTo(new BigDecimal("77777.00")) == 0));
@@ -235,5 +236,8 @@ class PeopleShareTest {
 		LendViewDto without = service.lendView(view(TOKEN));
 		assertNull(without.getPayUpiId(), "no pay details when the owner has no UPI ID");
 		assertNull(without.getPayName());
+		assertEquals("Karthi", without.getOwnerName(), "the owner's name shows even without a UPI ID");
+		ownerUser.setDisplayName(" ");
+		assertNull(service.lendView(view(TOKEN)).getOwnerName(), "no name when the owner has none");
 	}
 }

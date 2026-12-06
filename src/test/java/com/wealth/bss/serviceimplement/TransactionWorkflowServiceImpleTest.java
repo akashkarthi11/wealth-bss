@@ -548,6 +548,18 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void restoreUndoesADismissalWithoutWritingATransaction() {
+		when(workflow.restore(USER, ITEM)).thenReturn(true);
+		assertTrue(service.decide(decision("restore")));
+		verify(workflow).restore(USER, ITEM);
+		verify(transactions, never()).insert(any());
+		verify(workflow, never()).decide(any(), any(), any());
+
+		when(workflow.restore(USER, ITEM)).thenReturn(false);
+		assertEquals(BaseError.WORKFLOW_NOT_FOUND, assertThrows(KarthiException.class, () -> service.decide(decision("restore"))).getMessage());
+	}
+
+	@Test
 	void onAcceptTheUserMayChooseTheAccountAndOnlyTheirOwnIsTaken() {
 		when(workflow.decide(any(), any(), any())).thenReturn(true);
 		when(workflow.find(USER, ITEM)).thenReturn(open(""));

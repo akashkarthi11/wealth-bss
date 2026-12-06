@@ -67,4 +67,14 @@ public class WealthTransactionWorkflowDaoImple extends WealthBaseDaoImple implem
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | decided=" + ids.size());
 		return !ids.isEmpty();
 	}
+
+	@Override
+	@Transactional
+	public boolean restore(String userId, String id) {
+		String methodName = "restore";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		List<String> ids = jdbcTemplate.queryForList(QueryConstants.RESTORE_WORKFLOW, String.class, userId, id);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | restored=" + ids.size());
+		return !ids.isEmpty();
+	}
 }

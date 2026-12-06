@@ -887,6 +887,9 @@ public class PeopleServiceImple implements IfPeopleService {
 			dto.getItems().add(line);
 		}
 		WealthUserEntity pay = peopleDao.findOwnerPay(owner.getUserId());
+		if (pay != null && pay.getDisplayName() != null && !pay.getDisplayName().isBlank()) {
+			dto.setOwnerName(pay.getDisplayName().trim());
+		}
 		if (pay != null && pay.getUpiId() != null && !pay.getUpiId().isBlank()) {
 			dto.setPayUpiId(pay.getUpiId());
 			dto.setPayName(pay.getDisplayName());

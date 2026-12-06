@@ -23,4 +23,7 @@ public interface IfWealthTransactionWorkflowDao {
 
 	// Marks an open line as merged, accepted or dismissed by the user, once. Returns false when it was not open any more.
 	boolean decide(String userId, String id, String status);
+
+	// Puts a dismissed line back to open (undo of Ignore). Returns false when it was not dismissed.
+	boolean restore(String userId, String id);
 }

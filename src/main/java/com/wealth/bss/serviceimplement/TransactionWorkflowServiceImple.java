@@ -478,6 +478,13 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		String decision = request.getDecision() == null ? "" : request.getDecision().trim();
+		if (WealthServiceConstants.DECISION_RESTORE.equals(decision)) {
+			// Undo of Ignore: no transaction or balance row was written by a dismissal, so only the line's state returns.
+			if (!workflowDao.restore(userId, request.getId())) {
+				throw new KarthiException(BaseError.WORKFLOW_NOT_FOUND);
+			}
+			return true;
+		}
 		WealthTransactionWorkflowEntity row = workflowDao.find(userId, request.getId());
 		if (row == null || !WealthServiceConstants.WORKFLOW_OPEN.equals(row.getStatus())) {
 			throw new KarthiException(BaseError.WORKFLOW_NOT_FOUND);

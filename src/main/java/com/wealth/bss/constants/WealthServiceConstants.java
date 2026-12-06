@@ -231,6 +231,7 @@ public final class WealthServiceConstants {
 	public static final String DECISION_MERGE = "merge";
 	public static final String DECISION_ACCEPT = "accept";
 	public static final String DECISION_DISMISS = "dismiss";
+	public static final String DECISION_RESTORE = "restore";
 	public static final double STATEMENT_SIMILARITY_MIN = 0.2;
 	public static final int STATEMENT_TOKEN_MIN_LENGTH = 3;
 	public static final int STATEMENT_DESCRIPTION_MAX_LENGTH = 300;
