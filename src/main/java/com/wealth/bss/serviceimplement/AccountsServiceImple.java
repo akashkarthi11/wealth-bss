@@ -125,9 +125,20 @@ public class AccountsServiceImple implements IfAccountsService {
 	}
 
 	private AccountsOverviewDto buildOverview() {
+		return buildOverview(caller());
+	}
+
+	// The same read for any user, with no request behind it (the nightly net worth job).
+	@Override
+	public AccountsOverviewDto overviewOf(String userId) {
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setUserId(userId);
+		return buildOverview(paginationDto);
+	}
+
+	private AccountsOverviewDto buildOverview(PaginationDto paginationDto) {
 		String methodName = "overview";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		PaginationDto paginationDto = caller();
 		Map<String, WealthAccountSubtypeEntity> subtypes = subtypesByCode();
 		Map<String, WealthAccountBalanceEntity> latest = latestWithMoves(paginationDto);
 		Map<String, WealthAccountBalanceEntity> held = holdingValues(paginationDto);

@@ -25,6 +25,9 @@ public interface IfAccountsService {
 	// The dashboard Refresh button: asks for a fresh read at once (at most every few seconds per user) and returns what is cached now; fetchedAt tells when it was read.
 	AccountsOverviewDto refresh();
 
+	// The same figures worked out for one user with no request behind it (the nightly net worth job); never cached.
+	AccountsOverviewDto overviewOf(String userId);
+
 	// Admin only. Adds an account for the caller (the bank is the institution text, so a bank exists once it has an account). A fixed deposit may carry its terms.
 	// ACCOUNT_TYPE_INVALID, ACCOUNT_DETAILS_INVALID, ACCOUNT_CURRENCY_INVALID, FD_TERMS_INVALID, ACCOUNT_EXISTS (same institution, type and name).
 	AccountDto create(AccountCreateRequestDto request);

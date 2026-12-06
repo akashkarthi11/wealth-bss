@@ -115,6 +115,14 @@ public class InterestJobServiceImple implements IfInterestJobService {
 		}
 	}
 
+	// After the interest, today's net worth is saved for every user; set by Spring after construction, and a failure there never touches the interest.
+	private com.wealth.bss.serviceinterface.IfNetWorthService netWorth;
+
+	@Autowired(required = false)
+	public void setNetWorth(com.wealth.bss.serviceinterface.IfNetWorthService netWorth) {
+		this.netWorth = netWorth;
+	}
+
 	// Every user with interest set up, one after the other. A user that fails does not stop the others; the run is then recorded as partly failed.
 	private void runOnce() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "interestJob");
@@ -143,6 +151,13 @@ public class InterestJobServiceImple implements IfInterestJobService {
 		});
 		if (mutualFunds != null) {
 			mutualFunds.refreshNavs();
+		}
+		if (netWorth != null) {
+			try {
+				netWorth.snapshotAll();
+			} catch (RuntimeException e) {
+				LOGGER.warn("The net worth step stopped (" + e.getClass().getSimpleName() + ")");
+			}
 		}
 	}
 }
