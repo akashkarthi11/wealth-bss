@@ -598,6 +598,19 @@ public final class QueryConstants {
 
 	public static final String DELETE_BANK_SENDER = "DELETE FROM WEALTH_BANK_SENDERS WHERE ID = CAST(? AS UUID)";
 
+	// Settings > Claude work: read only. A running item whose lock has run out is stalled (its agent is gone); no lock time counts as alive.
+	private static final String JOB_QUEUE_COLUMNS = "CAST(Q.ID AS TEXT) AS ID, Q.PAYLOAD->>'instruction' AS INSTRUCTION, Q.PAYLOAD->>'requested_by' AS REQUESTED_BY, Q.PAYLOAD->>'worker' AS WORKER, "
+			+ "Q.STATUS, Q.ATTEMPTS, COALESCE(Q.STATUS = 'running' AND Q.LOCKED_UNTIL < NOW(), FALSE) AS STALLED, Q.RESULT->>'answer' AS RESULT_TEXT, Q.ERROR, Q.CREATED_AT, Q.STARTED_AT, Q.FINISHED_AT";
+
+	public static final String FIND_JOB_QUEUE_BY_HANDLER = "SELECT " + JOB_QUEUE_COLUMNS + " FROM WEALTH_JOB_QUEUE Q WHERE Q.HANDLER_KEY = ? "
+			+ "ORDER BY CASE WHEN Q.STATUS = 'running' THEN 0 WHEN Q.STATUS = 'pending' THEN 1 ELSE 2 END, Q.CREATED_AT DESC LIMIT ?";
+
+	public static final String COUNT_JOB_QUEUE_BY_HANDLER = "SELECT COUNT(*) FILTER (WHERE STATUS = 'pending') AS PENDING, "
+			+ "COUNT(*) FILTER (WHERE STATUS = 'running' AND (LOCKED_UNTIL IS NULL OR LOCKED_UNTIL >= NOW())) AS RUNNING, "
+			+ "COUNT(*) FILTER (WHERE STATUS = 'running' AND LOCKED_UNTIL < NOW()) AS STALLED, "
+			+ "COUNT(*) FILTER (WHERE STATUS = 'done') AS DONE, COUNT(*) FILTER (WHERE STATUS = 'failed') AS FAILED, "
+			+ "COUNT(*) FILTER (WHERE STATUS = 'done' AND FINISHED_AT >= NOW() - INTERVAL '24 hours') AS DONE_LAST_24H FROM WEALTH_JOB_QUEUE WHERE HANDLER_KEY = ?";
+
 	// deleting a payment also removes the cashback the app wrote for it and cancels its offer uses (balances are not reversed)
 	public static final String DELETE_TRANSACTION_REWARDS = "DELETE FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF IN "
 			+ "(SELECT 'reward:' || U.ID FROM WEALTH_OFFER_USES U WHERE U.USER_ID = CAST(? AS UUID) AND U.TRANSACTION_ID = CAST(? AS UUID))";

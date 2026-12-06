@@ -353,6 +353,13 @@ public final class WealthServiceConstants {
 	public static final String SMS_SENDERS_ADD = SMS_BASE + "/senders/add";
 	public static final String SMS_SENDERS_UPDATE = SMS_BASE + "/senders/update";
 	public static final String SMS_SENDERS_DELETE = SMS_BASE + "/senders/delete";
+
+	// Settings > Claude work (admin, read only): the work items of the claude_agent handler in wealth_job_queue.
+	public static final String CLAUDE_WORK_BASE = "/wealth-service/api/v1/claude-work";
+	public static final String CLAUDE_WORK_LIST = CLAUDE_WORK_BASE + "/list";
+	public static final String CLAUDE_AGENT_HANDLER = "claude_agent";
+	public static final int CLAUDE_WORK_LIMIT = 100;
+	public static final int CLAUDE_WORK_TEXT_MAX = 2000;
 	public static final String SMS_SENDER_PATTERN = "^[A-Z0-9-]{2,20}$";
 	public static final String SMS_SENDER_APPROVED = "approved";
 	public static final String SMS_SENDER_PENDING = "pending";
@@ -830,6 +837,7 @@ public final class WealthServiceConstants {
 	public static final String MENU_SETTINGS_SMS_SENDERS = "settings-sms-senders";
 	public static final String MENU_SETTINGS_API_USAGE = "settings-api-usage";
 	public static final String MENU_SETTINGS_ENVIRONMENT = "settings-environment";
+	public static final String MENU_SETTINGS_CLAUDE_WORK = "settings-claude-work";
 	public static final String SESSION_VERSION_CLAIM = "sv";
 
 	// Interest: the screen's routes, the nightly job's tick, the references of the income entries and the accrual's schedule.
