@@ -807,6 +807,35 @@ class EnvironmentServiceImpleTest {
 	}
 
 	@Test
+	void theStandbyStatusIsCachedAndASlowCheckDoesNotHoldTheScreen() {
+		com.wealth.bss.config.DatabaseFailover failover = mock(com.wealth.bss.config.DatabaseFailover.class);
+		when(failover.isConfigured()).thenReturn(true);
+		when(failover.url()).thenReturn("jdbc:postgresql://cache.example:5432/db");
+		when(failover.isStandbyActive()).thenReturn(true);
+		when(failover.isStandbyUp()).thenReturn(true);
+		service.setFailover(failover);
+		assertEquals("UP", service.postgresStandbyGet().getStatus());
+		assertEquals("UP", service.postgresStandbyGet().getStatus());
+		verify(failover, org.mockito.Mockito.times(1)).isStandbyUp();
+	}
+
+	@Test
+	void aStandbyCheckThatHangsShowsDownAfterTheFirstWait() {
+		com.wealth.bss.config.DatabaseFailover failover = mock(com.wealth.bss.config.DatabaseFailover.class);
+		when(failover.isConfigured()).thenReturn(true);
+		when(failover.url()).thenReturn("jdbc:postgresql://slow.example:5432/db");
+		when(failover.isStandbyActive()).thenReturn(true);
+		when(failover.isStandbyUp()).thenAnswer(i -> {
+			Thread.sleep(4000);
+			return true;
+		});
+		service.setFailover(failover);
+		long start = System.currentTimeMillis();
+		assertEquals("DOWN", service.postgresStandbyGet().getStatus());
+		assertTrue(System.currentTimeMillis() - start < 3500);
+	}
+
+	@Test
 	void theSignupCodeIsAdminOnlyAndNeverReturned() {
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(org.mockito.ArgumentMatchers.anyString());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.signupGet()));

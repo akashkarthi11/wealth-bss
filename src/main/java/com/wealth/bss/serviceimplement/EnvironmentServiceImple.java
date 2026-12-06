@@ -5,6 +5,13 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,6 +79,20 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final KafkaClusters kafkaClusters;
 	private final String serviceKey;
 	private final String accessKey;
+	private static final long STATUS_FRESH_MS = 30_000L;
+	private static final long STATUS_FIRST_WAIT_MS = 2_000L;
+	private static final ExecutorService PROBES = Executors.newCachedThreadPool(r -> {
+		Thread t = new Thread(r, "env-status-probe");
+		t.setDaemon(true);
+		return t;
+	});
+	private final Map<String, Probe> probeCache = new ConcurrentHashMap<>();
+
+	private static final class Probe {
+		volatile boolean up;
+		volatile long at;
+		final AtomicBoolean running = new AtomicBoolean();
+	}
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
 			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob,
@@ -296,7 +317,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			one.setEnabled(cluster.enabled());
 			one.setStatus(!cluster.enabled() ? WealthServiceConstants.STATUS_OFF
 					: cluster.servers().isBlank() ? WealthServiceConstants.STATUS_NOT_CONFIGURED
-					: kafkaClusters.isUp(cluster) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
+					: shown("cluster|" + cluster.name() + "|" + cluster.servers(), () -> kafkaClusters.isUp(cluster)) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
 			dto.getClusters().add(one);
 		}
 		KafkaClusters.PURPOSES.forEach((purpose, topic) -> {
@@ -789,7 +810,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			dto.setSecondUsername(failover.username2());
 			dto.setSecondServing(failover.isServingSecond());
 			dto.setSecondEnabled(failover.isSecondActive());
-			dto.setSecondStatus(failover.isSecondActive() ? (failover.isSecondUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN) : WealthServiceConstants.STATUS_OFF);
+			dto.setSecondStatus(failover.isSecondActive() ? (shown("second|" + failover.url2(), failover::isSecondUp) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN) : WealthServiceConstants.STATUS_OFF);
 		}
 		if (failover == null || !failover.isConfigured()) {
 			dto.setStatus(WealthServiceConstants.STATUS_NOT_CONFIGURED);
@@ -804,7 +825,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			dto.setStatus(WealthServiceConstants.STATUS_OFF);
 			return dto;
 		}
-		dto.setStatus(failover.isStandbyUp() ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
+		dto.setStatus(shown("standby|" + failover.url(), failover::isStandbyUp) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
 		return dto;
 	}
 
@@ -825,6 +846,37 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setStatus(now.matches() && postgres.isUp(now.group(1), Integer.parseInt(now.group(3)), null, null) ? WealthServiceConstants.STATUS_UP
 				: WealthServiceConstants.STATUS_DOWN);
 		return dto;
+	}
+
+	// Display-only status: cached 30 s, refreshed in the background; saves and guards still probe live.
+	private boolean shown(String key, BooleanSupplier check) {
+		Probe p = probeCache.computeIfAbsent(key, k -> new Probe());
+		long now = System.currentTimeMillis();
+		if (p.at != 0 && now - p.at < STATUS_FRESH_MS) {
+			return p.up;
+		}
+		CompletableFuture<Void> run = null;
+		if (p.running.compareAndSet(false, true)) {
+			run = CompletableFuture.runAsync(() -> {
+				try {
+					boolean up = check.getAsBoolean();
+					p.up = up;
+				} catch (RuntimeException e) {
+					p.up = false;
+				} finally {
+					p.at = System.currentTimeMillis();
+					p.running.set(false);
+				}
+			}, PROBES);
+		}
+		if (p.at == 0 && run != null) {
+			try {
+				run.get(STATUS_FIRST_WAIT_MS, TimeUnit.MILLISECONDS);
+			} catch (Exception e) {
+				return false;
+			}
+		}
+		return p.up;
 	}
 
 	private ConnectionDto redisInfo() {
@@ -865,7 +917,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setRefreshSeconds(kafka.refreshSeconds());
 		dto.setStatus(!kafka.isEnabled() ? WealthServiceConstants.STATUS_OFF
 				: !kafka.isConfigured() ? WealthServiceConstants.STATUS_NOT_CONFIGURED
-				: kafka.isUp(dto.getUrl(), null, null) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
+				: shown("kafka|" + dto.getUrl(), () -> kafka.isUp(dto.getUrl(), null, null)) ? WealthServiceConstants.STATUS_UP : WealthServiceConstants.STATUS_DOWN);
 		return dto;
 	}
 
