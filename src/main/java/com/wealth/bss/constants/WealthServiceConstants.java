@@ -910,5 +910,5 @@ public final class WealthServiceConstants {
 	public static final int BILL_SUGGEST_MONTHS = 6;
 	public static final int BILL_SUGGEST_RECENT_DAYS = 45;
 	public static final int BILL_CARD_LOOKBACK_DAYS = 30;
-}
 	public static final String NET_WORTH_HISTORY = "/net-worth/history";
+}
