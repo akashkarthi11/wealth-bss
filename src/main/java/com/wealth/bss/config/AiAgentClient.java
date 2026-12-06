@@ -27,6 +27,7 @@ public class AiAgentClient {
 	private static final String PATH = "/api/agent";
 	private static final int STEP_SECONDS = 75;
 	private static final int HEALTH_SECONDS = 20;
+	private static final long STANDBY_PICK_MILLIS = 60_000;
 
 	// A refusal of the agent: its code (AI_DEFERRED, BAD_ANSWER, AI_OFF, PACK_INVALID, UNAUTHORIZED and so on, or UNREACHABLE and BAD_RESPONSE from this side) and, when it asked to wait, how long.
 	public static class AgentFailure extends RuntimeException {
@@ -65,14 +66,35 @@ public class AiAgentClient {
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final IfApiUsageService usage;
+	private final DatabaseFailover failover;
+	private volatile int standbyPick;
+	private volatile long standbyPickedAt;
 
 	public AiAgentClient() {
 		this(null);
 	}
 
-	@Autowired
 	public AiAgentClient(IfApiUsageService usage) {
+		this(usage, null);
+	}
+
+	@Autowired
+	public AiAgentClient(IfApiUsageService usage, DatabaseFailover failover) {
 		this.usage = usage;
+		this.failover = failover;
+	}
+
+	// The standby the agent works in (1 or 2, 0 = none): the first when it answers, else the second. Only the number is sent; the agent holds both addresses. Looked up at most once a minute.
+	int agentStandby() {
+		if (failover == null) {
+			return 0;
+		}
+		long now = System.currentTimeMillis();
+		if (now - standbyPickedAt > STANDBY_PICK_MILLIS) {
+			standbyPick = failover.isStandbyActive() && failover.isStandbyUp() ? 1 : failover.isSecondActive() && failover.isSecondUp() ? 2 : 0;
+			standbyPickedAt = now;
+		}
+		return standbyPick;
 	}
 
 	// Whether the agent answers and accepts the secret; with model = true it also makes one small model call. The agent's answer (service, model, whether it has a sign-in).
@@ -161,6 +183,10 @@ public class AiAgentClient {
 
 	private JsonNode call(String baseUrl, String secret, ObjectNode body, String endpoint, int seconds) {
 		HttpRequest request;
+		int standby = agentStandby();
+		if (standby > 0) {
+			body.put("standby", standby);
+		}
 		try {
 			request = HttpRequest.newBuilder(URI.create(baseUrl.replaceAll("/+$", "") + PATH)).timeout(Duration.ofSeconds(seconds)).header("Authorization", "Bearer " + secret)
 					.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body))).build();

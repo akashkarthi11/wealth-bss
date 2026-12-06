@@ -161,4 +161,20 @@ class AiAgentClientTest {
 		client.run(base, "k", "user-1", "HAL");
 		assertTrue(new ObjectMapper().readTree(sent.get()).path("discover").isMissingNode(), "a run of a held stock carries no mark");
 	}
+
+	@Test
+	void theAgentIsToldWhichStandbyToWorkInAndOnlyByNumber() {
+		DatabaseFailover failover = mock(DatabaseFailover.class);
+		org.mockito.Mockito.when(failover.isStandbyActive()).thenReturn(true);
+		org.mockito.Mockito.when(failover.isStandbyUp()).thenReturn(false);
+		org.mockito.Mockito.when(failover.isSecondActive()).thenReturn(true);
+		org.mockito.Mockito.when(failover.isSecondUp()).thenReturn(true);
+		assertEquals(2, new AiAgentClient(usage, failover).agentStandby(), "the first does not answer: the second");
+		org.mockito.Mockito.when(failover.isStandbyUp()).thenReturn(true);
+		assertEquals(1, new AiAgentClient(usage, failover).agentStandby());
+		org.mockito.Mockito.when(failover.isStandbyActive()).thenReturn(false);
+		org.mockito.Mockito.when(failover.isSecondUp()).thenReturn(false);
+		assertEquals(0, new AiAgentClient(usage, failover).agentStandby());
+		assertEquals(0, new AiAgentClient(usage).agentStandby());
+	}
 }
