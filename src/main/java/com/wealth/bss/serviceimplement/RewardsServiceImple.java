@@ -2,6 +2,7 @@ package com.wealth.bss.serviceimplement;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
@@ -19,7 +20,9 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthRewardDao;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfRewardsService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -41,12 +44,23 @@ public class RewardsServiceImple implements IfRewardsService {
 
 	private final IfWealthRewardDao rewardDao;
 
-	public RewardsServiceImple(IfWealthRewardDao rewardDao) {
+	private final IfNexusReadService nexusReadService;
+
+	public RewardsServiceImple(IfWealthRewardDao rewardDao, IfNexusReadService nexusReadService) {
 		this.rewardDao = rewardDao;
+		this.nexusReadService = nexusReadService;
 	}
 
 	@Override
 	public RewardsViewDto view() {
+		// One copy a month per user: the screen runs 9 aggregate queries, so it is kept briefly and dropped when its inputs change.
+		String month = LocalDate.now(ZoneId.of(WealthServiceConstants.REWARD_ZONE)).toString().substring(0, 7);
+		return nexusReadService.remember(WealthServiceConstants.NEXUS_READ_REWARDS, month, Duration.ofSeconds(WealthServiceConstants.NEXUS_MEMO_REWARDS_SECONDS),
+				new TypeReference<RewardsViewDto>() {
+				}, this::buildView);
+	}
+
+	private RewardsViewDto buildView() {
 		String methodName = "view";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = RequestHeaderUtil.getUserId();
@@ -82,6 +96,7 @@ public class RewardsServiceImple implements IfRewardsService {
 		if (!saved) {
 			throw new KarthiException(offer.getId() == null ? BaseError.WEALTH_ACCOUNT_NOT_FOUND : BaseError.INVALID_REQUEST);
 		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_REWARDS, userId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return offers();
 	}
@@ -91,6 +106,7 @@ public class RewardsServiceImple implements IfRewardsService {
 		if (request == null || !isId(request.getId()) || !rewardDao.deleteOffer(RequestHeaderUtil.getUserId(), request.getId())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_REWARDS, RequestHeaderUtil.getUserId());
 		return offers();
 	}
 

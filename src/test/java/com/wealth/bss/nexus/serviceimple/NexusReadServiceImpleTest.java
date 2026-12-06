@@ -392,4 +392,23 @@ class NexusReadServiceImpleTest {
 
 		assertEquals(2, loads.get());
 	}
+
+	@Test
+	void changingTheTransactionsOrTheAccountsMovesTheRewardsVersion() throws Exception {
+		for (String source : new String[] { WealthServiceConstants.NEXUS_READ_TRANSACTIONS, WealthServiceConstants.NEXUS_READ_ACCOUNTS }) {
+			loads.set(0);
+			now.addAndGet(5);
+			nexus.evict(WealthServiceConstants.NEXUS_READ_REWARDS, USER);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_REWARDS, "month", TTL, LIST, this::loadList);
+			settle();
+			nexus.remember(WealthServiceConstants.NEXUS_READ_REWARDS, "month", TTL, LIST, this::loadList);
+			assertEquals(1, loads.get(), "the second read comes from the cache");
+
+			now.addAndGet(5);
+			nexus.evict(source, USER);
+			nexus.remember(WealthServiceConstants.NEXUS_READ_REWARDS, "month", TTL, LIST, this::loadList);
+			settle();
+			assertEquals(2, loads.get(), "rewards are built again after " + source + " changed");
+		}
+	}
 }

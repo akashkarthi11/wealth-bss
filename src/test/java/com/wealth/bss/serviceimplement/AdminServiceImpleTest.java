@@ -334,4 +334,28 @@ class AdminServiceImpleTest {
 		assertEquals("Slice statement", result.get(0).getSourceName());
 		assertEquals(new Timestamp(5000), result.get(0).getCreatedAt());
 	}
+
+	@Test
+	void listRecordsWithAnIdReturnsOnlyThatRecordWithItsData() {
+		WealthSnapshotEntity row = new WealthSnapshotEntity();
+		row.setId("s1");
+		row.setPayload("{\"a\":1}");
+		row.setCrtdDt(new Timestamp(5000));
+		when(snapshots.findOne(ADMIN_ID, "s1")).thenReturn(row);
+		RecordsRequestDto request = new RecordsRequestDto();
+		request.setId("s1");
+
+		List<SnapshotDto> result = service.listRecords(request);
+
+		assertEquals(1, result.size());
+		assertEquals("{\"a\":1}", result.get(0).getPayload());
+		verify(snapshots, never()).findByUser(any());
+	}
+
+	@Test
+	void listRecordsWithAnIdThatIsNotTheCallersIsRefused() {
+		RecordsRequestDto request = new RecordsRequestDto();
+		request.setId("other");
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.listRecords(request)));
+	}
 }

@@ -70,4 +70,13 @@ class WealthRoleAndSnapshotDaoImpleTest {
 		assertEquals("%50\\%\\_off%", args.getAllValues().get(0)[1]);
 		assertNull(args.getAllValues().get(1)[1]);
 	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void snapshotListLeavesOutTheDataAndOneRecordIsReadByIdForTheCaller() {
+		assertEquals(false, QueryConstants.FIND_SNAPSHOTS_BY_USER.contains("PAYLOAD"));
+		when(jdbc.query(eq(QueryConstants.FIND_SNAPSHOT_BY_ID), any(RowMapper.class), any(Object[].class))).thenReturn(List.of());
+		assertNull(new WealthSnapshotDaoImple(jdbc).findOne("user-1", "s1"));
+		verify(jdbc).query(eq(QueryConstants.FIND_SNAPSHOT_BY_ID), any(RowMapper.class), eq("user-1"), eq("s1"));
+	}
 }

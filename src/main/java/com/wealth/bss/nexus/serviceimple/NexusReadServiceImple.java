@@ -116,6 +116,10 @@ public class NexusReadServiceImple implements IfNexusReadService {
 				moveVersion(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
 				moveVersion(WealthServiceConstants.NEXUS_READ_INTEREST, userId);
 			}
+			// the rewards screen reads transactions and the account cards
+			if (WealthServiceConstants.NEXUS_READ_TRANSACTIONS.equals(name) || WealthServiceConstants.NEXUS_READ_ACCOUNTS.equals(name)) {
+				moveVersion(WealthServiceConstants.NEXUS_READ_REWARDS, userId);
+			}
 			moveVersion(name, userId);
 		}
 	}

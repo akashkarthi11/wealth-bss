@@ -35,4 +35,10 @@ public class WealthSnapshotDaoImple implements IfWealthSnapshotDao {
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + rows.size());
 		return rows;
 	}
+
+	@Override
+	public WealthSnapshotEntity findOne(String userId, String id) {
+		List<WealthSnapshotEntity> rows = jdbcTemplate.query(QueryConstants.FIND_SNAPSHOT_BY_ID, new BeanPropertyRowMapper<>(WealthSnapshotEntity.class), userId, id);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
 }

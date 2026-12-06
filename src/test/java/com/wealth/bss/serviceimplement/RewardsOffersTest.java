@@ -34,11 +34,13 @@ class RewardsOffersTest {
 
 	private IfWealthRewardDao dao;
 	private RewardsServiceImple service;
+	private com.wealth.bss.nexus.service.IfNexusReadService nexus;
 
 	@BeforeEach
 	void setUp() {
 		dao = mock(IfWealthRewardDao.class);
-		service = new RewardsServiceImple(dao);
+		nexus = mock(com.wealth.bss.nexus.service.IfNexusReadService.class);
+		service = new RewardsServiceImple(dao, nexus);
 		RequestHeaderUtil.setUserId(USER);
 		when(dao.insertOffer(eq(USER), any())).thenReturn(true);
 		when(dao.updateOffer(eq(USER), any())).thenReturn(true);
@@ -193,5 +195,23 @@ class RewardsOffersTest {
 		IdRequestDto bad = new IdRequestDto();
 		bad.setId("x");
 		refused(() -> service.deleteOffer(bad));
+	}
+
+	@Test
+	void viewIsServedThroughTheCacheAndNotBuiltWhenKept() {
+		com.wealth.common.model.dto.reward.RewardsViewDto kept = new com.wealth.common.model.dto.reward.RewardsViewDto();
+		when(nexus.remember(eq(com.wealth.bss.constants.WealthServiceConstants.NEXUS_READ_REWARDS), any(), any(), any(), any())).thenReturn(kept);
+		assertEquals(kept, service.view());
+		verify(dao, never()).findCreditByAccount(any());
+	}
+
+	@Test
+	void savingOrDeletingAnOfferDropsTheKeptView() {
+		service.saveOffer(swiggy());
+		IdRequestDto id = new IdRequestDto();
+		id.setId(OFFER);
+		when(dao.deleteOffer(USER, OFFER)).thenReturn(true);
+		service.deleteOffer(id);
+		verify(nexus, org.mockito.Mockito.times(2)).evict(com.wealth.bss.constants.WealthServiceConstants.NEXUS_READ_REWARDS, USER);
 	}
 }

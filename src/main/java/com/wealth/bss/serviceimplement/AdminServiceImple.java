@@ -137,6 +137,15 @@ public class AdminServiceImple implements IfAdminService {
 		String methodName = "listRecords";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_RECORDS);
+		if (request != null && request.getId() != null) {
+			WealthSnapshotEntity one = wealthSnapshotDao.findOne(RequestHeaderUtil.getUserId(), request.getId());
+			if (one == null) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			SnapshotDto dto = GenericAssembler.toDTO(one, SnapshotDto.class);
+			dto.setCreatedAt(one.getCrtdDt());
+			return List.of(dto);
+		}
 		PaginationDto paginationDto = new PaginationDto();
 		paginationDto.setUserId(RequestHeaderUtil.getUserId());
 		paginationDto.setSearchText(request == null ? null : request.getQ());

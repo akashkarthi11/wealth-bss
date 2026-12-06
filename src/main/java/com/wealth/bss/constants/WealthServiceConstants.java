@@ -717,6 +717,9 @@ public final class WealthServiceConstants {
 	public static final int NEXUS_MEMO_ALERTS_INTEREST_HOURS = 4;
 	public static final String NEXUS_READ_ALERTS = "bill-alerts";
 	public static final String NEXUS_READ_INTEREST = "interest-view";
+	// Rewards screen: 9 aggregate queries per open; kept 2 minutes, dropped when transactions, accounts or offers change.
+	public static final String NEXUS_READ_REWARDS = "rewards-view";
+	public static final int NEXUS_MEMO_REWARDS_SECONDS = 120;
 	// Reads kept for a short while (nexus remember): the account types, a role's menus, the dashboard summary.
 	public static final String NEXUS_READ_SUBTYPES = "account-subtypes";
 	public static final String NEXUS_READ_NAV = "nav";

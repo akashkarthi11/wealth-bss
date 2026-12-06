@@ -43,8 +43,12 @@ public final class QueryConstants {
 			+ "RETURNING ROLE, ARRAY_TO_STRING(MENUS, ',') AS MENUS, UPDATED_AT AS UPDT_DT, UPDATED_BY";
 
 	// ---- admin: saved records; the optional text (already wrapped as %text%) matches the name or the key ----
-	public static final String FIND_SNAPSHOTS_BY_USER = "SELECT ID, USER_ID, SOURCE_KEY, SOURCE_NAME, SNAPSHOT_DATE, PAYLOAD::TEXT AS PAYLOAD, CREATED_AT AS CRTD_DT FROM " + WEALTH_SNAPSHOTS
+	public static final String FIND_SNAPSHOTS_BY_USER = "SELECT ID, USER_ID, SOURCE_KEY, SOURCE_NAME, SNAPSHOT_DATE, CREATED_AT AS CRTD_DT FROM " + WEALTH_SNAPSHOTS
 			+ " WHERE USER_ID = CAST(? AS UUID) AND (CAST(? AS TEXT) IS NULL OR SOURCE_NAME ILIKE CAST(? AS TEXT) OR SOURCE_KEY ILIKE CAST(? AS TEXT)) ORDER BY SNAPSHOT_DATE DESC, CREATED_AT DESC";
+
+	// One record with its saved data, only when it belongs to the caller.
+	public static final String FIND_SNAPSHOT_BY_ID = "SELECT ID, USER_ID, SOURCE_KEY, SOURCE_NAME, SNAPSHOT_DATE, PAYLOAD::TEXT AS PAYLOAD, CREATED_AT AS CRTD_DT FROM " + WEALTH_SNAPSHOTS
+			+ " WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID)";
 
 	// ---- accounts ----
 	// account_type, current_balance, balance_as_of and balance_status are legacy copies and are never selected (docs/migration/db-review.md section 5).
