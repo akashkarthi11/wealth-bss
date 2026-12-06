@@ -17,7 +17,6 @@ import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
-import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -121,15 +120,6 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_RESEARCH_JOBS_RESET)
 	ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException;
-
-	@PostMapping(WealthServiceConstants.ENV_TASK_JOBS_GET)
-	ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobGet() throws KarthiException;
-
-	@PostMapping(WealthServiceConstants.ENV_TASK_JOBS_UPDATE)
-	ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobUpdate(@RequestBody TaskJobSettingsDto request) throws KarthiException;
-
-	@PostMapping(WealthServiceConstants.ENV_TASK_JOBS_RESET)
-	ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobReset() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_DATABASE_COPY_JOBS_GET)
 	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobGet() throws KarthiException;

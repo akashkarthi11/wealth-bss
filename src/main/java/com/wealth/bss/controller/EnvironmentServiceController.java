@@ -19,7 +19,6 @@ import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
-import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -88,24 +87,6 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException {
 		LOGGER.info("Entering researchJobReset");
 		return responseTemplate.apires(environmentService.researchJobReset(), BaseError.Success);
-	}
-
-	@Override
-	public ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobGet() throws KarthiException {
-		LOGGER.info("Entering taskJobGet");
-		return responseTemplate.apires(environmentService.taskJobGet(), BaseError.Success);
-	}
-
-	@Override
-	public ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobUpdate(TaskJobSettingsDto request) throws KarthiException {
-		LOGGER.info("Entering taskJobUpdate");
-		return responseTemplate.apires(environmentService.taskJobUpdate(request), BaseError.Success);
-	}
-
-	@Override
-	public ResponseEntity<ApiResponse<TaskJobSettingsDto, Void>> taskJobReset() throws KarthiException {
-		LOGGER.info("Entering taskJobReset");
-		return responseTemplate.apires(environmentService.taskJobReset(), BaseError.Success);
 	}
 
 	@Override

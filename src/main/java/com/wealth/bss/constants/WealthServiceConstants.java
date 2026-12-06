@@ -101,12 +101,6 @@ public final class WealthServiceConstants {
 	public static final String ENV_RESEARCH_JOBS_UPDATE = "/jobs/research/update";
 	public static final String ENV_RESEARCH_JOBS_RESET = "/jobs/research/reset";
 	// The BFF task job cron: its setting key, the Environment screen routes and the service-to-service read.
-	public static final String SETTING_JOB_TASK = "job_task";
-	public static final String ENV_TASK_JOBS_GET = "/jobs/task/get";
-	public static final String ENV_TASK_JOBS_UPDATE = "/jobs/task/update";
-	public static final String ENV_TASK_JOBS_RESET = "/jobs/task/reset";
-	public static final String INTERNAL_TASK_CRON = "/task-cron";
-	public static final int TASK_JOB_CRON_MAX_LENGTH = 100;
 	public static final int RESEARCH_JOB_DEFAULT_HOURS = 3;
 	public static final int RESEARCH_JOB_MIN_HOURS = 1;
 	public static final int RESEARCH_JOB_MAX_HOURS = 24;

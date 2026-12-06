@@ -23,7 +23,6 @@ import com.wealth.bss.config.EnvironmentSettings;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.InterestJobSettings;
 import com.wealth.bss.config.DatabaseCopyJobSettings;
-import com.wealth.bss.config.TaskJobSettings;
 import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
@@ -49,7 +48,6 @@ import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
-import com.wealth.common.model.dto.admin.TaskJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -74,7 +72,6 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final EvidenceJobSettings evidenceJob;
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
-	private final TaskJobSettings taskJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
 	private final KafkaClusters kafkaClusters;
 	private final String serviceKey;
@@ -95,12 +92,11 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	}
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
-			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob,
+			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob,
 			DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
-		this.taskJob = taskJob;
 		this.databaseCopyJob = databaseCopyJob;
 		this.kafkaClusters = kafkaClusters;
 		this.jobs = jobs;
@@ -518,52 +514,6 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(researchJob.isCustomised());
 		dto.setLastRunAt(researchJob.lastRunAt() == null ? null : researchJob.lastRunAt().toString());
 		dto.setLastNote(researchJob.lastNote());
-		return dto;
-	}
-
-	@Override
-	public TaskJobSettingsDto taskJobGet() {
-		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		return taskJobInfo();
-	}
-
-	@Override
-	public TaskJobSettingsDto taskJobUpdate(TaskJobSettingsDto request) {
-		String methodName = "taskJobUpdate";
-		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		TaskJobSettings.Values values = request == null || request.getCron() == null ? null : new TaskJobSettings.Values(request.getCron().trim());
-		if (!TaskJobSettings.valid(values)) {
-			throw new KarthiException(BaseError.INVALID_REQUEST);
-		}
-		settings.saveTaskJob(values);
-		taskJob.set(values);
-		LOGGER.info(WealthServiceConstants.EXITING + methodName);
-		return taskJobInfo();
-	}
-
-	@Override
-	public TaskJobSettingsDto taskJobReset() {
-		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		settings.resetTaskJob();
-		taskJob.reset();
-		return taskJobInfo();
-	}
-
-	@Override
-	public TaskJobSettingsDto pickTaskCron(String presentedKey) {
-		// Another service, not a user: it proves itself with the shared key.
-		if (serviceKey.isEmpty() || presentedKey == null
-				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
-			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
-		}
-		return taskJobInfo();
-	}
-
-	private TaskJobSettingsDto taskJobInfo() {
-		TaskJobSettingsDto dto = new TaskJobSettingsDto();
-		dto.setCron(taskJob.current().cron());
-		dto.setCustomised(taskJob.isCustomised());
 		return dto;
 	}
 
