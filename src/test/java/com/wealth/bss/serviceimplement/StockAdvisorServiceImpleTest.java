@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -368,6 +369,54 @@ class StockAdvisorServiceImpleTest {
 
 		doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
 		assertThrows(KarthiException.class, () -> service.runAll());
+	}
+
+	@Test
+	void redebateStaleRunsEveryStockNotAlreadyRunningOrDoneTodayOneAfterAnotherWithoutAnAdmin() {
+		agentOn();
+		WealthAdvisorStockEntity today = row("BEL", RUN, "completed", 9, "HOLD");
+		today.setRunAt(Timestamp.from(Instant.now()));
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", null, null, null, null), today, row("ITC", "33333333-3333-3333-3333-333333333333", "failed", 4, null)));
+		when(advisor.findHolder(eq("HAL"), isNull())).thenReturn("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+		when(advisor.findHolder(eq("ITC"), isNull())).thenReturn("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+		when(agent.run(anyString(), anyString(), anyString(), eq("HAL"))).thenReturn(json("{\"ok\":true,\"runId\":\"44444444-4444-4444-4444-444444444444\",\"status\":\"completed\"}"));
+		when(agent.run(anyString(), anyString(), anyString(), eq("ITC"))).thenReturn(json("{\"ok\":true,\"runId\":\"33333333-3333-3333-3333-333333333333\",\"status\":\"completed\"}"));
+
+		assertEquals(2, service.redebateStale(), "BEL was run to the end today and is left alone");
+
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"));
+		verify(agent).run("https://ai-agent.test", "agent-secret", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "HAL");
+		verify(agent).run("https://ai-agent.test", "agent-secret", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "ITC");
+		assertTrue(queued.isEmpty(), "the job runs them on its own thread, not the worker");
+	}
+
+	@Test
+	void redebateStaleLooksAgainAtADataRequiredResultFromTodayButLeavesARealDebateOfTodayAlone() {
+		agentOn();
+		WealthAdvisorStockEntity closedToday = row("AWL", RUN, "completed", 9, "DATA REQUIRED");
+		closedToday.setRunAt(Timestamp.from(Instant.now()));
+		WealthAdvisorStockEntity debatedToday = row("BEL", RUN, "completed", 9, "HOLD");
+		debatedToday.setRunAt(Timestamp.from(Instant.now()));
+		when(advisor.findStocks()).thenReturn(List.of(closedToday, debatedToday));
+		when(advisor.findHolder(eq("AWL"), isNull())).thenReturn(USER);
+		when(agent.run(anyString(), anyString(), anyString(), eq("AWL"), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"completed\"}"));
+
+		assertEquals(1, service.redebateStale());
+
+		verify(agent).run(anyString(), anyString(), anyString(), eq("AWL"), org.mockito.ArgumentMatchers.startsWith("again-"));
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"));
+		verify(agent, never()).run(anyString(), anyString(), anyString(), eq("BEL"), anyString());
+	}
+
+	@Test
+	void redebateStaleDoesNothingWithoutTheAgentAndNeedsNoAdmin() {
+		when(advisor.findStocks()).thenReturn(List.of(row("HAL", null, null, null, null)));
+
+		assertEquals(0, service.redebateStale(), "the agent is not set up");
+		assertTrue(queued.isEmpty());
+
+		doThrow(new KarthiException(BaseError.PROVIDER_INVALID)).when(context).requireAdmin();
+		assertEquals(0, service.redebateStale(), "never needs an admin: the job has no signed-in user");
 	}
 
 	@Test

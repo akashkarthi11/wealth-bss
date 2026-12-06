@@ -29,6 +29,10 @@ public interface IfStockAdvisorService {
 	// The job's call, with no signed-in user: runs, one after another, the stocks that have no run yet. Returns how many were run; 0 when the agent is not set up.
 	int runNewStocks();
 
+	// The job's daily call, with no signed-in user: a fresh debate, one after another, for every held stock whose newest run did not finish today (same staleness rule as runAll), so a HOLD or SELL
+	// from an earlier day gets re-tested against whatever fresh evidence and news have landed since. Returns how many were run; 0 when the agent is not set up.
+	int redebateStale();
+
 	// The job's 3 hourly call: the agent researches the news of every held stock and saves the fresh headlines as unverified evidence. Returns how many headlines were stored; -1 when the agent is not set up.
 	int researchHeldStocks();
 

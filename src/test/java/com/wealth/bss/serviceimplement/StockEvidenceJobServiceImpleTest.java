@@ -147,7 +147,7 @@ class StockEvidenceJobServiceImpleTest {
 		verify(usage).runJob(eq("stock-evidence"), any());
 		verify(nexusCache).tryLock(eq("wealth:evidence-job:2026-12-01"), eq(Duration.ofHours(20)));
 		assertNotNull(settings.lastRunAt());
-		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0. Redebated: 0.", settings.lastNote());
 	}
 
 	@Test
@@ -159,7 +159,17 @@ class StockEvidenceJobServiceImpleTest {
 		InOrder order = inOrder(evidence, advisor);
 		order.verify(evidence).collectAs(OWNER);
 		order.verify(advisor).evaluatePredictions();
-		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 4.", settings.lastNote());
+		order.verify(advisor).redebateStale();
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 4. Redebated: 0.", settings.lastNote());
+	}
+
+	@Test
+	void theDailyRunAlsoRedebatesStaleRunsAfterJudgingPredictionsAndCountsThem() {
+		when(advisor.redebateStale()).thenReturn(3);
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0. Redebated: 3.", settings.lastNote());
 	}
 
 	@Test
@@ -168,7 +178,16 @@ class StockEvidenceJobServiceImpleTest {
 
 		at("2026-12-01T17:00:00").runDue(KEY);
 
-		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: the step stopped before it finished.", settings.lastNote());
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: the step stopped before it finished. Redebated: 0.", settings.lastNote());
+	}
+
+	@Test
+	void aFailureRedebatingStaleRunsIsNotedButDoesNotLoseThePriorSteps() {
+		doThrow(new IllegalStateException("agent down")).when(advisor).redebateStale();
+
+		at("2026-12-01T17:00:00").runDue(KEY);
+
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0. Redebated: the step stopped before it finished.", settings.lastNote());
 	}
 
 	@Test
@@ -188,7 +207,7 @@ class StockEvidenceJobServiceImpleTest {
 		at("2026-12-01T17:00:00").runDue(KEY);
 
 		verify(evidence, times(2)).progress();
-		assertEquals("Evidence: 1 stock: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0.", settings.lastNote());
+		assertEquals("Evidence: 1 stock: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0. Redebated: 0.", settings.lastNote());
 	}
 
 	@Test

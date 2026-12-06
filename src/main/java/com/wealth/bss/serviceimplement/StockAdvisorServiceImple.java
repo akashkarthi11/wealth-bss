@@ -209,6 +209,28 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		return started;
 	}
 
+	// The job's own call (no signed-in user): the same staleness rule as runAll (a run that finished today is left alone unless it was DATA REQUIRED), but without requireAdmin and run one after
+	// another on the calling thread, like runNewStocks. Closes the gap where a HOLD or SELL from an earlier day would otherwise sit untouched even though fresh evidence and news are collected daily.
+	@Override
+	public int redebateStale() {
+		Optional<String[]> connection = agentConnection();
+		if (connection.isEmpty()) {
+			return 0;
+		}
+		int started = 0;
+		for (WealthAdvisorStockEntity row : advisorDao.findStocks()) {
+			boolean going = row.getRunId() != null && driving.contains(row.getRunId());
+			boolean debatedToday = "completed".equals(row.getStatus()) && row.getRunAt() != null && sameDay(row.getRunAt()) && !"DATA REQUIRED".equals(row.getDecision());
+			String symbol = row.getSymbol();
+			String holder = going || debatedToday ? null : advisorDao.findHolder(symbol, null);
+			if (holder != null && waiting.add(symbol)) {
+				started++;
+				runQueued(holder, symbol, connection.get()[0], connection.get()[1], row);
+			}
+		}
+		return started;
+	}
+
 	@Override
 	public boolean agentReady() {
 		return agentConnection().isPresent();

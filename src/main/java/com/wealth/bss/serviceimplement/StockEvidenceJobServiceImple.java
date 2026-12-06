@@ -206,7 +206,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob.newStocks | " + note);
 	}
 
-	// The steps, in order, on the job's own thread: evidence, news, prediction judging. Prices are not fetched here; the Angel One fetch job already stores them. Each step is on its own.
+	// The steps, in order, on the job's own thread: evidence, news, prediction judging, then a fresh debate for whatever is stale. Prices are not fetched here; the Angel One fetch job already
+	// stores them. Each step is on its own.
 	private void runOnce() {
 		LOGGER.info(WealthServiceConstants.ENTERING + "stockEvidenceJob");
 		String note;
@@ -221,7 +222,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 					result[0] = "Evidence: " + collected + " News: " + newsStep();
 					return !collected.startsWith("Not started");
 				});
-				note = (result[0] == null ? "The run did not finish." : result[0]) + " " + evaluateStep();
+				note = (result[0] == null ? "The run did not finish." : result[0]) + " " + evaluateStep() + " " + redebateStep();
 			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("The stock evidence job stopped (" + e.getClass().getSimpleName() + ")");
@@ -229,6 +230,16 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		}
 		settings.finished(Instant.now(clock), note);
 		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob | " + note);
+	}
+
+	// A HOLD or SELL from an earlier day is re-tested against today's fresh evidence and news, same as pressing Run all by hand; a failure here never stops the steps before it.
+	private String redebateStep() {
+		try {
+			return "Redebated: " + advisor.redebateStale() + ".";
+		} catch (RuntimeException e) {
+			LOGGER.warn("Redebating stale Stock Advisor runs stopped (" + e.getClass().getSimpleName() + ")");
+			return "Redebated: the step stopped before it finished.";
+		}
 	}
 
 	// Today's fresh prices are exactly what a maturing prediction needs; judging them here, on its own, means a failure here never stops the price and evidence steps above.
