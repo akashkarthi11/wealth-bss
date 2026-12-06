@@ -13,6 +13,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthSettingDao;
@@ -49,6 +51,9 @@ public class EnvironmentSettings {
 	private final TaskJobSettings taskJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
 	private final KafkaClusters kafkaClusters;
+	// The standby database switches; absent when there is no standby database (and in the unit tests).
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private DatabaseFailover failover;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
 			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, TaskJobSettings taskJob, DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters) {
@@ -74,6 +79,7 @@ public class EnvironmentSettings {
 			pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
 			pickKafka(find(rows, WealthServiceConstants.SETTING_KAFKA));
 			pickKafkaClusters(find(rows, WealthServiceConstants.SETTING_KAFKA_CLUSTERS));
+			pickSwitches(find(rows, WealthServiceConstants.SETTING_SWITCHES));
 			LOGGER.info("Environment settings picked from wealth_settings");
 			pickJobs(find(rows, WealthServiceConstants.SETTING_JOB_BROKER));
 			pickGmailJobs(find(rows, WealthServiceConstants.SETTING_JOB_GMAIL));
@@ -423,6 +429,52 @@ public class EnvironmentSettings {
 		if (!same) {
 			redis.set(host, port, username, password);
 		}
+	}
+
+	// The switches are on their own: a table that cannot hold the row yet (migration not applied) or a row that is not valid leaves everything switched on.
+	private void pickSwitches(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_SWITCHES, switchesJson(), null, null)));
+				return;
+			}
+			JsonNode saved = JSON.readTree(row.get().getSettingValue());
+			redis.setEnabled(saved.path("redis1").asBoolean(true));
+			if (redis.isSecondConfigured()) {
+				redis.setSecondEnabled(saved.path("redis2").asBoolean(true));
+			}
+			kafka.setEnabled(saved.path("kafka").asBoolean(true));
+			int seconds = saved.path("kafkaRefreshSeconds").asInt(WealthServiceConstants.NEXUS_REFRESH_DEFAULT_SECONDS);
+			if (seconds >= WealthServiceConstants.NEXUS_REFRESH_MIN_SECONDS && seconds <= WealthServiceConstants.NEXUS_REFRESH_MAX_SECONDS) {
+				kafka.setRefreshSeconds(seconds);
+			}
+			if (failover != null) {
+				failover.setStandbyActive(saved.path("standby1").asBoolean(true));
+				failover.setSecondActive(saved.path("standby2").asBoolean(true));
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The switches could not be picked from wealth_settings; everything stays switched on: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// Called after an admin changes a switch. A failed save (migration 0112 not applied) is logged and never undoes the switch itself.
+	public void saveSwitches() {
+		try {
+			dao.upsert(entity(WealthServiceConstants.SETTING_SWITCHES, switchesJson(), null, null));
+		} catch (RuntimeException e) {
+			LOGGER.warn("The switches could not be saved to wealth_settings; they are forgotten on a restart: " + e.getClass().getSimpleName());
+		}
+	}
+
+	private String switchesJson() {
+		ObjectNode node = JSON.createObjectNode();
+		node.put("redis1", redis.isFirstOn());
+		node.put("redis2", !redis.isSecondConfigured() || redis.isSecondOn());
+		node.put("kafka", kafka.isEnabled());
+		node.put("kafkaRefreshSeconds", kafka.refreshSeconds());
+		node.put("standby1", failover == null || failover.isStandbyActive());
+		node.put("standby2", failover == null || failover.isSecondActive());
+		return node.toString();
 	}
 
 	private void pickKafka(Optional<WealthSettingEntity> row) {

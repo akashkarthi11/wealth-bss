@@ -932,4 +932,13 @@ class EnvironmentServiceImpleTest {
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.kafkaPurposeSet(new com.wealth.common.model.dto.admin.KafkaPurposeRequestDto())));
 		verify(settings, never()).saveKafkaClusters();
 	}
+
+	@Test
+	void everySwitchAnAdminChangesIsSavedSoARestartKeepsIt() {
+		service.redisActive(active(false));
+		service.kafkaActive(active(false));
+		service.kafkaRefreshTime(refreshTime(30));
+
+		verify(settings, org.mockito.Mockito.times(3)).saveSwitches();
+	}
 }

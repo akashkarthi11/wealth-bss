@@ -2,8 +2,11 @@ package com.wealth.bss.serviceimplement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -14,13 +17,18 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.common.model.dao.IfWealthJobQueueDao;
 import com.wealth.bss.common.model.entity.WealthJobQueueEntity;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.claudework.ClaudeWorkAddRequestDto;
 import com.wealth.common.model.dto.claudework.ClaudeWorkResultDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 class ClaudeWorkServiceTest {
 
@@ -35,6 +43,11 @@ class ClaudeWorkServiceTest {
 		dao = mock(IfWealthJobQueueDao.class);
 		context = mock(IfRequestContextService.class);
 		service = new ClaudeWorkServiceImple(dao, context, Clock.fixed(NOW, ZoneId.of("Asia/Kolkata")));
+	}
+
+	@AfterEach
+	void tearDown() {
+		RequestHeaderUtil.clear();
 	}
 
 	private static WealthJobQueueEntity row(String id, String status, String worker, Instant startedAt, boolean stalled) {
@@ -113,5 +126,46 @@ class ClaudeWorkServiceTest {
 		assertEquals(2001, item.getResult().length());
 		assertTrue(item.getResult().endsWith("…"));
 		assertEquals("2026-12-06T07:00:00Z", item.getFinishedAt());
+	}
+
+	private static ClaudeWorkAddRequestDto request(String instruction) {
+		ClaudeWorkAddRequestDto request = new ClaudeWorkAddRequestDto();
+		request.setInstruction(instruction);
+		return request;
+	}
+
+	@Test
+	void addingWorkChecksTheMenuTrimsTheTextAndReturnsTheNewItem() {
+		RequestHeaderUtil.setUserId("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c");
+		when(dao.countByHandler("claude_agent")).thenReturn(Map.of("pending", 1));
+		when(dao.insertClaudeWork("claude_agent", "Count the failed imports", "2a7014a8-9cf0-4d39-bed2-c83a83eddf0c")).thenReturn("new-id");
+		when(dao.findById("new-id")).thenReturn(row("new-id", "pending", null, null, false));
+
+		ClaudeWorkResultDto.Item item = service.add(request("  Count the failed imports \n"));
+
+		verify(context).requireMenu("settings-claude-work");
+		assertEquals("new-id", item.getId());
+		assertEquals("pending", item.getStatus());
+	}
+
+	@Test
+	void anEmptyOrTooLongInstructionIsRefusedWithoutWriting() {
+		for (ClaudeWorkAddRequestDto bad : new ClaudeWorkAddRequestDto[] { null, request(null), request("   "), request("x".repeat(1001)) }) {
+			assertEquals(BaseError.CLAUDE_WORK_INVALID, assertThrows(KarthiException.class, () -> service.add(bad)).getMessage());
+		}
+		verify(dao, never()).insertClaudeWork(any(), any(), any());
+	}
+
+	@Test
+	void theTwentiethOpenItemIsTheLastOneAccepted() {
+		RequestHeaderUtil.setUserId("2a7014a8-9cf0-4d39-bed2-c83a83eddf0c");
+		when(dao.insertClaudeWork(any(), any(), any())).thenReturn("new-id");
+		when(dao.findById("new-id")).thenReturn(row("new-id", "pending", null, null, false));
+
+		when(dao.countByHandler("claude_agent")).thenReturn(Map.of("pending", 12, "running", 4, "stalled", 3));
+		service.add(request("x".repeat(1000)));
+
+		when(dao.countByHandler("claude_agent")).thenReturn(Map.of("pending", 12, "running", 4, "stalled", 4));
+		assertEquals(BaseError.CLAUDE_WORK_QUEUE_FULL, assertThrows(KarthiException.class, () -> service.add(request("one more"))).getMessage());
 	}
 }

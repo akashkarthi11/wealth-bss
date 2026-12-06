@@ -140,6 +140,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		} else {
 			redis.setEnabled(on);
 		}
+		settings.saveSwitches();
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return redisInfo();
 	}
@@ -150,6 +151,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		kafka.setEnabled(switchValue(request));
+		settings.saveSwitches();
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return kafkaInfo();
 	}
@@ -164,6 +166,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			throw new KarthiException(BaseError.REFRESH_TIME_INVALID);
 		}
 		kafka.setRefreshSeconds(seconds);
+		settings.saveSwitches();
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return kafkaInfo();
 	}
@@ -768,6 +771,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		} else {
 			failover.setStandbyActive(on);
 		}
+		settings.saveSwitches();
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return postgresStandbyGet();
 	}

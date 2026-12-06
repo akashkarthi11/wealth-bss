@@ -24,9 +24,9 @@ public class KafkaEndpoint {
 	private volatile String overrideServers;
 	private volatile String overrideUsername;
 	private volatile String overridePassword;
-	// The Active / Inactive switch. Inactive: the BSS does not connect to Kafka. Kept in memory; a restart turns it on.
+	// The Active / Inactive switch. Inactive: the BSS does not connect to Kafka. Saved in wealth_settings (env_switches).
 	private volatile boolean enabled = true;
-	// After this many seconds a cached read is stale and is refreshed (the nexus, rules 10). Kept in memory; a restart returns to the default.
+	// After this many seconds a cached read is stale and is refreshed (the nexus, rules 10). Saved in wealth_settings (env_switches).
 	private volatile int refreshSeconds = WealthServiceConstants.NEXUS_REFRESH_DEFAULT_SECONDS;
 
 	public KafkaEndpoint(@Value("${KAFKA_BOOTSTRAP_SERVERS:}") String bootstrapServers) {

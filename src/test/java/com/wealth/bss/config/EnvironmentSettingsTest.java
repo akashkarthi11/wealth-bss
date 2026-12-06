@@ -439,4 +439,71 @@ class EnvironmentSettingsTest {
 		third.pickAtBoot();
 		assertTrue(untouched.list().isEmpty());
 	}
+
+	private DatabaseFailover withFailover() throws Exception {
+		DatabaseFailover failover = mock(DatabaseFailover.class);
+		java.lang.reflect.Field field = EnvironmentSettings.class.getDeclaredField("failover");
+		field.setAccessible(true);
+		field.set(settings, failover);
+		return failover;
+	}
+
+	@Test
+	void atBootTheSavedSwitchesAreAppliedSoARestartDoesNotForgetThem() throws Exception {
+		DatabaseFailover failover = withFailover();
+		when(redis.isSecondConfigured()).thenReturn(true);
+		when(dao.findAll()).thenReturn(List.of(row("env_switches", "{\"redis1\":false,\"redis2\":true,\"kafka\":false,\"kafkaRefreshSeconds\":30,\"standby1\":true,\"standby2\":false}", null, null)));
+
+		settings.pickAtBoot();
+
+		verify(redis).setEnabled(false);
+		verify(redis).setSecondEnabled(true);
+		verify(kafka).setEnabled(false);
+		verify(kafka).setRefreshSeconds(30);
+		verify(failover).setStandbyActive(true);
+		verify(failover).setSecondActive(false);
+	}
+
+	@Test
+	void atBootAMissingSwitchesRowIsCreatedAllOnAndARefreshTimeOutOfRangeIsIgnored() throws Exception {
+		when(redis.isFirstOn()).thenReturn(true);
+		when(kafka.isEnabled()).thenReturn(true);
+		when(kafka.refreshSeconds()).thenReturn(10);
+		when(dao.findAll()).thenReturn(List.of());
+
+		settings.pickAtBoot();
+
+		verify(dao).insertIfMissing(argThat(e -> "env_switches".equals(e.getSettingKey()) && e.getSettingValue().contains("\"redis1\":true") && e.getSettingValue().contains("\"kafka\":true")));
+
+		when(dao.findAll()).thenReturn(List.of(row("env_switches", "{\"kafkaRefreshSeconds\":999}", null, null)));
+		settings.pickAtBoot();
+		verify(kafka, never()).setRefreshSeconds(anyInt());
+	}
+
+	@Test
+	void changingASwitchSavesAllTheSwitchesAsOneJsonRow() throws Exception {
+		DatabaseFailover failover = withFailover();
+		when(redis.isFirstOn()).thenReturn(false);
+		when(redis.isSecondConfigured()).thenReturn(false);
+		when(kafka.isEnabled()).thenReturn(true);
+		when(kafka.refreshSeconds()).thenReturn(20);
+		when(failover.isStandbyActive()).thenReturn(true);
+		when(failover.isSecondActive()).thenReturn(false);
+
+		settings.saveSwitches();
+
+		verify(dao).upsert(argThat(e -> "env_switches".equals(e.getSettingKey()) && e.getSettingValue().equals(
+				"{\"redis1\":false,\"redis2\":true,\"kafka\":true,\"kafkaRefreshSeconds\":20,\"standby1\":true,\"standby2\":false}")));
+	}
+
+	@Test
+	void beforeTheMigrationASwitchCannotBeSavedButTheSwitchStillWorksAndBootStillLoads() {
+		when(dao.upsert(any())).thenThrow(new IllegalStateException("violates check constraint"));
+		settings.saveSwitches();
+
+		doThrow(new IllegalStateException("violates check constraint")).when(dao).insertIfMissing(argThat(e -> "env_switches".equals(e.getSettingKey())));
+		when(dao.findAll()).thenReturn(List.of(row("kafka", "b1:9092", null, null)));
+		settings.pickAtBoot();
+		verify(kafka).set("b1:9092", null, null);
+	}
 }

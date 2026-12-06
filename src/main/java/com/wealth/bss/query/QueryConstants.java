@@ -605,7 +605,13 @@ public final class QueryConstants {
 	public static final String FIND_JOB_QUEUE_BY_HANDLER = "SELECT " + JOB_QUEUE_COLUMNS + " FROM WEALTH_JOB_QUEUE Q WHERE Q.HANDLER_KEY = ? "
 			+ "ORDER BY CASE WHEN Q.STATUS = 'running' THEN 0 WHEN Q.STATUS = 'pending' THEN 1 ELSE 2 END, Q.CREATED_AT DESC LIMIT ?";
 
-	public static final String COUNT_JOB_QUEUE_BY_HANDLER = "SELECT COUNT(*) FILTER (WHERE STATUS = 'pending') AS PENDING, "
+	public static final String FIND_JOB_QUEUE_BY_ID = "SELECT " + JOB_QUEUE_COLUMNS + " FROM WEALTH_JOB_QUEUE Q WHERE Q.ID = CAST(? AS UUID)";
+
+	// A new Claude item: the asker's email goes in the payload (admin when the user is not found).
+	public static final String INSERT_JOB_QUEUE_CLAUDE = "INSERT INTO WEALTH_JOB_QUEUE (HANDLER_KEY, TASK, PAYLOAD, PRIORITY, MIN_BUDGET_MS, MAX_ATTEMPTS) VALUES (?, 'run', "
+			+ "JSONB_BUILD_OBJECT('instruction', CAST(? AS TEXT), 'requested_by', COALESCE((SELECT U.EMAIL FROM WEALTH_USERS U WHERE U.ID = CAST(? AS UUID)), 'admin')), ?, ?, 2) RETURNING CAST(ID AS TEXT)";
+
+	public static final String COUNT_JOB_QUEUE_BY_HANDLER ="SELECT COUNT(*) FILTER (WHERE STATUS = 'pending') AS PENDING, "
 			+ "COUNT(*) FILTER (WHERE STATUS = 'running' AND (LOCKED_UNTIL IS NULL OR LOCKED_UNTIL >= NOW())) AS RUNNING, "
 			+ "COUNT(*) FILTER (WHERE STATUS = 'running' AND LOCKED_UNTIL < NOW()) AS STALLED, "
 			+ "COUNT(*) FILTER (WHERE STATUS = 'done') AS DONE, COUNT(*) FILTER (WHERE STATUS = 'failed') AS FAILED, "

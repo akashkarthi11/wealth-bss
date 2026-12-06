@@ -16,8 +16,12 @@ import com.wealth.bss.common.model.entity.WealthJobQueueEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfClaudeWorkService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.claudework.ClaudeWorkAddRequestDto;
 import com.wealth.common.model.dto.claudework.ClaudeWorkResultDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 @Service
 public class ClaudeWorkServiceImple implements IfClaudeWorkService {
@@ -25,6 +29,7 @@ public class ClaudeWorkServiceImple implements IfClaudeWorkService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(ClaudeWorkServiceImple.class);
 	private static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
 	private static final String UNNAMED_AGENT = "agent";
+	private static final String NO_USER = "00000000-0000-0000-0000-000000000000";
 
 	private final IfWealthJobQueueDao jobQueueDao;
 	private final IfRequestContextService requestContextService;
@@ -65,6 +70,24 @@ public class ClaudeWorkServiceImple implements IfClaudeWorkService {
 		result.setAgents(agents);
 		result.setAgentsWorking((int) agents.stream().map(ClaudeWorkResultDto.Agent::getName).distinct().count());
 		return result;
+	}
+
+	@Override
+	public ClaudeWorkResultDto.Item add(ClaudeWorkAddRequestDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CLAUDE_WORK);
+		String instruction = request == null || request.getInstruction() == null ? "" : request.getInstruction().trim();
+		if (instruction.isEmpty() || instruction.length() > WealthServiceConstants.CLAUDE_WORK_INSTRUCTION_MAX) {
+			throw new KarthiException(BaseError.CLAUDE_WORK_INVALID);
+		}
+		Map<String, Integer> counts = jobQueueDao.countByHandler(WealthServiceConstants.CLAUDE_AGENT_HANDLER);
+		int open = counts.getOrDefault("pending", 0) + counts.getOrDefault("running", 0) + counts.getOrDefault("stalled", 0);
+		if (open >= WealthServiceConstants.CLAUDE_WORK_OPEN_MAX) {
+			throw new KarthiException(BaseError.CLAUDE_WORK_QUEUE_FULL);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		LOGGER.info(WealthServiceConstants.ENTERING + "claude work add");
+		String id = jobQueueDao.insertClaudeWork(WealthServiceConstants.CLAUDE_AGENT_HANDLER, instruction, userId == null || userId.isBlank() ? NO_USER : userId);
+		return item(jobQueueDao.findById(id));
 	}
 
 	private ClaudeWorkResultDto.Item item(WealthJobQueueEntity row) {

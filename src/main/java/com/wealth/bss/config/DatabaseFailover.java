@@ -158,7 +158,7 @@ public class DatabaseFailover {
 		return usable1() || usable2();
 	}
 
-	// Admin switch (kept in memory; a restart turns both on). Off serves every query from the standby, read-only.
+	// Admin switch (the two standby switches are saved in wealth_settings, env_switches; this one is not: when it is off the table cannot be read). Off serves every query from the standby, read-only.
 	public synchronized boolean setPrimaryActive(boolean on) {
 		if (on) {
 			if (!postgres.isPrimaryUp()) {

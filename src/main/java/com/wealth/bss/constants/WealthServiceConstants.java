@@ -140,6 +140,8 @@ public final class WealthServiceConstants {
 	public static final String SETTING_REDIS = "redis";
 	public static final String SETTING_KAFKA = "kafka";
 	public static final String SETTING_KAFKA_CLUSTERS = "kafka_clusters";
+	// One JSON row: the Active / Inactive switches (Redis, Kafka, the two standby databases) and the Kafka data refresh time, so a restart keeps them.
+	public static final String SETTING_SWITCHES = "env_switches";
 	public static final String SETTING_UI_TO_BFF = "ui_to_bff";
 	public static final String SETTING_BFF_TO_BSS = "bff_to_bss";
 	// Sign-up access code: saved = the admin's code, closed = no one can sign up, deployed = the WEALTH_ACCESS_KEY of the server.
@@ -360,6 +362,13 @@ public final class WealthServiceConstants {
 	public static final String CLAUDE_AGENT_HANDLER = "claude_agent";
 	public static final int CLAUDE_WORK_LIMIT = 100;
 	public static final int CLAUDE_WORK_TEXT_MAX = 2000;
+	public static final String CLAUDE_WORK_ADD = CLAUDE_WORK_BASE + "/add";
+	public static final int CLAUDE_WORK_INSTRUCTION_MAX = 1000;
+	// Most items waiting or running at once; a new one is refused above this.
+	public static final int CLAUDE_WORK_OPEN_MAX = 20;
+	// Far above any time budget the app's own worker has, so that worker (claimNext) never takes a Claude item.
+	public static final int CLAUDE_WORK_BUDGET_MS = 2000000000;
+	public static final int CLAUDE_WORK_PRIORITY = 90;
 	public static final String SMS_SENDER_PATTERN = "^[A-Z0-9-]{2,20}$";
 	public static final String SMS_SENDER_APPROVED = "approved";
 	public static final String SMS_SENDER_PENDING = "pending";

@@ -15,7 +15,7 @@ import com.wealth.common.logger.KarthiLogger;
 
 // The Redis host, port, user and password the BSS uses. An admin can point the first Redis elsewhere or change its sign-in; the database and TLS setting
 // stay as deployed. An optional second Redis can stand in for it: each has its own Active / Inactive switch and the first one that is active is used.
-// The password is never returned or logged. Kept in memory, so a restart returns to the deployed settings.
+// The password is never returned or logged. The address is kept in memory (a restart returns to the deployed one); the switches are saved in wealth_settings.
 @Component
 public class RedisEndpoint {
 
@@ -37,7 +37,7 @@ public class RedisEndpoint {
 	private final int port2;
 	private final String username2;
 	private final RedisPassword password2;
-	// The Active / Inactive switches. With both inactive nothing reads or writes Redis (cache, login limits, the sync lock). Kept in memory; a restart turns them on.
+	// The Active / Inactive switches. With both inactive nothing reads or writes Redis (cache, login limits, the sync lock). Saved in wealth_settings (env_switches).
 	private volatile boolean firstOn = true;
 	private volatile boolean secondOn = true;
 	// Which Redis the live connection points at now: 1, 2 or 0 (neither).
