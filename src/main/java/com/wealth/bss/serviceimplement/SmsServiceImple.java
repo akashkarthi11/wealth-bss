@@ -39,6 +39,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBankImportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.bss.serviceinterface.IfSmsReminderService;
 import com.wealth.bss.serviceinterface.IfSmsService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -85,11 +86,18 @@ public class SmsServiceImple implements IfSmsService {
 	// Set by Spring after construction (absent in the unit tests): the SMS reminder queue and the people the day is given back to.
 	private IfWealthSmsOutboxDao outboxDao;
 	private IfWealthPeopleDao peopleDao;
+	private IfSmsReminderService reminders;
 
 	@Autowired(required = false)
 	public void setReminders(IfWealthSmsOutboxDao outboxDao, IfWealthPeopleDao peopleDao) {
 		this.outboxDao = outboxDao;
 		this.peopleDao = peopleDao;
+	}
+
+	// Set by Spring after construction (absent in the unit tests): settles held-back reminders whose day has come before the phone is handed its messages.
+	@Autowired(required = false)
+	public void setScheduler(IfSmsReminderService reminders) {
+		this.reminders = reminders;
 	}
 
 	@Autowired
@@ -231,6 +239,9 @@ public class SmsServiceImple implements IfSmsService {
 		SmsOutboxResultDto result = new SmsOutboxResultDto();
 		if (outboxDao == null || request.getStatus() == null || !Boolean.TRUE.equals(request.getStatus().getCanSend())) {
 			return result;
+		}
+		if (reminders != null) {
+			reminders.activateDue(device.getUserId());
 		}
 		giveBack(device.getUserId(), outboxDao.reapStale(device.getUserId(), java.sql.Timestamp.from(clock.instant().minus(java.time.Duration.ofMinutes(WealthServiceConstants.SMS_OUTBOX_STALE_MINUTES)))));
 		for (WealthSmsOutboxEntity row : outboxDao.take(device.getUserId(), device.getId(), WealthServiceConstants.SMS_OUTBOX_BATCH)) {

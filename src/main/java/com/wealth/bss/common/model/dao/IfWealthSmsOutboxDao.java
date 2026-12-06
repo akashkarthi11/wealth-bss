@@ -7,8 +7,8 @@ import com.wealth.bss.common.model.entity.WealthSmsOutboxEntity;
 
 public interface IfWealthSmsOutboxDao {
 
-	// Queues a message; returns its id.
-	String insert(String userId, String personId, String toNumber, String body, String kind, Timestamp prevRemindedAt);
+	// Queues a message; returns its id. A sendOn date holds it back: the phone is not given it until it has been readied on that day.
+	String insert(String userId, String personId, String toNumber, String body, String kind, Timestamp prevRemindedAt, java.sql.Date sendOn);
 
 	// How many messages the user queued since dayStart that are still waiting, being sent or sent (cancelled and failed do not count).
 	int countSince(String userId, Timestamp dayStart);
@@ -18,6 +18,18 @@ public interface IfWealthSmsOutboxDao {
 
 	// Notes whether the phone app can send SMS (null leaves it unknown).
 	void setCanSend(String deviceId, Boolean canSend);
+
+	// Queued or taken messages of one person.
+	int countWaiting(String userId, String personId);
+
+	// Held-back messages whose day has come (id and personId only), locked for the caller's transaction; messages another transaction is handling are skipped.
+	List<WealthSmsOutboxEntity> findDue(String userId, java.sql.Date today);
+
+	// Releases a due message to the phone with its final number and text (and the person's previous reminder time for giving the day back). False when it was already handled.
+	boolean ready(String userId, String id, String toNumber, String body, Timestamp prevRemindedAt);
+
+	// Cancels a due message that should not go out, saying why. False when it was already handled.
+	boolean drop(String userId, String id, String reason);
 
 	// Hands up to limit queued messages to the phone, oldest first; two phones never get the same message.
 	List<WealthSmsOutboxEntity> take(String userId, String deviceId, int limit);

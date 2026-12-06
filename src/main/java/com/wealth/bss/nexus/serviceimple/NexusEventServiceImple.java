@@ -45,6 +45,8 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	};
 	private volatile Consumer<String> gmailHandler = payload -> {
 	};
+	private volatile Consumer<String> brokerHandler = payload -> {
+	};
 	private volatile Thread thread;
 	private volatile boolean running;
 	private volatile long connectedAt;
@@ -52,6 +54,9 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	private String producerServers = "";
 	private boolean complained;
 	private int failures;
+	// Sends that failed in a row; at the limit publish answers false until breakerOpenUntil.
+	private volatile int sendFailures;
+	private volatile long breakerOpenUntil;
 
 	// The sync worker copy never joins the Kafka group, so cache refreshes meant for the API copy are not taken by it.
 	private boolean listens = true;
@@ -94,6 +99,16 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	}
 
 	@Override
+	public void onBrokerSync(Consumer<String> handler) {
+		this.brokerHandler = handler;
+	}
+
+	@Override
+	public boolean publishBrokerSync(String userId, String payload) {
+		return publish(userId, payload, WealthServiceConstants.KAFKA_EVENT_BROKER_SYNC);
+	}
+
+	@Override
 	public boolean publishRefresh(String cacheKey, String payload) {
 		return publish(cacheKey, payload, WealthServiceConstants.KAFKA_EVENT_CACHE_REFRESH);
 	}
@@ -104,7 +119,7 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	}
 
 	private boolean publish(String key, String payload, String eventType) {
-		if (!usable() || clock.getAsLong() - connectedAt > WealthServiceConstants.KAFKA_CONSUMER_ALIVE_MILLIS) {
+		if (!usable() || clock.getAsLong() - connectedAt > WealthServiceConstants.KAFKA_CONSUMER_ALIVE_MILLIS || clock.getAsLong() < breakerOpenUntil) {
 			return false;
 		}
 		try {
@@ -112,11 +127,16 @@ public class NexusEventServiceImple implements IfNexusEventService {
 			ProducerRecord<String, String> record = new ProducerRecord<>(WealthServiceConstants.KAFKA_TOPIC_MONEY, key, payload);
 			record.headers().add(WealthServiceConstants.KAFKA_HEADER_EVENT, eventType.getBytes(StandardCharsets.UTF_8));
 			sender.send(record).get(WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+			sendFailures = 0;
 			return true;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return false;
 		} catch (Exception e) {
+			if (++sendFailures >= WealthServiceConstants.KAFKA_BREAKER_FAILURES) {
+				breakerOpenUntil = clock.getAsLong() + WealthServiceConstants.KAFKA_BREAKER_PAUSE_MILLIS;
+				sendFailures = 0;
+			}
 			LOGGER.warn("Kafka did not take the " + eventType + " request (" + e.getClass().getSimpleName() + "); the BSS does the work itself");
 			return false;
 		}
@@ -206,7 +226,8 @@ public class NexusEventServiceImple implements IfNexusEventService {
 			return;
 		}
 		String event = new String(header.value(), StandardCharsets.UTF_8);
-		Consumer<String> target = WealthServiceConstants.KAFKA_EVENT_CACHE_REFRESH.equals(event) ? handler : WealthServiceConstants.KAFKA_EVENT_GMAIL_SYNC.equals(event) ? gmailHandler : null;
+		Consumer<String> target = WealthServiceConstants.KAFKA_EVENT_CACHE_REFRESH.equals(event) ? handler : WealthServiceConstants.KAFKA_EVENT_GMAIL_SYNC.equals(event) ? gmailHandler
+				: WealthServiceConstants.KAFKA_EVENT_BROKER_SYNC.equals(event) ? brokerHandler : null;
 		if (target == null) {
 			return;
 		}
@@ -226,6 +247,9 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		props.put("auto.offset.reset", "latest");
 		props.put("max.poll.records", 10);
 		props.put("allow.auto.create.topics", false);
+		props.put("reconnect.backoff.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MS);
+		props.put("reconnect.backoff.max.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MAX_MS);
+		props.put("max.poll.interval.ms", WealthServiceConstants.KAFKA_MAX_POLL_INTERVAL_MS);
 		props.put("request.timeout.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS);
 		props.put("default.api.timeout.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS);
 		return props;
@@ -243,6 +267,8 @@ public class NexusEventServiceImple implements IfNexusEventService {
 			props.put("request.timeout.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS);
 			props.put("delivery.timeout.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS + 2000);
 			props.put("acks", "1");
+			props.put("reconnect.backoff.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MS);
+			props.put("reconnect.backoff.max.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MAX_MS);
 			producer = producerFactory.apply(props);
 			producerServers = servers;
 		}

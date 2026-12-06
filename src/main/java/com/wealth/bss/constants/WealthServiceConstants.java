@@ -293,6 +293,8 @@ public final class WealthServiceConstants {
 	public static final int SMS_OUTBOX_PER_DAY = 20;
 	public static final int SMS_OUTBOX_BATCH = 5;
 	public static final int SMS_OUTBOX_BODY_MAX = 300;
+	public static final int SMS_SCHEDULE_MAX_DAYS = 60;
+	public static final int SMS_SCHEDULE_FROM_HOUR = 9;
 	public static final int SMS_OUTBOX_ERROR_MAX = 200;
 	public static final int SMS_PHONE_FRESH_MINUTES = 30;
 	public static final int SMS_OUTBOX_STALE_MINUTES = 15;
@@ -688,6 +690,12 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_BROKER_SYNC_DUE = "/sync-due";
 	// The BFF calls the tick once a minute; the lock only stops a second instance running the same tick.
 	public static final int BROKER_TICK_LOCK_SECONDS = 50;
+	// One user fetch handed to Kafka: claimed in Redis so the next tick does not send it again; a failing user waits 1, 2, 4 then 8 minutes before the next try.
+	public static final String BROKER_USER_CLAIM = "wealth:broker-fetch:user:";
+	public static final String BROKER_USER_FAILS = "wealth:broker-fetch:fails:";
+	public static final int BROKER_USER_CLAIM_SECONDS = 90;
+	public static final int BROKER_USER_BACKOFF_MAX_MINUTES = 8;
+	public static final int BROKER_WORKERS = 3;
 	// Fetch window, IST on weekdays: 09:15 to 15:30 (market hours).
 	public static final int BROKER_WINDOW_OPEN_MINUTE = 9 * 60 + 15;
 	public static final int BROKER_WINDOW_CLOSE_MINUTE = 15 * 60 + 30;
@@ -731,6 +739,7 @@ public final class WealthServiceConstants {
 	public static final String KAFKA_HEADER_EVENT = "eventType";
 	public static final String KAFKA_EVENT_CACHE_REFRESH = "cache.refresh";
 	public static final String KAFKA_EVENT_GMAIL_SYNC = "gmail.sync";
+	public static final String KAFKA_EVENT_BROKER_SYNC = "broker.sync";
 	public static final String KAFKA_GROUP_NEXUS = "wealth-nexus";
 	public static final int KAFKA_SEND_TIMEOUT_MS = 3000;
 	public static final long KAFKA_POLL_MILLIS = 1000;
@@ -738,6 +747,13 @@ public final class WealthServiceConstants {
 	// The pause after a failed connect doubles this many times (10 s, 20 s, 40 s) and then stays.
 	public static final int KAFKA_RETRY_DOUBLINGS = 2;
 	public static final long KAFKA_CONSUMER_ALIVE_MILLIS = 15_000;
+	// The client waits 1 s, then up to 30 s, between reconnects to an unreachable broker (the default 50 ms floods the log); a poll may take up to 5 minutes.
+	public static final int KAFKA_RECONNECT_BACKOFF_MS = 1000;
+	public static final int KAFKA_RECONNECT_BACKOFF_MAX_MS = 30_000;
+	public static final int KAFKA_MAX_POLL_INTERVAL_MS = 300_000;
+	// After this many sends in a row fail, publish says false at once for the pause (no 3 s wait on a request thread).
+	public static final int KAFKA_BREAKER_FAILURES = 2;
+	public static final long KAFKA_BREAKER_PAUSE_MILLIS = 30_000;
 	public static final String INSTRUMENT_CLASS_INDIAN_EQUITY = "indian_equity";
 	public static final String INSTRUMENT_UNIT_SHARE = "share";
 

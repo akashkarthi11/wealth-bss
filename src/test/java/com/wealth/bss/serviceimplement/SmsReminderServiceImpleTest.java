@@ -105,7 +105,7 @@ class SmsReminderServiceImpleTest {
 		list(person("1500.5", "+919812345678"));
 		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(true);
 		when(peopleDao.setShareToken(eq(USER), eq(P1), anyString())).thenReturn(true);
-		when(outbox.insert(eq(USER), eq(P1), eq("+919812345678"), anyString(), eq("reminder"), any())).thenReturn(MSG);
+		when(outbox.insert(eq(USER), eq(P1), eq("+919812345678"), anyString(), eq("reminder"), any(), any())).thenReturn(MSG);
 
 		ReminderSendResultDto result = service.queue(ask(P1));
 
@@ -113,7 +113,7 @@ class SmsReminderServiceImpleTest {
 		assertEquals("queued", result.getOutcomes().get(0).getStatus());
 		assertEquals(MSG, result.getOutcomes().get(0).getId());
 		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
-		verify(outbox).insert(eq(USER), eq(P1), eq("+919812345678"), body.capture(), eq("reminder"), any());
+		verify(outbox).insert(eq(USER), eq(P1), eq("+919812345678"), body.capture(), eq("reminder"), any(), any());
 		assertTrue(body.getValue().matches("^Karthi: Rs\\.1,500\\.50 is pending with me\\. Details and pay: https://wealth\\.example\\.com/l/[A-Za-z0-9_-]{32}$"));
 		assertTrue(body.getValue().length() <= 160);
 		ArgumentCaptor<String> hash = ArgumentCaptor.forClass(String.class);
@@ -140,7 +140,7 @@ class SmsReminderServiceImpleTest {
 		list(person("10", " "));
 		assertEquals("no_mobile", service.queue(ask(P1)).getOutcomes().get(0).getStatus());
 		verify(peopleDao, never()).claimReminder(any(), any(), any());
-		verify(outbox, never()).insert(any(), any(), any(), any(), any(), any());
+		verify(outbox, never()).insert(any(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -170,7 +170,7 @@ class SmsReminderServiceImpleTest {
 		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(false);
 
 		assertEquals("already_today", service.queue(ask(P1)).getOutcomes().get(0).getStatus());
-		verify(outbox, never()).insert(any(), any(), any(), any(), any(), any());
+		verify(outbox, never()).insert(any(), any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -180,7 +180,7 @@ class SmsReminderServiceImpleTest {
 		arun.setLastRemindedAt(before);
 		list(arun);
 		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(true);
-		when(outbox.insert(any(), any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("db"));
+		when(outbox.insert(any(), any(), any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("db"));
 
 		assertThrows(IllegalStateException.class, () -> service.queue(ask(P1)));
 		verify(peopleDao).releaseReminder(USER, P1, before);
@@ -216,7 +216,7 @@ class SmsReminderServiceImpleTest {
 
 	@Test
 	void theTestMessageGoesToTheOwnersOwnMobileAndNeverClaimsAPerson() {
-		when(outbox.insert(eq(USER), eq(null), eq("+919876543210"), anyString(), eq("test"), eq(null))).thenReturn(MSG);
+		when(outbox.insert(eq(USER), eq(null), eq("+919876543210"), anyString(), eq("test"), eq(null), eq(null))).thenReturn(MSG);
 
 		ReminderSendResultDto result = service.queueTest();
 
@@ -237,5 +237,141 @@ class SmsReminderServiceImpleTest {
 		ReminderSendResultDto result = service.queueTest();
 		assertFalse(result.getQueued() > 0);
 		assertEquals("phone_offline", result.getOutcomes().get(0).getStatus());
+	}
+
+	private static ReminderSendRequestDto askOn(String id, String day) {
+		ReminderSendRequestDto request = ask(id);
+		request.setSendOn(day);
+		return request;
+	}
+
+	@Test
+	void aChosenDayHoldsTheReminderBackWithoutTakingTheDayAndEvenWithThePhoneOff() {
+		list(person("1500.5", "+919812345678"));
+		when(outbox.countSendingPhones(eq(USER), any())).thenReturn(0);
+		when(outbox.insert(eq(USER), eq(P1), eq("+919812345678"), eq("Scheduled reminder"), eq("reminder"), eq(null), eq(java.sql.Date.valueOf("2026-12-10")))).thenReturn(MSG);
+
+		ReminderSendResultDto result = service.queue(askOn(P1, "2026-12-10"));
+
+		assertEquals(1, result.getQueued());
+		assertEquals("queued", result.getOutcomes().get(0).getStatus());
+		verify(peopleDao, never()).claimReminder(any(), any(), any());
+		verify(nexus).evict("people", USER);
+	}
+
+	@Test
+	void aSecondHeldReminderForTheSamePersonIsRefused() {
+		list(person("1500.5", "+919812345678"));
+		when(outbox.countWaiting(USER, P1)).thenReturn(1);
+
+		ReminderSendResultDto result = service.queue(askOn(P1, "2026-12-10"));
+
+		assertEquals("already_queued", result.getOutcomes().get(0).getStatus());
+		verify(outbox, never()).insert(any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aPastDayABadDayOrOneBeyondSixtyDaysIsInvalid() {
+		list(person("1500.5", "+919812345678"));
+		assertThrows(KarthiException.class, () -> service.queue(askOn(P1, "2026-12-05")));
+		assertThrows(KarthiException.class, () -> service.queue(askOn(P1, "2027-02-05")));
+		assertThrows(KarthiException.class, () -> service.queue(askOn(P1, "next week")));
+	}
+
+	@Test
+	void todayMeansNowAndTakesTheDay() {
+		list(person("1500.5", "+919812345678"));
+		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(true);
+		when(outbox.insert(eq(USER), eq(P1), eq("+919812345678"), anyString(), eq("reminder"), any(), eq(null))).thenReturn(MSG);
+
+		ReminderSendResultDto result = service.queue(askOn(P1, "2026-12-06"));
+
+		assertEquals(1, result.getQueued());
+		verify(peopleDao).claimReminder(USER, P1, DAY_START);
+	}
+
+	private WealthSmsOutboxEntity held(String id) {
+		WealthSmsOutboxEntity row = new WealthSmsOutboxEntity();
+		row.setId(id);
+		row.setPersonId(P1);
+		return row;
+	}
+
+	private void overviewOf(PersonDto one) {
+		PeopleOverviewDto overview = new PeopleOverviewDto();
+		overview.getPeople().add(one);
+		when(people.overviewOf(USER)).thenReturn(overview);
+	}
+
+	@Test
+	void aDueReminderIsReleasedWithItsFinalTextAndTakesThePersonsDay() {
+		overviewOf(person("1500.5", "+919812345678"));
+		when(outbox.findDue(eq(USER), any())).thenReturn(List.of(held(MSG)));
+		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(true);
+		when(outbox.ready(eq(USER), eq(MSG), eq("+919812345678"), anyString(), any())).thenReturn(true);
+		when(peopleDao.setShareToken(eq(USER), eq(P1), anyString())).thenReturn(true);
+
+		service.activateDue(USER);
+
+		ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+		verify(outbox).ready(eq(USER), eq(MSG), eq("+919812345678"), body.capture(), any());
+		assertTrue(body.getValue().startsWith("Karthi: Rs.1,500.50 is pending with me. Details and pay: https://wealth.example.com/l/"));
+		verify(outbox, never()).drop(any(), any(), any());
+		verify(nexus).evict("people", USER);
+	}
+
+	@Test
+	void aDueReminderIsCancelledWhenNothingIsOwedAnyMore() {
+		overviewOf(person("0", "+919812345678"));
+		when(outbox.findDue(eq(USER), any())).thenReturn(List.of(held(MSG)));
+
+		service.activateDue(USER);
+
+		verify(outbox).drop(USER, MSG, "Nothing is owed any more");
+		verify(outbox, never()).ready(any(), any(), any(), any(), any());
+		verify(peopleDao, never()).claimReminder(any(), any(), any());
+	}
+
+	@Test
+	void aDueReminderIsCancelledWhenThePersonWasAlreadyRemindedToday() {
+		overviewOf(person("1500.5", "+919812345678"));
+		when(outbox.findDue(eq(USER), any())).thenReturn(List.of(held(MSG)));
+		when(peopleDao.claimReminder(USER, P1, DAY_START)).thenReturn(false);
+
+		service.activateDue(USER);
+
+		verify(outbox).drop(USER, MSG, "Already reminded today");
+		verify(outbox, never()).ready(any(), any(), any(), any(), any());
+	}
+
+	@Test
+	void nothingDueDoesNoWork() {
+		when(outbox.findDue(eq(USER), any())).thenReturn(List.of());
+
+		service.activateDue(USER);
+
+		verify(people, never()).overviewOf(any());
+	}
+
+	@Test
+	void cancellingAHeldReminderDoesNotTouchThePersonsDay() {
+		WealthSmsOutboxEntity row = held(MSG);
+		row.setSendOn(java.sql.Date.valueOf("2026-12-10"));
+		when(outbox.cancel(USER, MSG)).thenReturn(row);
+		IdRequestDto request = new IdRequestDto();
+		request.setId(MSG);
+
+		assertTrue(service.cancel(request));
+
+		verify(peopleDao, never()).releaseReminder(any(), any(), any());
+	}
+
+	@Test
+	void heldRemindersWaitUntilNineInTheMorningIst() {
+		service = new SmsReminderServiceImple(people, peopleDao, outbox, users, nexus, "https://wealth.example.com", Clock.fixed(Instant.parse("2026-12-06T02:00:00Z"), ZoneOffset.UTC));
+
+		service.activateDue(USER);
+
+		verify(outbox, never()).findDue(any(), any());
 	}
 }

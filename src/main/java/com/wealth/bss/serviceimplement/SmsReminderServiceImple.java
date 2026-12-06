@@ -9,12 +9,16 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.wealth.bss.common.model.dao.IfWealthPeopleDao;
 import com.wealth.bss.common.model.dao.IfWealthSmsOutboxDao;
@@ -49,6 +53,7 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 	private static final Pattern PUBLIC_URL = Pattern.compile("^https?://[^\\s/?#]+$");
 	private static final String KIND_REMINDER = "reminder";
 	private static final String KIND_TEST = "test";
+	private static final String HELD_BODY = "Scheduled reminder";
 
 	private final IfPeopleService peopleService;
 	private final IfWealthPeopleDao peopleDao;
@@ -84,6 +89,7 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		if (!ID_SHAPE.matcher(personId).matches()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		LocalDate sendOn = sendOnOf(request.getSendOn());
 		String userId = RequestHeaderUtil.getUserId();
 		Instant now = clock.instant();
 		giveBack(userId, outboxDao.reapStale(userId, Timestamp.from(now.minus(Duration.ofMinutes(WealthServiceConstants.SMS_OUTBOX_STALE_MINUTES)))));
@@ -97,14 +103,16 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 			refusal = "nothing_owed";
 		} else if (person.getMobile() == null || person.getMobile().isBlank()) {
 			refusal = "no_mobile";
+		} else if (sendOn != null) {
+			refusal = outboxDao.countWaiting(userId, personId) > 0 ? "already_queued" : null;
 		} else if (outboxDao.countSendingPhones(userId, Timestamp.from(now.minus(Duration.ofMinutes(WealthServiceConstants.SMS_PHONE_FRESH_MINUTES)))) == 0) {
 			refusal = "phone_offline";
 		}
 		Timestamp dayStart = Timestamp.from(LocalDate.now(clock.withZone(IST)).atStartOfDay(IST).toInstant());
-		if (refusal == null && outboxDao.countSince(userId, dayStart) >= WealthServiceConstants.SMS_OUTBOX_PER_DAY) {
+		if (refusal == null && sendOn == null && outboxDao.countSince(userId, dayStart) >= WealthServiceConstants.SMS_OUTBOX_PER_DAY) {
 			refusal = "daily_limit";
 		}
-		if (refusal == null && !peopleDao.claimReminder(userId, personId, dayStart)) {
+		if (refusal == null && sendOn == null && !peopleDao.claimReminder(userId, personId, dayStart)) {
 			refusal = "already_today";
 		}
 		if (refusal != null) {
@@ -114,9 +122,12 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		}
 		String id;
 		try {
-			id = outboxDao.insert(userId, personId, person.getMobile(), body(userId, personId, person.getOwed()), KIND_REMINDER, person.getLastRemindedAt());
+			id = sendOn != null ? outboxDao.insert(userId, personId, person.getMobile(), HELD_BODY, KIND_REMINDER, null, java.sql.Date.valueOf(sendOn))
+					: outboxDao.insert(userId, personId, person.getMobile(), body(userId, personId, person.getOwed()), KIND_REMINDER, person.getLastRemindedAt(), null);
 		} catch (RuntimeException e) {
-			peopleDao.releaseReminder(userId, personId, person.getLastRemindedAt());
+			if (sendOn == null) {
+				peopleDao.releaseReminder(userId, personId, person.getLastRemindedAt());
+			}
 			throw e;
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, userId);
@@ -124,6 +135,67 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		result.getOutcomes().add(outcome(person.getId(), person.getName(), "queued", id));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | queued");
 		return result;
+	}
+
+	// The day to send on; null means now (nothing chosen, or today). A past day or one beyond the limit is refused.
+	private LocalDate sendOnOf(String text) {
+		if (text == null || text.isBlank()) {
+			return null;
+		}
+		LocalDate day;
+		try {
+			day = LocalDate.parse(text.trim());
+		} catch (java.time.format.DateTimeParseException e) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		LocalDate today = LocalDate.now(clock.withZone(IST));
+		if (day.isBefore(today) || day.isAfter(today.plusDays(WealthServiceConstants.SMS_SCHEDULE_MAX_DAYS))) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return day.equals(today) ? null : day;
+	}
+
+	// Run when the owner's phone checks in, but only from 9 am IST so nobody is texted in the night.// Run when the owner's phone checks in. A held-back reminder whose day has come is checked against today's facts: if nothing is owed any more, the number is gone or the person was already reminded today it is cancelled
+	// with the reason; otherwise it gets its final text (fresh link and amount) and the person's day, and the phone is given it. The daily cap still applies: what does not fit waits for the next check-in.
+	@Override
+	@Transactional
+	public void activateDue(String userId) {
+		if (clock.instant().atZone(IST).getHour() < WealthServiceConstants.SMS_SCHEDULE_FROM_HOUR) {
+			return;
+		}
+		LocalDate today = LocalDate.now(clock.withZone(IST));
+		List<WealthSmsOutboxEntity> due = outboxDao.findDue(userId, java.sql.Date.valueOf(today));
+		if (due.isEmpty()) {
+			return;
+		}
+		Timestamp dayStart = Timestamp.from(today.atStartOfDay(IST).toInstant());
+		Map<String, PersonDto> people = new HashMap<>();
+		for (PersonDto person : peopleService.overviewOf(userId).getPeople()) {
+			people.put(person.getId(), person);
+		}
+		for (WealthSmsOutboxEntity row : due) {
+			if (outboxDao.countSince(userId, dayStart) >= WealthServiceConstants.SMS_OUTBOX_PER_DAY) {
+				break;
+			}
+			PersonDto person = people.get(row.getPersonId());
+			String drop = null;
+			if (person == null || person.isHidden() || !WealthServiceConstants.PEOPLE_STATUS_OPEN.equals(person.getStatus()) || person.getOwed() == null || person.getOwed().signum() <= 0) {
+				drop = "Nothing is owed any more";
+			} else if (person.getMobile() == null || person.getMobile().isBlank()) {
+				drop = "No mobile number";
+			} else if (!peopleDao.claimReminder(userId, person.getId(), dayStart)) {
+				drop = "Already reminded today";
+			}
+			if (drop != null) {
+				outboxDao.drop(userId, row.getId(), drop);
+				continue;
+			}
+			if (!outboxDao.ready(userId, row.getId(), person.getMobile(), body(userId, person.getId(), person.getOwed()), person.getLastRemindedAt())) {
+				peopleDao.releaseReminder(userId, person.getId(), person.getLastRemindedAt());
+			}
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, userId);
+		LOGGER.info("sms reminders activated for the day | due=" + due.size());
 	}
 
 	@Override
@@ -143,7 +215,9 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 		if (row == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		giveBack(userId, java.util.List.of(row));
+		if (row.getSendOn() == null) {
+			giveBack(userId, java.util.List.of(row));
+		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_PEOPLE, userId);
 		return Boolean.TRUE;
 	}
@@ -172,7 +246,7 @@ public class SmsReminderServiceImple implements IfSmsReminderService {
 			result.getOutcomes().add(outcome(null, null, refusal, null));
 			return result;
 		}
-		String id = outboxDao.insert(userId, null, mobile, "Wealth test message: SMS reminders from this phone are ready. Nothing to do.", KIND_TEST, null);
+		String id = outboxDao.insert(userId, null, mobile, "Wealth test message: SMS reminders from this phone are ready. Nothing to do.", KIND_TEST, null, null);
 		result.setQueued(1);
 		result.getOutcomes().add(outcome(null, null, "queued", id));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | queued");

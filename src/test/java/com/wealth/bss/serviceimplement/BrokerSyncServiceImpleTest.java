@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
@@ -1119,5 +1120,81 @@ class BrokerSyncServiceImpleTest {
 
 		assertEquals(1, result.getSkipped());
 		verify(angel, org.mockito.Mockito.never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+	}
+
+	// ---- the timed fetch through Kafka: the tick hands each user over; Redis claim and wait ----
+
+	private com.wealth.bss.nexus.service.IfNexusEventService kafkaEvents(boolean accepts) throws Exception {
+		com.wealth.bss.nexus.service.IfNexusEventService kafka = mock(com.wealth.bss.nexus.service.IfNexusEventService.class);
+		when(kafka.publishBrokerSync(any(), any())).thenReturn(accepts);
+		java.lang.reflect.Field field = BrokerSyncServiceImple.class.getDeclaredField("events");
+		field.setAccessible(true);
+		field.set(service, kafka);
+		return kafka;
+	}
+
+	@Test
+	void theTickHandsAUserToKafkaInsteadOfWaitingForTheBroker() throws Exception {
+		oneUserWithAutoFetch(1);
+		com.wealth.bss.nexus.service.IfNexusEventService kafka = kafkaEvents(true);
+
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+
+		verify(kafka).publishBrokerSync(OWNER, OWNER);
+		verify(angel, org.mockito.Mockito.never()).portfolio(any(), any());
+	}
+
+	@Test
+	void whenKafkaDoesNotTakeItTheTickFetchesTheUserItselfAndFreesTheClaim() throws Exception {
+		oneUserWithAutoFetch(1);
+		brokerShows("100");
+		kafkaEvents(false);
+
+		assertEquals(1, service.syncDue(SERVICE_KEY));
+
+		verify(angel).portfolio(any(), any());
+		verify(nexusCache).remove(WealthServiceConstants.BROKER_USER_CLAIM + OWNER);
+	}
+
+	@Test
+	void aFetchThatCameBackFromKafkaRunsOnAWorkerAndFreesTheClaim() throws Exception {
+		oneUserWithAutoFetch(1);
+		brokerShows("100");
+		com.wealth.bss.nexus.service.IfNexusEventService kafka = kafkaEvents(true);
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		service.listen();
+		org.mockito.ArgumentCaptor<java.util.function.Consumer<String>> handler = org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+		verify(kafka).onBrokerSync(handler.capture());
+
+		handler.getValue().accept(OWNER);
+
+		verify(angel, org.mockito.Mockito.timeout(5000)).portfolio(any(), any());
+		verify(nexusCache, org.mockito.Mockito.timeout(5000)).remove(WealthServiceConstants.BROKER_USER_CLAIM + OWNER);
+	}
+
+	@Test
+	void aUserWhoIsWaitingAfterFailuresIsNotFetchedOrSent() throws Exception {
+		oneUserWithAutoFetch(1);
+		com.wealth.bss.nexus.service.IfNexusEventService kafka = kafkaEvents(true);
+		when(nexusCache.get(WealthServiceConstants.BROKER_USER_FAILS + OWNER + ":wait")).thenReturn("1");
+
+		assertEquals(0, service.syncDue(SERVICE_KEY));
+
+		verify(kafka, org.mockito.Mockito.never()).publishBrokerSync(any(), any());
+		verify(angel, org.mockito.Mockito.never()).portfolio(any(), any());
+	}
+
+	@Test
+	void aFailedFetchStartsAWaitAndASuccessfulOneClearsIt() {
+		oneUserWithAutoFetch(1);
+		org.mockito.Mockito.doThrow(new IllegalStateException("Angel One could not be reached")).when(angel).portfolio(any(), any());
+		service.syncDue(SERVICE_KEY);
+		verify(nexusCache).put(eq(WealthServiceConstants.BROKER_USER_FAILS + OWNER + ":wait"), eq("1"), any());
+
+		org.mockito.Mockito.reset(angel);
+		brokerShows("100");
+		moving.plusMinutes(2);
+		service.syncDue(SERVICE_KEY);
+		verify(nexusCache).remove(WealthServiceConstants.BROKER_USER_FAILS + OWNER + ":wait");
 	}
 }

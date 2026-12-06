@@ -50,6 +50,7 @@ import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.nexus.service.IfNexusEventService;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -102,6 +103,22 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private static final int STORE_SKIPPED = -2;
 	// Stocks that were asked for days older than their first stored close and had none (a recent listing), so they are not asked again until the BSS restarts.
 	private final java.util.Set<String> noOlderHistory = ConcurrentHashMap.newKeySet();
+	// Kafka side of the timed fetch: absent in the unit tests, and the tick then runs every task itself as before.
+	@Autowired(required = false)
+	private IfNexusEventService events;
+	// Runs the fetches that came back from Kafka, so a slow broker call never holds up the consumer's polling.
+	private final Executor fetchWorkers = Executors.newFixedThreadPool(WealthServiceConstants.BROKER_WORKERS, runnable -> {
+		Thread thread = new Thread(runnable, "angel-one-fetch");
+		thread.setDaemon(true);
+		return thread;
+	});
+
+	@jakarta.annotation.PostConstruct
+	void listen() {
+		if (events != null) {
+			events.onBrokerSync(this::onBrokerFetch);
+		}
+	}
 
 	@Autowired
 	public BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
@@ -182,9 +199,10 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		if (!jobs.current().enabled() || !inWindow(now) || !nexusCache.tryLock(WealthServiceConstants.BROKER_LOCK, Duration.ofSeconds(WealthServiceConstants.BROKER_TICK_LOCK_SECONDS))) {
 			return 0;
 		}
-		List<BooleanSupplier> tasks = dueTasks(now);
+		int[] queued = { 0 };
+		List<BooleanSupplier> tasks = dueTasks(now, queued);
 		if (tasks.isEmpty()) {
-			return 0;
+			return queued[0];
 		}
 		LOGGER.info(WealthServiceConstants.ENTERING + "syncDue | due=" + tasks.size());
 		usage.runJob(WealthServiceConstants.USAGE_JOB_BROKER_FETCH, () -> {
@@ -194,7 +212,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			}
 			return allWorked;
 		});
-		return tasks.size();
+		return tasks.size() + queued[0];
 	}
 
 	private static boolean inWindow(ZonedDateTime now) {
@@ -204,7 +222,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	// One task per user (or leftover shared row) that is due now. A failure is noted on that user's connection only and never stops the next one; a task is true when it worked.
-	private List<BooleanSupplier> dueTasks(ZonedDateTime now) {
+	private List<BooleanSupplier> dueTasks(ZonedDateTime now, int[] queued) {
 		List<BooleanSupplier> tasks = new ArrayList<>();
 		WealthConnectionEntity provider = providerRow();
 		if (provider != null && provider.getOwnerUserId() != null) {
@@ -214,20 +232,12 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			String baseUrl = provider.getBaseUrl();
 			for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {
 				Map<String, String> values = angelOne.readExtra(cipher.decrypt(row.getCredentialEnc()));
-				if ("true".equals(values.get(KEY_AUTO)) && isDue(row.getUserId(), parseMillis(values.get(KEY_AT)), intervalOf(values), now)) {
-					tasks.add(() -> {
-						String note;
-						try {
-							note = syncWith(baseUrl, angelOne.credentials(values.get(KEY_API), values), row.getUserId(), WealthServiceConstants.ACTOR_CRON);
-						} catch (KarthiException e) {
-							note = "Failed: " + failureReason(e);
-						} catch (RuntimeException e) {
-							LOGGER.warn("Broker fetch failed for a user: " + e.getClass().getSimpleName());
-							note = "Failed: the fetch could not be saved";
-						}
-						saveNote(row.getUserId(), note);
-						return !note.startsWith("Failed");
-					});
+				if ("true".equals(values.get(KEY_AUTO)) && isDue(row.getUserId(), parseMillis(values.get(KEY_AT)), intervalOf(values), now) && !backingOff(row.getUserId())) {
+					if (handedToKafka(row.getUserId())) {
+						queued[0]++;
+					} else {
+						tasks.add(userTask(baseUrl, values, row.getUserId()));
+					}
 				}
 			}
 		}
@@ -254,6 +264,90 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		tasks.addAll(upstox.dueTasks(jobs.current().defaultMinutes()));
 		tasks.addAll(stockList.dueTasks());
 		return tasks;
+	}
+
+	// One user's timed fetch: the note is saved on that user's connection; a failure only starts that user's wait and never stops another user.
+	private BooleanSupplier userTask(String baseUrl, Map<String, String> values, String userId) {
+		return () -> {
+			String note;
+			try {
+				note = syncWith(baseUrl, angelOne.credentials(values.get(KEY_API), values), userId, WealthServiceConstants.ACTOR_CRON);
+			} catch (KarthiException e) {
+				note = "Failed: " + failureReason(e);
+			} catch (RuntimeException e) {
+				LOGGER.warn("Broker fetch failed for a user: " + e.getClass().getSimpleName());
+				note = "Failed: the fetch could not be saved";
+			}
+			saveNote(userId, note);
+			boolean worked = !note.startsWith("Failed");
+			trackFailure(userId, worked);
+			return worked;
+		};
+	}
+
+	// A user whose fetch keeps failing waits 1, 2, 4 and then 8 minutes between tries, so a broker that is down is not called every minute.
+	private boolean backingOff(String userId) {
+		try {
+			return nexusCache.get(WealthServiceConstants.BROKER_USER_FAILS + userId + ":wait") != null;
+		} catch (RuntimeException e) {
+			return false;
+		}
+	}
+
+	private void trackFailure(String userId, boolean worked) {
+		try {
+			String key = WealthServiceConstants.BROKER_USER_FAILS + userId;
+			if (worked) {
+				nexusCache.remove(key);
+				nexusCache.remove(key + ":wait");
+				return;
+			}
+			long fails = Math.max(1, nexusCache.increment(key, Duration.ofHours(1)));
+			long minutes = Math.min(1L << Math.min(fails - 1, 10), WealthServiceConstants.BROKER_USER_BACKOFF_MAX_MINUTES);
+			nexusCache.put(key + ":wait", "1", Duration.ofMinutes(minutes));
+		} catch (RuntimeException e) {
+			LOGGER.warn("A broker fetch wait could not be kept (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// Sends the user's fetch to Kafka so the tick does not wait for it. True when it is queued or already running; false (nothing sent) and the tick runs it itself.
+	private boolean handedToKafka(String userId) {
+		if (events == null) {
+			return false;
+		}
+		String claim = WealthServiceConstants.BROKER_USER_CLAIM + userId;
+		if (!nexusCache.tryLock(claim, Duration.ofSeconds(WealthServiceConstants.BROKER_USER_CLAIM_SECONDS))) {
+			return true;
+		}
+		if (events.publishBrokerSync(userId, userId)) {
+			return true;
+		}
+		nexusCache.remove(claim);
+		return false;
+	}
+
+	// A fetch that came back from Kafka: the consumer thread only hands it to a worker.
+	private void onBrokerFetch(String userId) {
+		if (userId == null || userId.isBlank()) {
+			return;
+		}
+		fetchWorkers.execute(() -> runUserFetch(userId));
+	}
+
+	private void runUserFetch(String userId) {
+		try {
+			WealthConnectionEntity provider = providerRow();
+			WealthUserConnectionEntity row = userDao.find(userId, WealthServiceConstants.BROKER_ANGEL_ONE);
+			if (provider == null || !provider.isEnabled() || !filled(provider.getBaseUrl()) || row == null) {
+				return;
+			}
+			Map<String, String> values = angelOne.readExtra(cipher.decrypt(row.getCredentialEnc()));
+			usage.runJob(WealthServiceConstants.USAGE_JOB_BROKER_FETCH, userTask(provider.getBaseUrl(), values, userId));
+		} catch (RuntimeException e) {
+			LOGGER.warn("A queued broker fetch could not run (" + e.getClass().getSimpleName() + ")");
+		} finally {
+			nexusCache.remove(WealthServiceConstants.BROKER_USER_CLAIM + userId);
+		}
 	}
 
 	// Due when the interval has passed since the last fetch (a little early counts, the tick is once a minute) and the user is not paused for today.

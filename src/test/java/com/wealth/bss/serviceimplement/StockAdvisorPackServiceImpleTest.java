@@ -109,16 +109,50 @@ class StockAdvisorPackServiceImpleTest {
 
 	@Test
 	void theGateIsClosedWhenAKindOfEvidenceIsMissingStaleOrNotVerified() {
-		price(40);
+		// 100 hours old stays stale even after the largest possible weekend credit (one weekend, 48 hours).
+		price(100);
 		source("financial_statement", "unverified", 24 * 20, 24 * 20, "{}");
-		source("technical_indicator", "verified", 50, 40, "{}");
+		source("technical_indicator", "verified", 110, 100, "{}");
 
 		Map<String, Object> pack = service.build(instrument("HAL"));
 
 		assertEquals("DATA_REQUIRED", pack.get("action_gate"));
 		assertEquals(List.of("market_price", "financial_statement", "technical_indicator"), list(pack, "missing_evidence_types"));
-		assertEquals(1, ((List<?>) pack.get("sources")).size(), "the technical row is 40 hours old and left out");
+		assertEquals(1, ((List<?>) pack.get("sources")).size(), "the technical row is 100 hours old and left out");
 		assertEquals("stale", ((List<Map<String, Object>>) pack.get("prices")).get(0).get("status"));
+	}
+
+	@Test
+	void fridaysCloseStaysFreshOverTheWeekendInsteadOfTrippingTheGate() {
+		// NOW is Sunday noon UTC; the price and technical figures are from Friday afternoon, 44 raw hours back -
+		// past the 36 hour limit by the clock, but the exchange was closed Saturday and Sunday so nothing newer could exist.
+		Clock sunday = Clock.fixed(Instant.parse("2026-11-29T12:00:00Z"), ZoneOffset.UTC);
+		service = new StockAdvisorPackServiceImple(investments, sources, sunday);
+		WealthDailyCloseEntity row = new WealthDailyCloseEntity();
+		row.setAsOf(Timestamp.from(Instant.parse("2026-11-27T16:00:00Z")));
+		row.setFetchedAt(Timestamp.from(Instant.parse("2026-11-27T16:00:00Z")));
+		row.setPrice(new BigDecimal("458.65"));
+		row.setSource("angel-one");
+		prices.add(row);
+		WealthResearchSourceEntity technical = new WealthResearchSourceEntity();
+		technical.setId("s0");
+		technical.setTicker("HAL");
+		technical.setSourceType("technical_indicator");
+		technical.setTitle("technical_indicator title");
+		technical.setUrl("https://nsearchives.nseindia.in/technical0");
+		technical.setPublisher("NSE");
+		technical.setPublishedAt(Timestamp.from(Instant.parse("2026-11-27T16:00:00Z")));
+		technical.setRetrievedAt(Timestamp.from(Instant.parse("2026-11-27T16:00:00Z")));
+		technical.setExcerpt("x".repeat(900));
+		technical.setEvidence("{}");
+		technical.setVerificationStatus("verified");
+		stored.add(technical);
+		source("financial_statement", "verified", 24 * 20, 24 * 20, "{}");
+
+		Map<String, Object> pack = service.build(instrument("HAL"));
+
+		assertEquals("EVIDENCE_READY", pack.get("action_gate"));
+		assertEquals("fresh", ((List<Map<String, Object>>) pack.get("prices")).get(0).get("status"));
 	}
 
 	@Test

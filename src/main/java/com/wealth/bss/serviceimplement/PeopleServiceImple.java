@@ -167,6 +167,11 @@ public class PeopleServiceImple implements IfPeopleService {
 		return stamp(nexusReadService.hardRefresh(WealthServiceConstants.NEXUS_READ_PEOPLE, PeopleOverviewDto.class, this::buildOverview));
 	}
 
+	@Override
+	public PeopleOverviewDto overviewOf(String userId) {
+		return buildOverview(userId);
+	}
+
 	private PeopleOverviewDto stamp(CachedValueDto<PeopleOverviewDto> cached) {
 		PeopleOverviewDto result = cached.getData();
 		result.setFetchedAt(cached.getFetchedAt());
@@ -1217,6 +1222,7 @@ public class PeopleServiceImple implements IfPeopleService {
 				person.setLastSmsAt(row.getSentAt());
 				person.setLastSmsError(row.getError());
 				person.setSmsQueued(row.getQueued());
+				person.setSmsSendOn(row.getSendOn() == null ? null : row.getSendOn().toString());
 			}
 		}
 	}

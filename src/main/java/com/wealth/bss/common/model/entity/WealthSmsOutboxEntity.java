@@ -26,6 +26,7 @@ public class WealthSmsOutboxEntity extends GenericEntity {
 	private Timestamp sentAt;
 	private String error;
 	private Timestamp createdAt;
+	private java.sql.Date sendOn;
 	private int queued;
 	private int sentToday;
 

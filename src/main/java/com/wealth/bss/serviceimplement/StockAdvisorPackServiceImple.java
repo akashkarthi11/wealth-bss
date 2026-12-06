@@ -1,7 +1,10 @@
 package com.wealth.bss.serviceimplement;
 
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,7 +65,7 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		List<Map<String, Object>> prices = new ArrayList<>();
 		boolean freshPrice = false;
 		for (WealthDailyCloseEntity price : investmentDao.findLatestPrices(instrument.getId())) {
-			boolean fresh = price.getFetchedAt() != null && now - price.getFetchedAt().getTime() <= 36 * HOUR && now >= price.getFetchedAt().getTime();
+			boolean fresh = price.getFetchedAt() != null && now >= price.getFetchedAt().getTime() && withinLimit("market_price", price.getFetchedAt().getTime(), now);
 			freshPrice |= fresh;
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("price", price.getPrice());
@@ -79,7 +82,7 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		String company = null;
 		for (WealthResearchSourceEntity source : sourceDao.findPackSources(symbol)) {
 			Timestamp counted = counts(source);
-			if (counted == null || !withinLimit(source.getSourceType(), now - counted.getTime())) {
+			if (counted == null || !withinLimit(source.getSourceType(), counted.getTime(), now)) {
 				continue;
 			}
 			boolean ok = WealthServiceConstants.SOURCE_VERIFIED.equals(source.getVerificationStatus());
@@ -148,9 +151,15 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		return refreshed ? source.getRetrievedAt() : source.getPublishedAt() != null ? source.getPublishedAt() : source.getRetrievedAt();
 	}
 
-	private static boolean withinLimit(String type, long ageMillis) {
+	private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Kolkata");
+
+	private static boolean withinLimit(String type, long countedMillis, long nowMillis) {
+		long ageMillis = nowMillis - countedMillis;
 		if (ageMillis < -HOUR) {
 			return false;
+		}
+		if ("market_price".equals(type) || "technical_indicator".equals(type)) {
+			ageMillis -= weekendMillisBetween(countedMillis, nowMillis);
 		}
 		long hours = switch (type) {
 		case "market_price", "technical_indicator" -> 36;
@@ -161,6 +170,20 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		default -> 24 * 45;
 		};
 		return ageMillis <= hours * HOUR;
+	}
+
+	// Saturdays and Sundays fully spanned between two instants, in market-local days: a stock's last trading-day close
+	// stays fresh over the weekend instead of tripping the gate just because the exchange was closed.
+	private static long weekendMillisBetween(long fromMillis, long toMillis) {
+		LocalDate from = Instant.ofEpochMilli(fromMillis).atZone(MARKET_ZONE).toLocalDate();
+		LocalDate to = Instant.ofEpochMilli(toMillis).atZone(MARKET_ZONE).toLocalDate();
+		long weekendDays = 0;
+		for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+			if (day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY) {
+				weekendDays++;
+			}
+		}
+		return weekendDays * 24 * HOUR;
 	}
 
 	static String assetType(String symbol, String name) {

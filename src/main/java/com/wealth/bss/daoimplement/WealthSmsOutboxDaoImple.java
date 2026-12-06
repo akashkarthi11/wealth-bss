@@ -36,10 +36,10 @@ public class WealthSmsOutboxDaoImple extends WealthBaseDaoImple implements IfWea
 
 	@Override
 	@Transactional
-	public String insert(String userId, String personId, String toNumber, String body, String kind, Timestamp prevRemindedAt) {
+	public String insert(String userId, String personId, String toNumber, String body, String kind, Timestamp prevRemindedAt, java.sql.Date sendOn) {
 		LOGGER.info(WealthServiceConstants.ENTERING + "insert sms outbox");
 		setActor(new WealthSmsOutboxEntity());
-		return jdbcTemplate.queryForObject(QueryConstants.INSERT_SMS_OUTBOX, String.class, userId, personId, toNumber, body, kind, prevRemindedAt);
+		return jdbcTemplate.queryForObject(QueryConstants.INSERT_SMS_OUTBOX, String.class, userId, personId, toNumber, body, kind, prevRemindedAt, sendOn);
 	}
 
 	@Override
@@ -59,6 +59,31 @@ public class WealthSmsOutboxDaoImple extends WealthBaseDaoImple implements IfWea
 	public void setCanSend(String deviceId, Boolean canSend) {
 		asPhone();
 		jdbcTemplate.update(QueryConstants.SET_SMS_CAN_SEND, canSend, deviceId);
+	}
+
+	@Override
+	public int countWaiting(String userId, String personId) {
+		Integer count = jdbcTemplate.queryForObject(QueryConstants.COUNT_SMS_OUTBOX_WAITING, Integer.class, userId, personId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
+	public List<WealthSmsOutboxEntity> findDue(String userId, java.sql.Date today) {
+		return jdbcTemplate.query(QueryConstants.FIND_SMS_OUTBOX_DUE, mapper(), userId, today);
+	}
+
+	@Override
+	@Transactional
+	public boolean ready(String userId, String id, String toNumber, String body, Timestamp prevRemindedAt) {
+		asPhone();
+		return jdbcTemplate.update(QueryConstants.READY_SMS_OUTBOX, toNumber, body, prevRemindedAt, id, userId) == 1;
+	}
+
+	@Override
+	@Transactional
+	public boolean drop(String userId, String id, String reason) {
+		asPhone();
+		return jdbcTemplate.update(QueryConstants.DROP_SMS_OUTBOX, reason, id, userId) == 1;
 	}
 
 	@Override

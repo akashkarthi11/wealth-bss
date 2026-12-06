@@ -176,4 +176,45 @@ class NexusEventServiceImpleTest {
 		clusters.put(new com.wealth.bss.config.KafkaClusters.Cluster("ntail", "eu.example.com:9092", "PLAIN", "default", "pw", "", false));
 		assertFalse(chosen.publishRefresh("k", "p"), "the chosen cluster is Inactive");
 	}
+
+	@Test
+	void aBrokerFetchRequestGoesOutWithItsOwnEventHeaderAndComesBackToItsOwnHandler() throws Exception {
+		consumerConnected();
+		AtomicReference<String> broker = new AtomicReference<>();
+		AtomicReference<String> refresh = new AtomicReference<>();
+		events.onBrokerSync(broker::set);
+		events.onRefresh(refresh::set);
+
+		assertTrue(events.publishBrokerSync("u1", "u1"));
+		var sent = producer.history().get(0);
+		assertEquals("u1", sent.key());
+		assertEquals("broker.sync", new String(sent.headers().lastHeader("eventType").value(), StandardCharsets.UTF_8));
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("wealth.money-events", 0, 0, "u1", sent.value());
+		record.headers().add("eventType", "broker.sync".getBytes(StandardCharsets.UTF_8));
+		events.handle(record);
+		assertEquals("u1", broker.get());
+		assertEquals(null, refresh.get(), "a broker request never reaches the refresh handler");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void afterTwoFailedSendsPublishAnswersFalseAtOnceUntilThePauseEnds() throws Exception {
+		Producer<String, String> boom = org.mockito.Mockito.mock(Producer.class);
+		org.mockito.Mockito.when(boom.send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class))).thenThrow(new RuntimeException("broker gone"));
+		NexusEventServiceImple breaking = new NexusEventServiceImple(kafka, now::get, props -> boom, props -> mock(Consumer.class));
+		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
+		field.setAccessible(true);
+		field.setLong(breaking, now.get());
+
+		assertEquals(false, breaking.publishRefresh("k", "p"));
+		assertEquals(false, breaking.publishRefresh("k", "p"));
+		assertEquals(false, breaking.publishRefresh("k", "p"));
+		org.mockito.Mockito.verify(boom, org.mockito.Mockito.times(2)).send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class));
+
+		now.addAndGet(31_000);
+		field.setLong(breaking, now.get());
+		breaking.publishRefresh("k", "p");
+		org.mockito.Mockito.verify(boom, org.mockito.Mockito.times(3)).send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class));
+	}
 }

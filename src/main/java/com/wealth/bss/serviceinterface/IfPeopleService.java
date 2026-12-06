@@ -48,6 +48,9 @@ public interface IfPeopleService {
 	// The Refresh button: asks for a fresh read at once (at most every few seconds per user) and returns what is cached now; fetchedAt tells when it was read.
 	PeopleOverviewDto refresh();
 
+	// The overview of one named user, built fresh and not cached; for background work that runs without a signed-in user (a phone check-in settling due SMS reminders).
+	PeopleOverviewDto overviewOf(String userId);
+
 	// Splits one of the caller's own bills (an expense, an investment or a transfer sent) with other people, so the transaction and the split are linked. The total is the transaction's amount;
 	// tax is the GST inside it. Returns the split as stored (shares left empty). Refused when the bill is not theirs, is linked to a person, is already split, or the amounts do not add up.
 	BillSplitDto createSplit(SplitCreateRequestDto request);

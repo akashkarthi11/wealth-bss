@@ -17,4 +17,10 @@ public interface IfNexusEventService {
 
 	// The handler the consumer calls with the payload of each Gmail read request it reads.
 	void onGmailSync(Consumer<String> handler);
+
+	// One user's timed broker fetch (header eventType = broker.sync, message key = the user id). Same rule as publishRefresh: false means nothing was sent and the tick runs it itself.
+	boolean publishBrokerSync(String userId, String payload);
+
+	// The handler the consumer calls with the payload of each broker fetch request it reads.
+	void onBrokerSync(Consumer<String> handler);
 }

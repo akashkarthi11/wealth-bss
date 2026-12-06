@@ -177,4 +177,16 @@ class SmsOutboxHandoffTest {
 		empty.setResults(new ArrayList<>());
 		assertThrows(KarthiException.class, () -> service.sent(empty));
 	}
+
+	@Test
+	void aPollSettlesHeldRemindersBeforeTakingAndOnlyForAPhoneThatCanSend() {
+		com.wealth.bss.serviceinterface.IfSmsReminderService scheduler = mock(com.wealth.bss.serviceinterface.IfSmsReminderService.class);
+		service.setScheduler(scheduler);
+
+		service.outbox(poll(false));
+		verify(scheduler, never()).activateDue(any());
+
+		service.outbox(poll(true));
+		verify(scheduler).activateDue(USER);
+	}
 }
