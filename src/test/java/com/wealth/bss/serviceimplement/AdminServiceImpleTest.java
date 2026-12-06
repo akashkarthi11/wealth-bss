@@ -197,6 +197,46 @@ class AdminServiceImpleTest {
 		assertEquals("family", service.setUserRole(roleChange(OTHER_ID, "family")).getRole(), "any other change is allowed");
 	}
 
+	private void callerHasRole(String role) {
+		com.wealth.common.model.dto.ThreadLocalDto caller = new com.wealth.common.model.dto.ThreadLocalDto();
+		caller.setUserId(ADMIN_ID);
+		caller.setRole(role);
+		when(context.getRequestHeaderCache(ADMIN_ID)).thenReturn(caller);
+	}
+
+	@Test
+	void aNonAdminCannotEditTheirOwnRolesMenusButAnAdminCan() {
+		callerHasRole("family");
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.updateRoleMenus(menus("family", "overview"))));
+		verify(roles, never()).saveMenus(any());
+
+		org.mockito.Mockito.doNothing().when(context).requireAdmin();
+		assertEquals(List.of("overview"), service.updateRoleMenus(menus("family", "overview")).getMenus());
+		verify(roles).saveMenus(any());
+	}
+
+	@Test
+	void aNonAdminCanEditAnotherRoleButCannotNewlyGiveAnAdminOnlyEntry() {
+		callerHasRole("family");
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(List.of("overview", "banks"), service.updateRoleMenus(menus("user", "overview", "banks")).getMenus());
+
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.updateRoleMenus(menus("user", "overview", "records"))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.updateRoleMenus(menus("user", "overview", "settings", "settings-menus"))));
+		verify(roles, org.mockito.Mockito.times(1)).saveMenus(any());
+
+		when(users.findMenusByRole(any())).thenReturn("overview,records");
+		assertEquals(List.of("overview", "records"), service.updateRoleMenus(menus("user", "overview", "records")).getMenus(), "an entry the role already has is not a new grant");
+	}
+
+	@Test
+	void anAdminCanGiveAnAdminOnlyEntry() {
+		callerHasRole("admin");
+		assertEquals(List.of("overview", "records"), service.updateRoleMenus(menus("user", "overview", "records")).getMenus());
+		verify(context).requireAdmin();
+	}
+
 	@Test
 	void aSubmenuCanBeGivenOnlyTogetherWithItsMenu() {
 		assertEquals(BaseError.MENU_NEEDS_PARENT, codeOf(() -> service.updateRoleMenus(menus("user", "overview", "banks-statements"))));

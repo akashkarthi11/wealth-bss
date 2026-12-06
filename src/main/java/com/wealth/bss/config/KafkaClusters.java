@@ -24,7 +24,7 @@ public class KafkaClusters {
 
 	public static final String MAIN = "main";
 	public static final Set<String> MECHANISMS = Set.of("SCRAM-SHA-256", "SCRAM-SHA-512", "PLAIN");
-	// purpose -> topic, in the order the screen shows them. Only money-events is used by the code so far.
+	// purpose -> topic, in the order the screen shows them. Used by the code: money-events, cmd-transactions, cmd-investments and dead-letters; the rest are reserved.
 	public static final Map<String, String> PURPOSES = purposes();
 
 	// A saved cluster. The password is plain here, in memory only; it is stored encrypted and never returned.

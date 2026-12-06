@@ -2,8 +2,12 @@ package com.wealth.bss.nexus.serviceimple;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -29,13 +33,18 @@ import com.wealth.common.logger.KarthiLogger;
 
 import jakarta.annotation.PreDestroy;
 
-// One producer and one consumer (group wealth-nexus) on one background thread. Both are built from the current Kafka settings and rebuilt when the servers
-// change. A broker that does not answer never blocks a request: sends are bounded to a few seconds and report false, and the consumer only counts as connected
-// once Kafka has given it partitions.
+// Producers per purpose and one consumer (group wealth-nexus) per Kafka cluster, all on one background thread. Cache refreshes go to money-events, Gmail reads
+// to cmd-transactions, broker fetches to cmd-investments; a request that fails in its handler is parked on dead-letters. Each is built from the cluster the
+// Environment screen chose for that purpose and rebuilt when it changes. A broker that does not answer never blocks a request: sends are bounded to a few
+// seconds and report false, and a consumer only counts as connected once Kafka has given it partitions.
 @Service
 public class NexusEventServiceImple implements IfNexusEventService {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(NexusEventServiceImple.class);
+
+	// The purposes this copy listens to.
+	private static final List<String> LISTENED = List.of(WealthServiceConstants.KAFKA_PURPOSE_MONEY, WealthServiceConstants.KAFKA_PURPOSE_TRANSACTIONS,
+			WealthServiceConstants.KAFKA_PURPOSE_INVESTMENTS);
 
 	private final KafkaClusters clusters;
 	private final LongSupplier clock;
@@ -49,14 +58,14 @@ public class NexusEventServiceImple implements IfNexusEventService {
 	};
 	private volatile Thread thread;
 	private volatile boolean running;
-	private volatile long connectedAt;
-	private Producer<String, String> producer;
-	private String producerServers = "";
+	// By cluster signature: when its consumer last held partitions.
+	private final Map<String, Long> connectedAt = new ConcurrentHashMap<>();
+	private final Map<String, Producer<String, String>> producers = new HashMap<>();
+	private final Map<String, String> producerSignatures = new HashMap<>();
 	private boolean complained;
-	private int failures;
-	// Sends that failed in a row; at the limit publish answers false until breakerOpenUntil.
-	private volatile int sendFailures;
-	private volatile long breakerOpenUntil;
+	// By purpose: sends that failed in a row, and until when publish answers false at once.
+	private final Map<String, Integer> sendFailures = new ConcurrentHashMap<>();
+	private final Map<String, Long> breakerOpenUntil = new ConcurrentHashMap<>();
 
 	// The sync worker copy never joins the Kafka group, so cache refreshes meant for the API copy are not taken by it.
 	private boolean listens = true;
@@ -105,37 +114,40 @@ public class NexusEventServiceImple implements IfNexusEventService {
 
 	@Override
 	public boolean publishBrokerSync(String userId, String payload) {
-		return publish(userId, payload, WealthServiceConstants.KAFKA_EVENT_BROKER_SYNC);
+		return publish(WealthServiceConstants.KAFKA_PURPOSE_INVESTMENTS, userId, payload, WealthServiceConstants.KAFKA_EVENT_BROKER_SYNC);
 	}
 
 	@Override
 	public boolean publishRefresh(String cacheKey, String payload) {
-		return publish(cacheKey, payload, WealthServiceConstants.KAFKA_EVENT_CACHE_REFRESH);
+		return publish(WealthServiceConstants.KAFKA_PURPOSE_MONEY, cacheKey, payload, WealthServiceConstants.KAFKA_EVENT_CACHE_REFRESH);
 	}
 
 	@Override
 	public boolean publishGmailSync(String userId, String payload) {
-		return publish(userId, payload, WealthServiceConstants.KAFKA_EVENT_GMAIL_SYNC);
+		return publish(WealthServiceConstants.KAFKA_PURPOSE_TRANSACTIONS, userId, payload, WealthServiceConstants.KAFKA_EVENT_GMAIL_SYNC);
 	}
 
-	private boolean publish(String key, String payload, String eventType) {
-		if (!usable() || clock.getAsLong() - connectedAt > WealthServiceConstants.KAFKA_CONSUMER_ALIVE_MILLIS || clock.getAsLong() < breakerOpenUntil) {
+	private boolean publish(String purpose, String key, String payload, String eventType) {
+		KafkaClusters.Target target = clusters.forPurpose(purpose);
+		long now = clock.getAsLong();
+		if (!target.usable() || now - connectedAt.getOrDefault(signature(target), 0L) > WealthServiceConstants.KAFKA_CONSUMER_ALIVE_MILLIS
+				|| now < breakerOpenUntil.getOrDefault(purpose, 0L)) {
 			return false;
 		}
 		try {
-			Producer<String, String> sender = producer();
-			ProducerRecord<String, String> record = new ProducerRecord<>(WealthServiceConstants.KAFKA_TOPIC_MONEY, key, payload);
+			ProducerRecord<String, String> record = new ProducerRecord<>(KafkaClusters.PURPOSES.get(purpose), key, payload);
 			record.headers().add(WealthServiceConstants.KAFKA_HEADER_EVENT, eventType.getBytes(StandardCharsets.UTF_8));
-			sender.send(record).get(WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-			sendFailures = 0;
+			producer(purpose, target).send(record).get(WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+			sendFailures.remove(purpose);
 			return true;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return false;
 		} catch (Exception e) {
-			if (++sendFailures >= WealthServiceConstants.KAFKA_BREAKER_FAILURES) {
-				breakerOpenUntil = clock.getAsLong() + WealthServiceConstants.KAFKA_BREAKER_PAUSE_MILLIS;
-				sendFailures = 0;
+			int failed = sendFailures.merge(purpose, 1, Integer::sum);
+			if (failed >= WealthServiceConstants.KAFKA_BREAKER_FAILURES) {
+				breakerOpenUntil.put(purpose, clock.getAsLong() + WealthServiceConstants.KAFKA_BREAKER_PAUSE_MILLIS);
+				sendFailures.remove(purpose);
 			}
 			LOGGER.warn("Kafka did not take the " + eventType + " request (" + e.getClass().getSimpleName() + "); the BSS does the work itself");
 			return false;
@@ -161,16 +173,7 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		if (worker != null) {
 			worker.interrupt();
 		}
-		closeProducer();
-	}
-
-	private boolean usable() {
-		return target().usable();
-	}
-
-	// The Kafka the money-events purpose is sent to now (main unless an admin chose another cluster on the Environment screen).
-	private KafkaClusters.Target target() {
-		return clusters.forPurpose(WealthServiceConstants.KAFKA_PURPOSE_MONEY);
+		closeProducers();
 	}
 
 	// Changes when the servers or the sign-in change, so the producer and consumer are rebuilt.
@@ -178,48 +181,105 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		return target.servers() + "|" + target.properties().get("sasl.jaas.config");
 	}
 
+	// The consumer of this cluster signature holds partitions now.
+	void markConnected(String signature) {
+		connectedAt.put(signature, clock.getAsLong());
+	}
+
+	String signatureOf(String purpose) {
+		return signature(clusters.forPurpose(purpose));
+	}
+
+	// A consumer and the topics it follows; rebuilt when either changes.
+	private record Listener(org.apache.kafka.clients.consumer.Consumer<String, String> consumer, List<String> topics) {
+	}
+
+	// The topics to follow on each usable cluster, by cluster signature; targets gets the cluster behind each signature.
+	private Map<String, List<String>> wanted(Map<String, KafkaClusters.Target> targets) {
+		Map<String, List<String>> topicsBySignature = new LinkedHashMap<>();
+		for (String purpose : LISTENED) {
+			KafkaClusters.Target target = clusters.forPurpose(purpose);
+			if (target.usable()) {
+				String signature = signature(target);
+				targets.put(signature, target);
+				topicsBySignature.computeIfAbsent(signature, k -> new ArrayList<>()).add(KafkaClusters.PURPOSES.get(purpose));
+			}
+		}
+		return topicsBySignature;
+	}
+
 	private void loop() {
-		org.apache.kafka.clients.consumer.Consumer<String, String> consumer = null;
-		String servers = "";
+		Map<String, Listener> listeners = new HashMap<>();
+		Map<String, Integer> failures = new HashMap<>();
+		Map<String, Long> retryAt = new HashMap<>();
 		while (running) {
 			try {
-				if (!usable()) {
-					consumer = close(consumer);
-					connectedAt = 0;
+				Map<String, KafkaClusters.Target> targets = new HashMap<>();
+				Map<String, List<String>> wanted = wanted(targets);
+				for (String signature : List.copyOf(listeners.keySet())) {
+					Listener held = listeners.get(signature);
+					if (!wanted.containsKey(signature) || !wanted.get(signature).equals(held.topics())) {
+						close(held.consumer());
+						listeners.remove(signature);
+						connectedAt.remove(signature);
+					}
+				}
+				if (wanted.isEmpty()) {
 					pause(WealthServiceConstants.KAFKA_RETRY_MILLIS);
 					continue;
 				}
-				KafkaClusters.Target now = target();
-				if (consumer == null || !servers.equals(signature(now))) {
-					close(consumer);
-					servers = signature(now);
-					consumer = consumerFactory.apply(consumerProperties(now));
-					consumer.subscribe(List.of(WealthServiceConstants.KAFKA_TOPIC_MONEY));
+				long millis = Math.max(100, WealthServiceConstants.KAFKA_POLL_MILLIS / wanted.size());
+				boolean polled = false;
+				for (Map.Entry<String, List<String>> entry : wanted.entrySet()) {
+					String signature = entry.getKey();
+					if (clock.getAsLong() < retryAt.getOrDefault(signature, 0L)) {
+						continue;
+					}
+					try {
+						Listener held = listeners.get(signature);
+						if (held == null) {
+							org.apache.kafka.clients.consumer.Consumer<String, String> consumer = consumerFactory.apply(consumerProperties(targets.get(signature)));
+							consumer.subscribe(entry.getValue());
+							held = new Listener(consumer, entry.getValue());
+							listeners.put(signature, held);
+						}
+						ConsumerRecords<String, String> records = held.consumer().poll(Duration.ofMillis(millis));
+						polled = true;
+						if (!held.consumer().assignment().isEmpty()) {
+							markConnected(signature);
+							complained = false;
+							failures.remove(signature);
+						}
+						for (ConsumerRecord<String, String> record : records) {
+							handle(record);
+						}
+					} catch (RuntimeException e) {
+						if (!complained) {
+							complained = true;
+							LOGGER.warn("A Kafka consumer stopped (" + e.getClass().getSimpleName() + "); it is retried every few seconds");
+						}
+						Listener broken = listeners.remove(signature);
+						if (broken != null) {
+							close(broken.consumer());
+						}
+						connectedAt.remove(signature);
+						int failed = Math.min(failures.merge(signature, 1, Integer::sum), WealthServiceConstants.KAFKA_RETRY_DOUBLINGS + 1);
+						failures.put(signature, failed);
+						retryAt.put(signature, clock.getAsLong() + (WealthServiceConstants.KAFKA_RETRY_MILLIS << (failed - 1)));
+					}
 				}
-				ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(WealthServiceConstants.KAFKA_POLL_MILLIS));
-				if (!consumer.assignment().isEmpty()) {
-					connectedAt = clock.getAsLong();
-					complained = false;
-					failures = 0;
-				}
-				for (ConsumerRecord<String, String> record : records) {
-					handle(record);
+				if (!polled) {
+					pause(WealthServiceConstants.KAFKA_POLL_MILLIS);
 				}
 			} catch (RuntimeException e) {
-				if (!complained) {
-					complained = true;
-					LOGGER.warn("The Kafka consumer stopped (" + e.getClass().getSimpleName() + "); it is retried every few seconds");
-				}
-				consumer = close(consumer);
-				connectedAt = 0;
-				failures = Math.min(failures + 1, WealthServiceConstants.KAFKA_RETRY_DOUBLINGS + 1);
-				pause(WealthServiceConstants.KAFKA_RETRY_MILLIS << (failures - 1));
+				LOGGER.warn("The Kafka loop hit " + e.getClass().getSimpleName() + "; it carries on");
+				pause(WealthServiceConstants.KAFKA_RETRY_MILLIS);
 			}
 		}
-		close(consumer);
+		listeners.values().forEach(held -> close(held.consumer()));
 	}
 
-	// Only refresh and Gmail read requests are handled; a failing handler never stops the consumer.
+	// Only refresh, Gmail and broker requests are handled; a failing handler never stops the consumer and its request is parked on dead-letters.
 	void handle(ConsumerRecord<String, String> record) {
 		Header header = record.headers().lastHeader(WealthServiceConstants.KAFKA_HEADER_EVENT);
 		if (header == null) {
@@ -235,6 +295,28 @@ public class NexusEventServiceImple implements IfNexusEventService {
 			target.accept(record.value());
 		} catch (RuntimeException e) {
 			LOGGER.warn("A " + event + " request could not be handled (" + e.getClass().getSimpleName() + ")");
+			park(record, event, e);
+		}
+	}
+
+	// Best effort: the request, its type, the topic it came from and the error class go to dead-letters; a failure here is only logged.
+	private void park(ConsumerRecord<String, String> record, String event, RuntimeException error) {
+		String purpose = WealthServiceConstants.KAFKA_PURPOSE_DEAD_LETTERS;
+		KafkaClusters.Target target = clusters.forPurpose(purpose);
+		if (!target.usable() || clock.getAsLong() < breakerOpenUntil.getOrDefault(purpose, 0L)) {
+			return;
+		}
+		try {
+			ProducerRecord<String, String> parked = new ProducerRecord<>(KafkaClusters.PURPOSES.get(purpose), record.key(), record.value());
+			parked.headers().add(WealthServiceConstants.KAFKA_HEADER_EVENT, event.getBytes(StandardCharsets.UTF_8));
+			parked.headers().add(WealthServiceConstants.KAFKA_HEADER_FAILED_TOPIC, String.valueOf(record.topic()).getBytes(StandardCharsets.UTF_8));
+			parked.headers().add(WealthServiceConstants.KAFKA_HEADER_FAILED_ERROR, error.getClass().getSimpleName().getBytes(StandardCharsets.UTF_8));
+			producer(purpose, target).send(parked).get(WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (Exception e) {
+			breakerOpenUntil.put(purpose, clock.getAsLong() + WealthServiceConstants.KAFKA_BREAKER_PAUSE_MILLIS);
+			LOGGER.warn("A failed " + event + " request could not be parked on dead-letters (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 
@@ -255,12 +337,12 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		return props;
 	}
 
-	private synchronized Producer<String, String> producer() {
-		KafkaClusters.Target now = target();
-		String servers = signature(now);
-		if (producer == null || !servers.equals(producerServers)) {
-			closeProducer();
-			Map<String, Object> props = now.properties();
+	private synchronized Producer<String, String> producer(String purpose, KafkaClusters.Target target) {
+		String servers = signature(target);
+		Producer<String, String> held = producers.get(purpose);
+		if (held == null || !servers.equals(producerSignatures.get(purpose))) {
+			closeProducer(held);
+			Map<String, Object> props = target.properties();
 			props.put("key.serializer", "org.apache.kafka.common.serialization.StringSerializer");
 			props.put("value.serializer", "org.apache.kafka.common.serialization.StringSerializer");
 			props.put("max.block.ms", WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS);
@@ -269,24 +351,30 @@ public class NexusEventServiceImple implements IfNexusEventService {
 			props.put("acks", "1");
 			props.put("reconnect.backoff.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MS);
 			props.put("reconnect.backoff.max.ms", WealthServiceConstants.KAFKA_RECONNECT_BACKOFF_MAX_MS);
-			producer = producerFactory.apply(props);
-			producerServers = servers;
+			held = producerFactory.apply(props);
+			producers.put(purpose, held);
+			producerSignatures.put(purpose, servers);
 		}
-		return producer;
+		return held;
 	}
 
-	private synchronized void closeProducer() {
-		if (producer != null) {
+	private synchronized void closeProducers() {
+		producers.values().forEach(this::closeProducer);
+		producers.clear();
+		producerSignatures.clear();
+	}
+
+	private void closeProducer(Producer<String, String> held) {
+		if (held != null) {
 			try {
-				producer.close(Duration.ofSeconds(1));
+				held.close(Duration.ofSeconds(1));
 			} catch (RuntimeException e) {
 				LOGGER.warn("The Kafka producer did not close cleanly");
 			}
-			producer = null;
 		}
 	}
 
-	private org.apache.kafka.clients.consumer.Consumer<String, String> close(org.apache.kafka.clients.consumer.Consumer<String, String> consumer) {
+	private void close(org.apache.kafka.clients.consumer.Consumer<String, String> consumer) {
 		if (consumer != null) {
 			try {
 				consumer.close(Duration.ofSeconds(1));
@@ -294,7 +382,6 @@ public class NexusEventServiceImple implements IfNexusEventService {
 				LOGGER.warn("The Kafka consumer did not close cleanly");
 			}
 		}
-		return null;
 	}
 
 	private void pause(long millis) {

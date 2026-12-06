@@ -45,9 +45,7 @@ class NexusEventServiceImpleTest {
 
 	// The consumer counts as connected once Kafka has given it partitions; the loop sets this, the test sets it through the field.
 	private void consumerConnected() throws Exception {
-		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
-		field.setAccessible(true);
-		field.setLong(events, now.get());
+		events.markConnected(events.signatureOf("money-events"));
 	}
 
 	@Test
@@ -86,9 +84,7 @@ class NexusEventServiceImpleTest {
 		consumerConnected();
 		MockProducer<String, String> failing = new MockProducer<>(false, new StringSerializer(), new StringSerializer());
 		NexusEventServiceImple failingEvents = new NexusEventServiceImple(kafka, now::get, props -> failing, props -> mock(Consumer.class));
-		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
-		field.setAccessible(true);
-		field.setLong(failingEvents, now.get());
+		failingEvents.markConnected(failingEvents.signatureOf("money-events"));
 		AtomicReference<Boolean> result = new AtomicReference<>();
 		Thread sender = new Thread(() -> result.set(failingEvents.publishRefresh("k", "p")));
 		sender.start();
@@ -109,6 +105,7 @@ class NexusEventServiceImpleTest {
 
 		assertTrue(events.publishGmailSync("u1", "{\"userId\":\"u1\",\"kind\":\"all\"}"));
 		var sent = producer.history().get(0);
+		assertEquals("wealth.cmd.transactions", sent.topic());
 		assertEquals("u1", sent.key());
 		assertEquals("gmail.sync", new String(sent.headers().lastHeader("eventType").value(), StandardCharsets.UTF_8));
 
@@ -164,9 +161,7 @@ class NexusEventServiceImpleTest {
 			built.set(props);
 			return producer;
 		}, props -> mock(Consumer.class));
-		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
-		field.setAccessible(true);
-		field.setLong(chosen, now.get());
+		chosen.markConnected(chosen.signatureOf("money-events"));
 
 		assertTrue(chosen.publishRefresh("k", "p"));
 
@@ -187,6 +182,7 @@ class NexusEventServiceImpleTest {
 
 		assertTrue(events.publishBrokerSync("u1", "u1"));
 		var sent = producer.history().get(0);
+		assertEquals("wealth.cmd.investments", sent.topic());
 		assertEquals("u1", sent.key());
 		assertEquals("broker.sync", new String(sent.headers().lastHeader("eventType").value(), StandardCharsets.UTF_8));
 
@@ -203,9 +199,7 @@ class NexusEventServiceImpleTest {
 		Producer<String, String> boom = org.mockito.Mockito.mock(Producer.class);
 		org.mockito.Mockito.when(boom.send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class))).thenThrow(new RuntimeException("broker gone"));
 		NexusEventServiceImple breaking = new NexusEventServiceImple(kafka, now::get, props -> boom, props -> mock(Consumer.class));
-		java.lang.reflect.Field field = NexusEventServiceImple.class.getDeclaredField("connectedAt");
-		field.setAccessible(true);
-		field.setLong(breaking, now.get());
+		breaking.markConnected(breaking.signatureOf("money-events"));
 
 		assertEquals(false, breaking.publishRefresh("k", "p"));
 		assertEquals(false, breaking.publishRefresh("k", "p"));
@@ -213,8 +207,49 @@ class NexusEventServiceImpleTest {
 		org.mockito.Mockito.verify(boom, org.mockito.Mockito.times(2)).send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class));
 
 		now.addAndGet(31_000);
-		field.setLong(breaking, now.get());
+		breaking.markConnected(breaking.signatureOf("money-events"));
 		breaking.publishRefresh("k", "p");
 		org.mockito.Mockito.verify(boom, org.mockito.Mockito.times(3)).send(org.mockito.ArgumentMatchers.any(org.apache.kafka.clients.producer.ProducerRecord.class));
+	}
+
+	@Test
+	void aRequestThatFailsInItsHandlerIsParkedOnTheDeadLettersTopic() {
+		events.onGmailSync(payload -> {
+			throw new IllegalStateException("boom");
+		});
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("wealth.cmd.transactions", 0, 0, "u1", "{\"userId\":\"u1\"}");
+		record.headers().add("eventType", "gmail.sync".getBytes(StandardCharsets.UTF_8));
+
+		events.handle(record);
+
+		assertEquals(1, producer.history().size());
+		var parked = producer.history().get(0);
+		assertEquals("wealth.dlt", parked.topic());
+		assertEquals("u1", parked.key());
+		assertEquals("{\"userId\":\"u1\"}", parked.value());
+		assertEquals("wealth.cmd.transactions", new String(parked.headers().lastHeader("failedTopic").value(), StandardCharsets.UTF_8));
+		assertEquals("IllegalStateException", new String(parked.headers().lastHeader("failedError").value(), StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void eachKindOfRequestGoesToTheClusterChosenForItsOwnTopic() throws Exception {
+		com.wealth.bss.config.KafkaClusters clusters = new com.wealth.bss.config.KafkaClusters(kafka);
+		clusters.put(new com.wealth.bss.config.KafkaClusters.Cluster("ntail", "eu.example.com:9092", "PLAIN", "default", "pw", "", true));
+		clusters.choose("cmd-investments", "ntail");
+		java.util.List<String> servers = new java.util.ArrayList<>();
+		NexusEventServiceImple split = new NexusEventServiceImple(clusters, now::get, props -> {
+			servers.add(String.valueOf(props.get("bootstrap.servers")));
+			return producer;
+		}, props -> mock(Consumer.class));
+		split.markConnected(split.signatureOf("money-events"));
+		split.markConnected(split.signatureOf("cmd-investments"));
+
+		assertTrue(split.publishRefresh("k", "p"));
+		assertTrue(split.publishBrokerSync("u1", "u1"));
+
+		assertEquals(2, servers.size());
+		assertEquals("eu.example.com:9092", servers.get(1));
+		assertEquals("wealth.money-events", producer.history().get(0).topic());
+		assertEquals("wealth.cmd.investments", producer.history().get(1).topic());
 	}
 }

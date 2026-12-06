@@ -480,9 +480,16 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		String decision = request.getDecision() == null ? "" : request.getDecision().trim();
 		if (WealthServiceConstants.DECISION_RESTORE.equals(decision)) {
 			// Undo of Ignore: no transaction or balance row was written by a dismissal, so only the line's state returns.
+			// One open balance-gap line per account: an older one cannot come back beside a newer open one.
+			WealthTransactionWorkflowEntity dismissed = workflowDao.find(userId, request.getId());
+			if (dismissed != null && WealthServiceConstants.WORKFLOW_SOURCE_BALANCE.equals(dismissed.getSource()) && dismissed.getAccountId() != null
+					&& workflowDao.findOpen(userId).stream().anyMatch(r -> WealthServiceConstants.WORKFLOW_SOURCE_BALANCE.equals(r.getSource()) && dismissed.getAccountId().equals(r.getAccountId()))) {
+				throw new KarthiException(BaseError.WORKFLOW_DECISION_INVALID);
+			}
 			if (!workflowDao.restore(userId, request.getId())) {
 				throw new KarthiException(BaseError.WORKFLOW_NOT_FOUND);
 			}
+			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 			return true;
 		}
 		WealthTransactionWorkflowEntity row = workflowDao.find(userId, request.getId());

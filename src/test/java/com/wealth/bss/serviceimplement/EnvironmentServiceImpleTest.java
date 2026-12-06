@@ -653,6 +653,20 @@ class EnvironmentServiceImpleTest {
 	}
 
 	@Test
+	void theBffToBssAddressNeedsAnAdminButTheUiToBffAddressNeedsOnlyTheScreen() {
+		org.mockito.Mockito.doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		ConnectionRequestDto bss = request("http://172.27.99.226:8081");
+		bss.setKey("bff_to_bss");
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.addressSave(bss)));
+		verify(settings, never()).saveAddress(anyString(), anyString());
+
+		ConnectionRequestDto ui = request("http://172.27.99.226:3000");
+		ui.setKey("ui_to_bff");
+		service.addressSave(ui);
+		verify(settings).saveAddress("ui_to_bff", "http://172.27.99.226:3000");
+	}
+
+	@Test
 	void aServicePicksItsAddressOnlyWithTheSharedKey() {
 		ConnectionRequestDto pick = request("http://localhost:8081");
 		pick.setKey("bff_to_bss");

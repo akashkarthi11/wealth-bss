@@ -152,6 +152,9 @@ public final class WealthServiceConstants {
 	public static final int KAFKA_SERVERS_MAX = 5;
 	public static final int KAFKA_CLUSTERS_MAX = 5;
 	public static final String KAFKA_PURPOSE_MONEY = "money-events";
+	public static final String KAFKA_PURPOSE_TRANSACTIONS = "cmd-transactions";
+	public static final String KAFKA_PURPOSE_INVESTMENTS = "cmd-investments";
+	public static final String KAFKA_PURPOSE_DEAD_LETTERS = "dead-letters";
 	public static final int ORIGIN_MAX_LENGTH = 200;
 	public static final int USERNAME_MAX_LENGTH = 100;
 
@@ -748,6 +751,8 @@ public final class WealthServiceConstants {
 	public static final String KAFKA_TOPIC_MONEY = "wealth.money-events";
 	public static final String KAFKA_HEADER_EVENT = "eventType";
 	public static final String KAFKA_EVENT_CACHE_REFRESH = "cache.refresh";
+	public static final String KAFKA_HEADER_FAILED_TOPIC = "failedTopic";
+	public static final String KAFKA_HEADER_FAILED_ERROR = "failedError";
 	public static final String KAFKA_EVENT_GMAIL_SYNC = "gmail.sync";
 	public static final String KAFKA_EVENT_BROKER_SYNC = "broker.sync";
 	public static final String KAFKA_GROUP_NEXUS = "wealth-nexus";

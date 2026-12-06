@@ -321,7 +321,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 			row.setPurpose(purpose);
 			row.setTopic(topic);
 			row.setCluster(kafkaClusters.clusterOf(purpose));
-			row.setWired(WealthServiceConstants.KAFKA_PURPOSE_MONEY.equals(purpose));
+			row.setWired(java.util.Set.of(WealthServiceConstants.KAFKA_PURPOSE_MONEY, WealthServiceConstants.KAFKA_PURPOSE_TRANSACTIONS, WealthServiceConstants.KAFKA_PURPOSE_INVESTMENTS, WealthServiceConstants.KAFKA_PURPOSE_DEAD_LETTERS).contains(purpose));
 			dto.getPurposes().add(row);
 		});
 		return dto;
@@ -360,6 +360,10 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	public ConnectionDto addressSave(ConnectionRequestDto request) {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		String key = serviceAddressKey(request);
+		// The BFF to BSS address is admin only, as it is in the BFF; a role holding this screen can change the other address only.
+		if (WealthServiceConstants.SETTING_BFF_TO_BSS.equals(key)) {
+			requestContextService.requireAdmin();
+		}
 		String url = origin(request.getUrl());
 		settings.saveAddress(key, url);
 		return addressInfo(url);

@@ -25,6 +25,7 @@ import com.wealth.common.assembler.GenericAssembler;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.ThreadLocalDto;
 import com.wealth.common.model.dto.admin.MenuDto;
 import com.wealth.common.model.dto.admin.RecordsRequestDto;
 import com.wealth.common.model.dto.admin.RoleCreateRequestDto;
@@ -110,6 +111,11 @@ public class AdminServiceImple implements IfAdminService {
 		List<String> keys = entries.stream().map(WealthMenuEntity::getMenuKey).toList();
 		if (!keys.containsAll(request.getMenus())) {
 			throw new KarthiException(BaseError.UNKNOWN_MENU);
+		}
+		// Only an admin can edit the caller's own role, or newly give an admin-only entry (or a role could widen its own rights).
+		ThreadLocalDto caller = requestContextService.getRequestHeaderCache(RequestHeaderUtil.getUserId());
+		if (caller == null || request.getRole().equals(caller.getRole()) || grantsAdminOnly(request.getRole(), request.getMenus(), entries)) {
+			requestContextService.requireAdmin();
 		}
 		// A submenu cannot be on without the menu it belongs to.
 		for (WealthMenuEntity entry : entries) {
@@ -311,6 +317,13 @@ public class AdminServiceImple implements IfAdminService {
 			}
 		}
 		return result;
+	}
+
+	// True when the request adds an admin-only entry the role does not have now.
+	private boolean grantsAdminOnly(String role, List<String> requested, List<WealthMenuEntity> entries) {
+		List<String> current = savedMenusOrAll(role);
+		return entries.stream().anyMatch(entry -> requested.contains(entry.getMenuKey()) && !current.contains(entry.getMenuKey())
+				&& (entry.isAdminOnly() || parentIsAdminOnly(entry)));
 	}
 
 	// A submenu of an admin-only menu is admin only too.

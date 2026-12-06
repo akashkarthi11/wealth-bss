@@ -560,6 +560,27 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void restoringADismissedBalanceGapIsRefusedWhileANewerOneIsOpenForTheSameAccount() {
+		WealthTransactionWorkflowEntity old = open("");
+		old.setStatus("dismissed");
+		old.setSource("balance");
+		when(workflow.find(USER, ITEM)).thenReturn(old);
+		WealthTransactionWorkflowEntity newer = open("");
+		newer.setId("22222222-2222-2222-2222-222222222222");
+		newer.setSource("balance");
+		when(workflow.findOpen(USER)).thenReturn(List.of(newer));
+
+		assertEquals(BaseError.WORKFLOW_DECISION_INVALID, assertThrows(KarthiException.class, () -> service.decide(decision("restore"))).getMessage());
+		verify(workflow, never()).restore(any(), any());
+
+		newer.setAccountId("another-account");
+		when(workflow.restore(USER, ITEM)).thenReturn(true);
+		assertTrue(service.decide(decision("restore")));
+		verify(workflow).restore(USER, ITEM);
+		verify(nexus).evict("transactions", USER);
+	}
+
+	@Test
 	void onAcceptTheUserMayChooseTheAccountAndOnlyTheirOwnIsTaken() {
 		when(workflow.decide(any(), any(), any())).thenReturn(true);
 		when(workflow.find(USER, ITEM)).thenReturn(open(""));
