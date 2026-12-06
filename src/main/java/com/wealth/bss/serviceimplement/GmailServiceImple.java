@@ -935,8 +935,14 @@ public class GmailServiceImple implements IfGmailService {
 			try {
 				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
 				java.util.Set<String> searched = new java.util.HashSet<>();
-				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
+				List<String> found = client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX);
+					java.util.Set<String> stored = new java.util.HashSet<>(transactionDao.findReferences(userId, found.stream().map(id -> WealthServiceConstants.GMAIL_REF_PREFIX + refOf(box.slot(), id)).toList()));
+					for (String id : found) {
 					searched.add(id);
+					// A mail already stored as a transaction is not downloaded again.
+					if (stored.contains(WealthServiceConstants.GMAIL_REF_PREFIX + refOf(box.slot(), id))) {
+						continue;
+					}
 					GmailClient.Message mail = client.message(app.baseUrl(), access, id);
 					result.setRead(result.getRead() + 1);
 					BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text());

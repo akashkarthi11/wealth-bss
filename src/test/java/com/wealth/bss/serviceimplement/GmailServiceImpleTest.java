@@ -761,6 +761,19 @@ class GmailServiceImpleTest {
 	}
 
 	@Test
+	void aMailThatIsAlreadyStoredAsATransactionIsNotDownloadedAgain() {
+		connected();
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2"));
+		when(transactions.findReferences(eq("user-1"), any())).thenReturn(List.of("gmail:m1"));
+		when(client.message(API, "fresh-access", "m2")).thenReturn(new GmailClient.Message("alerts@hdfcbank.bank.in", "Your OTP is 123456 for a transaction"));
+
+		GmailFetchResultDto result = service.fetch();
+
+		assertEquals(1, result.getRead());
+		verify(client, never()).message(API, "fresh-access", "m1");
+	}
+
+	@Test
 	void readingAlertsSavesEachTransactionOnceForReviewAndShowsAStatedBalanceWithoutSavingIt() {
 		connected();
 		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2", "m3", "m4"));
