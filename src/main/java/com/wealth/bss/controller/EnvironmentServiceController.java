@@ -16,6 +16,7 @@ import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
 import com.wealth.common.model.dto.admin.KafkaClustersDto;
 import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
+import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -87,6 +88,24 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException {
 		LOGGER.info("Entering researchJobReset");
 		return responseTemplate.apires(environmentService.researchJobReset(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobGet() throws KarthiException {
+		LOGGER.info("Entering discoveryJobGet");
+		return responseTemplate.apires(environmentService.discoveryJobGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobUpdate(DiscoveryJobSettingsDto request) throws KarthiException {
+		LOGGER.info("Entering discoveryJobUpdate");
+		return responseTemplate.apires(environmentService.discoveryJobUpdate(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobReset() throws KarthiException {
+		LOGGER.info("Entering discoveryJobReset");
+		return responseTemplate.apires(environmentService.discoveryJobReset(), BaseError.Success);
 	}
 
 	@Override

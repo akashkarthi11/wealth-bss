@@ -22,6 +22,7 @@ import com.wealth.bss.common.model.entity.WealthSettingEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
+import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -48,18 +49,21 @@ public class EnvironmentSettings {
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
+	private final DiscoveryJobSettings discoveryJob;
 	private final KafkaClusters kafkaClusters;
 	// The standby database switches; absent when there is no standby database (and in the unit tests).
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private DatabaseFailover failover;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
-			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters) {
+			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob, DiscoveryJobSettings discoveryJob,
+			KafkaClusters kafkaClusters) {
 		this.kafkaClusters = kafkaClusters;
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
 		this.databaseCopyJob = databaseCopyJob;
+		this.discoveryJob = discoveryJob;
 		this.gmailJobs = gmailJobs;
 		this.dao = dao;
 		this.cipher = cipher;
@@ -84,6 +88,7 @@ public class EnvironmentSettings {
 			pickInterestJob(find(rows, WealthServiceConstants.SETTING_JOB_INTEREST));
 			pickResearchJob(find(rows, WealthServiceConstants.SETTING_JOB_RESEARCH));
 			pickDatabaseCopyJob(find(rows, WealthServiceConstants.SETTING_JOB_DATABASE_COPY));
+			pickDiscoveryJob(find(rows, WealthServiceConstants.SETTING_JOB_DISCOVERY));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -240,6 +245,43 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The news research job settings could not be written", e);
+		}
+	}
+
+	// Same again for AI Discover's daily debate cap: on its own, so a missing migration or a row that is not valid leaves the deployed default in use.
+	private void pickDiscoveryJob(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty()) {
+				dao.insertIfMissing(atBoot(entity(WealthServiceConstants.SETTING_JOB_DISCOVERY, discoveryJson(DiscoveryJobSettings.defaults()), null, null)));
+				return;
+			}
+			DiscoveryJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), DiscoveryJobSettingsDto.class);
+			DiscoveryJobSettings.Values values = new DiscoveryJobSettings.Values(saved.getMaxDebatesPerDay());
+			if (DiscoveryJobSettings.valid(values)) {
+				discoveryJob.set(values);
+			} else {
+				LOGGER.warn("The saved AI Discover debate cap is not valid; the deployed one is used");
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("AI Discover's debate cap could not be picked from wealth_settings; the deployed one is used: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveDiscoveryJob(DiscoveryJobSettings.Values values) {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_DISCOVERY, discoveryJson(values), null, null));
+	}
+
+	public void resetDiscoveryJob() {
+		dao.upsert(entity(WealthServiceConstants.SETTING_JOB_DISCOVERY, discoveryJson(DiscoveryJobSettings.defaults()), null, null));
+	}
+
+	private static String discoveryJson(DiscoveryJobSettings.Values values) {
+		DiscoveryJobSettingsDto dto = new DiscoveryJobSettingsDto();
+		dto.setMaxDebatesPerDay(values.maxDebatesPerDay());
+		try {
+			return JSON.writeValueAsString(dto);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("AI Discover's debate cap could not be written", e);
 		}
 	}
 

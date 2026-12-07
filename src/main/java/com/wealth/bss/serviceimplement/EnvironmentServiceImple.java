@@ -23,6 +23,7 @@ import com.wealth.bss.config.EnvironmentSettings;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.InterestJobSettings;
 import com.wealth.bss.config.DatabaseCopyJobSettings;
+import com.wealth.bss.config.DiscoveryJobSettings;
 import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.config.GmailJobSettings;
 import com.wealth.bss.config.JobSettings;
@@ -48,6 +49,7 @@ import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
+import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
 import com.wealth.common.model.dto.admin.JobSettingsDto;
 
@@ -73,6 +75,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final InterestJobSettings interestJob;
 	private final ResearchJobSettings researchJob;
 	private final DatabaseCopyJobSettings databaseCopyJob;
+	private final DiscoveryJobSettings discoveryJob;
 	private final KafkaClusters kafkaClusters;
 	private final String serviceKey;
 	private final String accessKey;
@@ -93,11 +96,13 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 
 	public EnvironmentServiceImple(IfRequestContextService requestContextService, RedisEndpoint redis, KafkaEndpoint kafka, PostgresEndpoint postgres, EnvironmentSettings settings,
 			JobSettings jobs, GmailJobSettings gmailJobs, EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob,
-			DatabaseCopyJobSettings databaseCopyJob, KafkaClusters kafkaClusters, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey, @Value("${wealth.access.key:}") String accessKey) {
+			DatabaseCopyJobSettings databaseCopyJob, DiscoveryJobSettings discoveryJob, KafkaClusters kafkaClusters, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey,
+			@Value("${wealth.access.key:}") String accessKey) {
 		this.evidenceJob = evidenceJob;
 		this.interestJob = interestJob;
 		this.researchJob = researchJob;
 		this.databaseCopyJob = databaseCopyJob;
+		this.discoveryJob = discoveryJob;
 		this.kafkaClusters = kafkaClusters;
 		this.jobs = jobs;
 		this.gmailJobs = gmailJobs;
@@ -518,6 +523,43 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(researchJob.isCustomised());
 		dto.setLastRunAt(researchJob.lastRunAt() == null ? null : researchJob.lastRunAt().toString());
 		dto.setLastNote(researchJob.lastNote());
+		return dto;
+	}
+
+	@Override
+	public DiscoveryJobSettingsDto discoveryJobGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		return discoveryJobInfo();
+	}
+
+	@Override
+	public DiscoveryJobSettingsDto discoveryJobUpdate(DiscoveryJobSettingsDto request) {
+		String methodName = "discoveryJobUpdate";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		DiscoveryJobSettings.Values values = request == null ? null : new DiscoveryJobSettings.Values(request.getMaxDebatesPerDay());
+		if (!DiscoveryJobSettings.valid(values)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveDiscoveryJob(values);
+		discoveryJob.set(values);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return discoveryJobInfo();
+	}
+
+	@Override
+	public DiscoveryJobSettingsDto discoveryJobReset() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		settings.resetDiscoveryJob();
+		discoveryJob.reset();
+		return discoveryJobInfo();
+	}
+
+	private DiscoveryJobSettingsDto discoveryJobInfo() {
+		DiscoveryJobSettings.Values now = discoveryJob.current();
+		DiscoveryJobSettingsDto dto = new DiscoveryJobSettingsDto();
+		dto.setMaxDebatesPerDay(now.maxDebatesPerDay());
+		dto.setCustomised(discoveryJob.isCustomised());
 		return dto;
 	}
 

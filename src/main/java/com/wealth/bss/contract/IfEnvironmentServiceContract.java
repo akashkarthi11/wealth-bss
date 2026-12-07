@@ -14,6 +14,7 @@ import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
 import com.wealth.common.model.dto.admin.KafkaClustersDto;
 import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
+import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -120,6 +121,15 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_RESEARCH_JOBS_RESET)
 	ResponseEntity<ApiResponse<ResearchJobSettingsDto, Void>> researchJobReset() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DISCOVERY_JOBS_GET)
+	ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DISCOVERY_JOBS_UPDATE)
+	ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobUpdate(@RequestBody DiscoveryJobSettingsDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_DISCOVERY_JOBS_RESET)
+	ResponseEntity<ApiResponse<DiscoveryJobSettingsDto, Void>> discoveryJobReset() throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_DATABASE_COPY_JOBS_GET)
 	ResponseEntity<ApiResponse<DatabaseCopyJobSettingsDto, Void>> databaseCopyJobGet() throws KarthiException;

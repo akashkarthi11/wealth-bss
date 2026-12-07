@@ -39,6 +39,7 @@ class EnvironmentServiceImpleTest {
 	private com.wealth.bss.config.InterestJobSettings interestJob;
 	private com.wealth.bss.config.ResearchJobSettings researchJob;
 	private com.wealth.bss.config.DatabaseCopyJobSettings databaseCopyJob;
+	private com.wealth.bss.config.DiscoveryJobSettings discoveryJob;
 	private com.wealth.bss.config.KafkaClusters clusters;
 	private EnvironmentServiceImple service;
 
@@ -56,7 +57,9 @@ class EnvironmentServiceImpleTest {
 		interestJob = new com.wealth.bss.config.InterestJobSettings();
 		researchJob = new com.wealth.bss.config.ResearchJobSettings();
 		databaseCopyJob = new com.wealth.bss.config.DatabaseCopyJobSettings();
-		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, clusters, "the-service-key", "deployed-code");
+		discoveryJob = new com.wealth.bss.config.DiscoveryJobSettings();
+		service = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, discoveryJob, clusters, "the-service-key",
+				"deployed-code");
 		when(postgres.current()).thenReturn("db.example.com:5432");
 		when(postgres.defaultAddress()).thenReturn("db.example.com:5432");
 		when(redis.current()).thenReturn("redis.example.com:6379");
@@ -675,7 +678,8 @@ class EnvironmentServiceImpleTest {
 		assertEquals("http://172.27.99.226:8081", service.pickAddress("the-service-key", pick).getUrl());
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress("wrong", pick)));
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> service.pickAddress(null, pick)));
-		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, clusters, "", "");
+		EnvironmentServiceImple noKey = new EnvironmentServiceImple(context, redis, kafka, postgres, settings, jobs, gmailJobs, evidenceJob, interestJob, researchJob, databaseCopyJob, discoveryJob,
+				clusters, "", "");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, codeOf(() -> noKey.pickAddress("", pick)));
 	}
 

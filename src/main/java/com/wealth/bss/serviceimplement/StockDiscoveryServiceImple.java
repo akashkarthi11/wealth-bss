@@ -21,13 +21,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
 import com.wealth.bss.common.model.entity.WealthDiscoveryIdeaEntity;
 import com.wealth.bss.common.model.entity.WealthDiscoveryProgressEntity;
 import com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity;
+import com.wealth.bss.config.DiscoveryJobSettings;
 import com.wealth.bss.config.NseFilingClient;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
@@ -53,9 +53,6 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	// A share whose debate still asked for more data after the further search is debated again after this many days, not written off.
 	static final int UNDECIDED_RECHECK_DAYS = 7;
 	static final String STILL_DATA_REQUIRED = "DATA REQUIRED after the debate and a further search";
-	// At most this many debates a day, so the search does not use up the AI model the held shares also need.
-	// Overridable via WEALTH_DISCOVERY_MAX_DEBATES_PER_DAY so the cap can change without a redeploy.
-	static final int DEFAULT_MAX_DEBATES_PER_DAY = 8;
 	// The largest share of a portfolio one listed share may be given, in percent, whatever the debate said.
 	private static final BigDecimal MAX_ALLOCATION = new BigDecimal("5");
 	private static final BigDecimal DEFAULT_ALLOCATION = BigDecimal.ONE;
@@ -88,7 +85,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	private final NseFilingClient nse;
 	private final Clock clock;
 	private final String archive;
-	private final int maxDebatesPerDay;
+	private final DiscoveryJobSettings discoverySettings;
 	// Kept in memory: a restart of this server ends the wait, and the next step simply tries again.
 	private volatile Instant pausedUntil = Instant.EPOCH;
 	private volatile String pauseReason = "";
@@ -96,22 +93,21 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	private final AtomicInteger refusals = new AtomicInteger();
 
 	@Autowired
-	public StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse,
-			@Value("${wealth.discovery.max-debates-per-day:" + DEFAULT_MAX_DEBATES_PER_DAY + "}") int maxDebatesPerDay) {
-		this(dao, advisor, nse, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), ARCHIVE, maxDebatesPerDay);
+	public StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse, DiscoveryJobSettings discoverySettings) {
+		this(dao, advisor, nse, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), ARCHIVE, discoverySettings);
 	}
 
 	StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse, Clock clock, String archive) {
-		this(dao, advisor, nse, clock, archive, DEFAULT_MAX_DEBATES_PER_DAY);
+		this(dao, advisor, nse, clock, archive, new DiscoveryJobSettings());
 	}
 
-	StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse, Clock clock, String archive, int maxDebatesPerDay) {
+	StockDiscoveryServiceImple(IfWealthDiscoveryDao dao, IfStockAdvisorService advisor, NseFilingClient nse, Clock clock, String archive, DiscoveryJobSettings discoverySettings) {
 		this.dao = dao;
 		this.advisor = advisor;
 		this.nse = nse;
 		this.clock = clock;
 		this.archive = archive;
-		this.maxDebatesPerDay = maxDebatesPerDay;
+		this.discoverySettings = discoverySettings;
 	}
 
 	@Override
@@ -181,6 +177,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		if (universe == 0) {
 			return "The list of shares has not been read yet. The search starts by itself.";
 		}
+		int maxDebatesPerDay = discoverySettings.current().maxDebatesPerDay();
 		if (dao.countDebatedSince(dayStart()) >= maxDebatesPerDay) {
 			return "Today's " + maxDebatesPerDay + " debates are done. The search goes on tomorrow.";
 		}
@@ -205,7 +202,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 				}
 			}
 		}
-		if (dao.countOpenIdeas() >= WANTED || !dao.findInProgress().isEmpty() || dao.countDebatedSince(dayStart()) >= maxDebatesPerDay || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
+		if (dao.countOpenIdeas() >= WANTED || !dao.findInProgress().isEmpty() || dao.countDebatedSince(dayStart()) >= discoverySettings.current().maxDebatesPerDay() || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
 			return null;
 		}
 		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS);

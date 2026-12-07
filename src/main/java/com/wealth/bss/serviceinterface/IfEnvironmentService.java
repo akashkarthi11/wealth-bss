@@ -6,6 +6,7 @@ import com.wealth.common.model.dto.admin.KafkaClusterRequestDto;
 import com.wealth.common.model.dto.admin.KafkaClustersDto;
 import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
+import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
@@ -105,6 +106,15 @@ public interface IfEnvironmentService {
 
 	// Admin: back to the deployed news research settings.
 	ResearchJobSettingsDto researchJobReset();
+
+	// Admin: AI Discover's daily debate cap, so the search does not use up the AI model the held shares also need.
+	DiscoveryJobSettingsDto discoveryJobGet();
+
+	// Admin: saves AI Discover's daily debate cap (1 to 50) and uses it at once.
+	DiscoveryJobSettingsDto discoveryJobUpdate(DiscoveryJobSettingsDto request);
+
+	// Admin: back to the deployed debate cap.
+	DiscoveryJobSettingsDto discoveryJobReset();
 
 	// Admin: the BFF database copy job cron (blank means the BFF env cron is used). INVALID_REQUEST for a text that is not a six-field cron.
 	DatabaseCopyJobSettingsDto databaseCopyJobGet();

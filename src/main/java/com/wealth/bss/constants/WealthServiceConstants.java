@@ -104,6 +104,14 @@ public final class WealthServiceConstants {
 	public static final int RESEARCH_JOB_DEFAULT_HOURS = 3;
 	public static final int RESEARCH_JOB_MIN_HOURS = 1;
 	public static final int RESEARCH_JOB_MAX_HOURS = 24;
+	// AI Discover's daily debate cap: its settings row (wealth_settings), admin routes, deployed default and allowed range.
+	public static final String SETTING_JOB_DISCOVERY = "job_discovery";
+	public static final String ENV_DISCOVERY_JOBS_GET = "/jobs/discovery/get";
+	public static final String ENV_DISCOVERY_JOBS_UPDATE = "/jobs/discovery/update";
+	public static final String ENV_DISCOVERY_JOBS_RESET = "/jobs/discovery/reset";
+	public static final int DISCOVERY_JOB_MIN_DEBATES = 1;
+	public static final int DISCOVERY_JOB_MAX_DEBATES = 50;
+	public static final int DISCOVERY_JOB_DEFAULT_DEBATES = 8;
 	public static final int WEB_RESEARCH_MAX_CALLS = 5;
 	public static final String USAGE_JOB_EVIDENCE = "stock-evidence";
 	// The default start time (IST) and the earliest and latest an admin may choose: after the market's final minutes, so a half-finished day is never stored.
@@ -356,6 +364,7 @@ public final class WealthServiceConstants {
 	// Settings > Claude work (admin, read only): the work items of the claude_agent handler in wealth_job_queue.
 	public static final String CLAUDE_WORK_BASE = "/wealth-service/api/v1/claude-work";
 	public static final String CLAUDE_WORK_LIST = CLAUDE_WORK_BASE + "/list";
+	public static final String CLAUDE_WORK_STOP = CLAUDE_WORK_BASE + "/stop";
 	public static final String CLAUDE_AGENT_HANDLER = "claude_agent";
 	public static final int CLAUDE_WORK_LIMIT = 100;
 	public static final int CLAUDE_WORK_TEXT_MAX = 2000;
@@ -750,9 +759,9 @@ public final class WealthServiceConstants {
 	public static final int NEXUS_MEMO_VERSION_DAYS = 1;
 	public static final String KAFKA_TOPIC_MONEY = "wealth.money-events";
 	public static final String KAFKA_HEADER_EVENT = "eventType";
-	public static final String KAFKA_EVENT_CACHE_REFRESH = "cache.refresh";
 	public static final String KAFKA_HEADER_FAILED_TOPIC = "failedTopic";
 	public static final String KAFKA_HEADER_FAILED_ERROR = "failedError";
+	public static final String KAFKA_EVENT_CACHE_REFRESH = "cache.refresh";
 	public static final String KAFKA_EVENT_GMAIL_SYNC = "gmail.sync";
 	public static final String KAFKA_EVENT_BROKER_SYNC = "broker.sync";
 	public static final String KAFKA_GROUP_NEXUS = "wealth-nexus";
