@@ -16,12 +16,16 @@ import org.springframework.stereotype.Service;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfJvmService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.JvmCompactDto;
 import com.wealth.common.model.dto.admin.JvmPoolDto;
 import com.wealth.common.model.dto.admin.JvmStatusDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 @Service
 public class JvmServiceImple implements IfJvmService {
 
+	private static final KarthiLogger LOGGER = new KarthiLogger(JvmServiceImple.class);
 	private static final Path PROC_STATUS = Path.of("/proc/self/status");
 	private static final Path PROC_MEMINFO = Path.of("/proc/meminfo");
 	private static final long KB = 1024L;
@@ -35,6 +39,28 @@ public class JvmServiceImple implements IfJvmService {
 	@Override
 	public JvmStatusDto status() {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_JVM);
+		return read();
+	}
+
+	// One run at a time: a second request waits for the first to finish.
+	@Override
+	public synchronized JvmCompactDto compact() {
+		String methodName = "compact";
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_JVM);
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName + " | by=" + RequestHeaderUtil.getUserId());
+		JvmCompactDto result = new JvmCompactDto();
+		result.setBefore(read());
+		long started = System.nanoTime();
+		// Asked for on purpose: a full collection packs the heap and lets Java hand unused heap back to the server.
+		System.gc();
+		result.setTookMs((System.nanoTime() - started) / 1_000_000);
+		result.setAfter(read());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | heapHeldBefore=" + result.getBefore().getHeapCommitted() + " heapHeldAfter="
+				+ result.getAfter().getHeapCommitted() + " tookMs=" + result.getTookMs());
+		return result;
+	}
+
+	private static JvmStatusDto read() {
 		JvmStatusDto dto = new JvmStatusDto();
 		MemoryUsage heap = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage();
 		MemoryUsage nonHeap = ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();

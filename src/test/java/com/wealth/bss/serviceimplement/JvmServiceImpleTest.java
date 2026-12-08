@@ -19,6 +19,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.admin.JvmCompactDto;
 import com.wealth.common.model.dto.admin.JvmStatusDto;
 
 class JvmServiceImpleTest {
@@ -42,6 +43,25 @@ class JvmServiceImpleTest {
 		IfRequestContextService context = mock(IfRequestContextService.class);
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(WealthServiceConstants.MENU_SETTINGS_JVM);
 		assertThrows(KarthiException.class, () -> new JvmServiceImple(context).status());
+	}
+
+	@Test
+	void compactChecksTheMenuAndGivesTheFiguresBeforeAndAfter() {
+		IfRequestContextService context = mock(IfRequestContextService.class);
+		JvmCompactDto result = new JvmServiceImple(context).compact();
+		verify(context).requireMenu(WealthServiceConstants.MENU_SETTINGS_JVM);
+		assertNotNull(result.getBefore());
+		assertNotNull(result.getAfter());
+		assertTrue(result.getTookMs() >= 0);
+		assertTrue(result.getAfter().getTakenAt() >= result.getBefore().getTakenAt());
+		assertTrue(result.getAfter().getGcCount() > result.getBefore().getGcCount());
+	}
+
+	@Test
+	void compactIsRefusedWithoutTheMenu() {
+		IfRequestContextService context = mock(IfRequestContextService.class);
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(WealthServiceConstants.MENU_SETTINGS_JVM);
+		assertThrows(KarthiException.class, () -> new JvmServiceImple(context).compact());
 	}
 
 	@Test

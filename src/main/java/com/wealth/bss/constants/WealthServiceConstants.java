@@ -813,6 +813,7 @@ public final class WealthServiceConstants {
 	public static final String API_USAGE_LIST = "/list";
 	public static final String JVM_BASE = "/wealth-service/api/v1/system/jvm";
 	public static final String JVM_STATUS = "/status";
+	public static final String JVM_COMPACT = "/compact";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
 	public static final String USAGE_BSS = "bss";
 	public static final String USAGE_BFF = "bff";

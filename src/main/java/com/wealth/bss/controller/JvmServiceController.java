@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.JvmCompactDto;
 import com.wealth.common.model.dto.admin.JvmStatusDto;
 
 @RestController
@@ -29,5 +30,11 @@ public class JvmServiceController implements IfJvmServiceContract {
 	public ResponseEntity<ApiResponse<JvmStatusDto, Void>> status() throws KarthiException {
 		LOGGER.info("Entering jvm status");
 		return responseTemplate.apires(jvmService.status(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<JvmCompactDto, Void>> compact() throws KarthiException {
+		LOGGER.info("Entering jvm compact");
+		return responseTemplate.apires(jvmService.compact(), BaseError.Success);
 	}
 }
