@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
@@ -101,6 +102,19 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void onlyChangedTablesAreCopiedWithTheTablesBelowThemAndTheAgentTables() {
+		Set<String> tables = Set.of("users", "orders", "items", "other", "wealth_stock_advisor_runs", "fresh");
+		List<ForeignKey> keys = List.of(new ForeignKey("o_u", "orders", "users", "d1"), new ForeignKey("i_o", "items", "orders", "d2"));
+		Map<String, String> before = Map.of("users", "1/0/0/1", "orders", "1/0/0/1", "items", "1/0/0/1", "other", "1/0/0/1", "wealth_stock_advisor_runs", "1/0/0/1");
+		Map<String, String> now = new java.util.HashMap<>(before);
+		now.put("fresh", "0/0/0/0");
+		assertEquals(Set.of("wealth_stock_advisor_runs", "fresh"), DatabaseCopyServiceImple.tablesToCopy(tables, keys, now, before, Set.of()));
+		now.put("users", "1/1/0/1");
+		assertEquals(Set.of("users", "orders", "items", "wealth_stock_advisor_runs", "fresh"), DatabaseCopyServiceImple.tablesToCopy(tables, keys, now, before, Set.of()));
+		assertTrue(DatabaseCopyServiceImple.tablesToCopy(tables, keys, now, before, Set.of("other")).contains("other"));
+	}
+
+	@Test
 	void theAgentRowsAreUpsertedByIdWhenTheMainHasNoChangeTimeOrTheStandbysCopyIsNewer() {
 		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
 		columns.put("id", "uuid");
@@ -113,6 +127,17 @@ class DatabaseCopyServiceImpleTest {
 				DatabaseCopyServiceImple.upsertSql(table, columns));
 		assertEquals("SELECT \"id\"::text, \"status\"::text, \"updated_at\"::text FROM \"wealth_stock_advisor_runs\" WHERE \"created_at\" > now() - make_interval(mins => ?) OR \"updated_at\" > now() - make_interval(mins => ?)",
 				DatabaseCopyServiceImple.pullSelect(table, java.util.List.copyOf(columns.keySet())));
+	}
+
+	// The pull puts the standby's copy over the main's row, so it may only take the rows the agent itself writes: the BSS's evidence (technical figures, statements) stays out.
+	@Test
+	void onlyTheAgentsOwnEvidenceRowsArePulledBackSoTheBsssFreshFiguresAreNeverOverwritten() {
+		String[] sources = DatabaseCopyServiceImple.AGENT_TABLES.stream().filter(t -> "wealth_stock_advisor_research_sources".equals(t[0])).findFirst().orElseThrow();
+
+		assertEquals("SELECT \"id\"::text, \"source_type\"::text FROM \"wealth_stock_advisor_research_sources\" WHERE (\"created_at\" > now() - make_interval(mins => ?) OR \"updt_dt\" > now() - make_interval(mins => ?)) "
+				+ "AND (\"run_id\" IS NOT NULL OR \"source_type\" = 'web_news')", DatabaseCopyServiceImple.pullSelect(sources, List.of("id", "source_type")));
+		// every other agent table is still pulled whole
+		assertTrue(DatabaseCopyServiceImple.AGENT_TABLES.stream().filter(t -> t != sources).allMatch(t -> t.length == 3));
 	}
 
 	@Test

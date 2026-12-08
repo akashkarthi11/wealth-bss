@@ -18,6 +18,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -32,7 +33,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
-// Hourly full copy of the main database into the standby in one standby transaction; the standby's triggers are off meanwhile, so the copy stays exact.
+// Copy of the main database into the standby in one standby transaction: every table the first time and once a day, otherwise only the changed tables and those below them by foreign key; the standby's triggers are off meanwhile, so the copy stays exact.
 // Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added. The standby's shape
 // follows the main's: a table the main has and the standby does not is created, and an existing table's columns are added, dropped or re-typed to match;
 // a table that still cannot be reconciled (e.g. a type with no safe ALTER) is skipped and logged, same as before.
@@ -51,7 +52,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	private static final String SEQUENCES = "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL";
 
 	// What the AI agent writes on the standby (it cannot reach the main): table, created column, updated column; parents before children. Pulled back into the main before every copy.
-	private static final List<String[]> AGENT_TABLES = List.of(
+	// An optional fourth entry names the rows that are the agent's: the rest of that table is the BSS's own, and a pull must never put the standby's older copy over it.
+	static final List<String[]> AGENT_TABLES = List.of(
 			new String[] { "wealth_stock_advisor_runs", "created_at", "updated_at" },
 			new String[] { "wealth_stock_advisor_run_jobs", "created_at", "updated_at" },
 			new String[] { "wealth_stock_advisor_messages", "created_at", "updt_dt" },
@@ -59,7 +61,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			new String[] { "wealth_stock_advisor_bull_bear_cases", "created_at", "updated_at" },
 			new String[] { "wealth_stock_advisor_predictions", "created_at", "updt_dt" },
 			new String[] { "wealth_stock_advisor_reports", "created_at", "updt_dt" },
-			new String[] { "wealth_stock_advisor_research_sources", "created_at", "updt_dt" });
+			new String[] { "wealth_stock_advisor_research_sources", "created_at", "updt_dt", "\"run_id\" IS NOT NULL OR \"source_type\" = 'web_news'" });
+	private static final String TABLE_STATS = "SELECT relname, n_tup_ins || '/' || n_tup_upd || '/' || n_tup_del || '/' || n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'";
+	private static final long FULL_COPY_MILLIS = 24L * 60 * 60 * 1000;
 	private static final int FULL_PULL_MINUTES = 1440;
 	private static final int QUICK_PULL_MINUTES = 15;
 
@@ -68,6 +72,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	private final DatabaseCopyJobSettings jobSettings;
 	private final String serviceKey;
 	private final AtomicBoolean running = new AtomicBoolean(false);
+	private final Map<String, Map<String, String>> lastStats = new ConcurrentHashMap<>();
+	private final Map<String, Long> lastFull = new ConcurrentHashMap<>();
 
 	public DatabaseCopyServiceImple(PostgresEndpoint postgres, DatabaseFailover failover, DatabaseCopyJobSettings jobSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
 		this.postgres = postgres;
@@ -108,17 +114,19 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		long started = System.currentTimeMillis();
 		try (Connection source = postgres.dataSource().getConnection(); Connection standby = second ? openSecondStandby() : openStandby()) {
 			long pulled = pullAgentWrites(source, standby, FULL_PULL_MINUTES);
-			Result result = copy(source, standby);
+			Result result = copy(source, standby, name);
 			if (pulled > 0) {
 				LOGGER.info("Database copy: " + pulled + " AI agent rows pulled back into the main first");
 			}
 			LOGGER.info("Database copy into the " + name + ": " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
+					+ (result.unchanged > 0 ? " (" + result.unchanged + " unchanged tables left as they were)" : "")
 					+ (result.created.isEmpty() ? "" : "; created: " + String.join(", ", result.created))
 					+ (result.columnsAdded.isEmpty() ? "" : "; columns added: " + result.columnsAdded)
 					+ (result.columnsDropped.isEmpty() ? "" : "; columns dropped: " + result.columnsDropped)
 					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
 			return result.tables;
 		} catch (Exception e) {
+			lastStats.remove(name);
 			LOGGER.warn("Database copy into the " + name + " failed, it keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
 			return 0;
 		}
@@ -207,8 +215,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	}
 
 	static String pullSelect(String[] table, List<String> names) {
+		String recent = quote(table[1]) + " > now() - make_interval(mins => ?) OR " + quote(table[2]) + " > now() - make_interval(mins => ?)";
 		return "SELECT " + String.join(", ", names.stream().map(c -> quote(c) + "::text").toList()) + " FROM " + quote(table[0])
-				+ " WHERE " + quote(table[1]) + " > now() - make_interval(mins => ?) OR " + quote(table[2]) + " > now() - make_interval(mins => ?)";
+				+ " WHERE " + (table.length > 3 ? "(" + recent + ") AND (" + table[3] + ")" : recent);
 	}
 
 	// Insert by id; an existing row is replaced only when it has no change time or the standby's copy was changed later.
@@ -245,6 +254,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 
 	static final class Result {
 		int tables;
+		int unchanged;
 		long rows;
 		final List<String> skipped = new ArrayList<>();
 		final List<String> created = new ArrayList<>();
@@ -324,7 +334,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		return blocked;
 	}
 
-	private Result copy(Connection source, Connection standby) throws SQLException {
+	private Result copy(Connection source, Connection standby, String name) throws SQLException {
 		Result result = new Result();
 		source.setAutoCommit(false);
 		standby.setAutoCommit(false);
@@ -376,6 +386,17 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				tables.remove(blocked);
 				result.skipped.add(blocked);
 			}
+			Set<String> all = tables;
+			Map<String, String> stats = tableStats(source);
+			boolean full = !lastStats.containsKey(name) || System.currentTimeMillis() - lastFull.getOrDefault(name, 0L) >= FULL_COPY_MILLIS;
+			if (!full) {
+				Set<String> forced = new HashSet<>(newTables);
+				forced.addAll(result.columnsAdded.keySet());
+				forced.addAll(result.columnsDropped.keySet());
+				Set<String> keep = tablesToCopy(tables, keys, stats, lastStats.get(name), forced);
+				result.unchanged = tables.size() - keep.size();
+				tables = keep;
+			}
 			Plan plan = plan(tables, keys);
 			try (Statement statement = standby.createStatement()) {
 				for (String table : plan.order) {
@@ -397,7 +418,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 					statement.execute("ALTER TABLE " + quote(key.child) + " ADD CONSTRAINT " + quote(key.name) + " " + key.definition);
 				}
 			}
-			addNewTableForeignKeys(standby, sourceKeys, newTables, tables);
+			addNewTableForeignKeys(standby, sourceKeys, newTables, all);
 			copySequences(source, standby);
 			try (Statement statement = standby.createStatement()) {
 				for (String table : plan.order) {
@@ -405,6 +426,10 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				}
 			}
 			standby.commit();
+			lastStats.put(name, stats);
+			if (full) {
+				lastFull.put(name, System.currentTimeMillis());
+			}
 			return result;
 		} catch (SQLException | RuntimeException e) {
 			standby.rollback();
@@ -412,6 +437,36 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		} finally {
 			source.rollback();
 		}
+	}
+
+	private Map<String, String> tableStats(Connection source) throws SQLException {
+		Map<String, String> stats = new TreeMap<>();
+		try (Statement statement = source.createStatement(); ResultSet rs = statement.executeQuery(TABLE_STATS)) {
+			while (rs.next()) {
+				stats.put(rs.getString(1), rs.getString(2));
+			}
+		}
+		return stats;
+	}
+
+	// Tables whose change counters moved since the last good copy, the AI agent tables, forced ones and tables never seen; plus every table below them by foreign key, as a truncate needs those too.
+	static Set<String> tablesToCopy(Set<String> tables, List<ForeignKey> keys, Map<String, String> now, Map<String, String> before, Set<String> forced) {
+		Set<String> copy = new HashSet<>();
+		for (String table : tables) {
+			if (forced.contains(table) || !now.containsKey(table) || !now.get(table).equals(before.get(table)) || AGENT_TABLES.stream().anyMatch(a -> a[0].equals(table))) {
+				copy.add(table);
+			}
+		}
+		boolean grew = true;
+		while (grew) {
+			grew = false;
+			for (ForeignKey key : keys) {
+				if (!key.child.equals(key.parent) && copy.contains(key.parent) && tables.contains(key.child) && copy.add(key.child)) {
+					grew = true;
+				}
+			}
+		}
+		return copy;
 	}
 
 	// A table the main has and the standby does not: built from the main's columns (type, NOT NULL, default) and
