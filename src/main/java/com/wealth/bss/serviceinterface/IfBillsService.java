@@ -3,6 +3,8 @@ package com.wealth.bss.serviceinterface;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
+import com.wealth.common.model.dto.bills.SubscriptionLinkRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionPaymentsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionsDto;
@@ -30,4 +32,11 @@ public interface IfBillsService {
 
 	// Pauses, resumes or cancels one. Returns the screen after.
 	SubscriptionsDto setSubscriptionStatus(SubscriptionStatusRequestDto request);
+
+	// Recent money out the user can pick from to say a subscription was paid. BILL_SUBSCRIPTION_NOT_FOUND when it is not theirs.
+	SubscriptionPaymentsDto subscriptionPayments(IdRequestDto request);
+
+	// The user says a transaction paid the subscription's next payment: it is linked and the next date moves one period on. BILL_SUBSCRIPTION_NOT_FOUND when it is not theirs or has no next date;
+	// TRANSACTION_INVALID for a transaction that is not theirs. Returns the screen after.
+	SubscriptionsDto linkSubscriptionPayment(SubscriptionLinkRequestDto request);
 }

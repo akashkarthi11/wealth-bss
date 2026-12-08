@@ -44,6 +44,8 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
+import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionLinkRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionsDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
@@ -434,6 +436,59 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
+	void aSubscriptionFarFromItsDateIsLinkedByHandAndItsNextDateMovesOn() {
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
+		WealthTransactionEntity tx = new WealthTransactionEntity();
+		tx.setId(TX2);
+		tx.setAmount(new BigDecimal("199.00"));
+		when(transactions.findByIds(USER, List.of(TX2))).thenReturn(List.of(tx));
+		when(bills.findOpenOccurrences(USER, "2026-12-20")).thenReturn(List.of(subscriptionDue("2026-12-20")));
+		when(bills.markPaid(USER, OCC, TX2, new BigDecimal("199.00"))).thenReturn(true);
+		SubscriptionLinkRequestDto request = new SubscriptionLinkRequestDto();
+		request.setId(SUB);
+		request.setTransactionId(TX2);
+
+		service.linkSubscriptionPayment(request);
+
+		verify(bills).ensureOccurrence(USER, "obl-sub", "2026-12-20", new BigDecimal("199.00"));
+		verify(bills).markPaid(USER, OCC, TX2, new BigDecimal("199.00"));
+		verify(bills).advanceSubscription(USER, SUB, "2027-01-20");
+		verify(nexus).evict(anyString(), eq(USER));
+	}
+
+	@Test
+	void linkingBySubscriptionRefusesABadRequestAnUnknownSubscriptionAndATransactionThatIsNotTheirs() {
+		SubscriptionLinkRequestDto bad = new SubscriptionLinkRequestDto();
+		bad.setId("x");
+		bad.setTransactionId(TX1);
+		assertEquals(BaseError.INVALID_REQUEST, code(() -> service.linkSubscriptionPayment(bad)));
+		assertEquals(BaseError.INVALID_REQUEST, code(() -> service.linkSubscriptionPayment(null)));
+
+		SubscriptionLinkRequestDto ask = new SubscriptionLinkRequestDto();
+		ask.setId(SUB);
+		ask.setTransactionId(TX1);
+		assertEquals(BaseError.BILL_SUBSCRIPTION_NOT_FOUND, code(() -> service.linkSubscriptionPayment(ask)));
+
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
+		when(transactions.findByIds(USER, List.of(TX1))).thenReturn(List.of());
+		assertEquals(BaseError.TRANSACTION_INVALID, code(() -> service.linkSubscriptionPayment(ask)));
+		verify(bills, never()).markPaid(anyString(), anyString(), anyString(), any());
+	}
+
+	@Test
+	void recentPaymentsToPickFromAreListedForTheCallersSubscriptionOnly() {
+		IdRequestDto request = new IdRequestDto();
+		request.setId(SUB);
+		assertEquals(BaseError.BILL_SUBSCRIPTION_NOT_FOUND, code(() -> service.subscriptionPayments(request)));
+
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
+		when(bills.findRecentPayments(USER, "2026-09-02", new BigDecimal("199.00"))).thenReturn(List.of(candidate(TX1, "2026-11-20", "199.00")));
+
+		assertEquals(1, service.subscriptionPayments(request).getPayments().size());
+		assertEquals(TX1, service.subscriptionPayments(request).getPayments().get(0).getTransactionId());
+	}
+
+	@Test
 	void theBillDateBeforeADueDateAndOnePeriodAfterADate() {
 		assertEquals(LocalDate.of(2026, 11, 20), BillsServiceImple.billDateBefore(20, LocalDate.of(2026, 12, 5)));
 		assertEquals(LocalDate.of(2026, 12, 2), BillsServiceImple.billDateBefore(2, LocalDate.of(2026, 12, 5)));
@@ -468,6 +523,20 @@ class BillsServiceImpleTest {
 		verify(bills).insertSubscription(org.mockito.ArgumentMatchers.argThat(e -> USER.equals(e.getUserId()) && "netflix-hd".equals(e.getProviderKey()) && "manual-netflix-hd".equals(e.getMandateKey()) && "Netflix HD".equals(e.getProviderName())
 				&& new BigDecimal("199.00").equals(e.getAmount()) && "monthly".equals(e.getFrequency()) && CARD.equals(e.getSourceAccountId()) && "2026-12-20".equals(e.getNextDueDate())));
 		assertTrue(result.getSubscriptions().isEmpty());
+	}
+
+	@Test
+	void aSubscriptionOnACreditCardMayHaveNoAmountAndOnAnyOtherAccountItMust() {
+		when(bills.insertSubscription(any())).thenReturn(SUB);
+		when(accounts.findById(any())).thenReturn(card(5, 20));
+
+		service.saveSubscription(request("Slice Credit Card - Total Due", null, "monthly", "2026-12-05", CARD));
+
+		verify(bills).insertSubscription(org.mockito.ArgumentMatchers.argThat(e -> e.getAmount() == null && CARD.equals(e.getSourceAccountId())));
+		WealthAccountEntity savings = card(5, 20);
+		savings.setSubtypeCode("savings");
+		when(accounts.findById(any())).thenReturn(savings);
+		assertEquals(BaseError.BILL_SUBSCRIPTION_INVALID, code(() -> service.saveSubscription(request("Rent", null, "monthly", "2026-12-05", SAVINGS))));
 	}
 
 	@Test

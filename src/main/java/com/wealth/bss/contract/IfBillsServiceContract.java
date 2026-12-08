@@ -11,6 +11,8 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
+import com.wealth.common.model.dto.bills.SubscriptionLinkRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionPaymentsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionsDto;
@@ -36,4 +38,10 @@ public interface IfBillsServiceContract {
 
 	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTION_STATUS)
 	ResponseEntity<ApiResponse<SubscriptionsDto, Void>> setSubscriptionStatus(@RequestBody SubscriptionStatusRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTION_PAYMENTS)
+	ResponseEntity<ApiResponse<SubscriptionPaymentsDto, Void>> subscriptionPayments(@RequestBody IdRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTION_LINK)
+	ResponseEntity<ApiResponse<SubscriptionsDto, Void>> linkSubscriptionPayment(@RequestBody SubscriptionLinkRequestDto request) throws KarthiException;
 }

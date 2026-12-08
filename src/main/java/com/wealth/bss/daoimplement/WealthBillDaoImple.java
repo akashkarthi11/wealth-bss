@@ -110,6 +110,11 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 	}
 
 	@Override
+	public List<WealthBillCandidateEntity> findRecentPayments(String userId, String fromDay, BigDecimal amount) {
+		return jdbcTemplate.query(BillQueryConstants.FIND_RECENT_PAYMENTS, new BeanPropertyRowMapper<>(WealthBillCandidateEntity.class), userId, fromDay, amount);
+	}
+
+	@Override
 	@Transactional
 	public boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount) {
 		setActor(new WealthSubscriptionEntity());

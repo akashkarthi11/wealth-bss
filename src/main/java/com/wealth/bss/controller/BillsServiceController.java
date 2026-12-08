@@ -13,6 +13,8 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
+import com.wealth.common.model.dto.bills.SubscriptionLinkRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionPaymentsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionsDto;
@@ -64,5 +66,17 @@ public class BillsServiceController implements IfBillsServiceContract {
 	public ResponseEntity<ApiResponse<SubscriptionsDto, Void>> setSubscriptionStatus(SubscriptionStatusRequestDto request) throws KarthiException {
 		LOGGER.info("Entering bills setSubscriptionStatus");
 		return responseTemplate.apires(billsService.setSubscriptionStatus(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SubscriptionPaymentsDto, Void>> subscriptionPayments(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering bills subscriptionPayments");
+		return responseTemplate.apires(billsService.subscriptionPayments(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SubscriptionsDto, Void>> linkSubscriptionPayment(SubscriptionLinkRequestDto request) throws KarthiException {
+		LOGGER.info("Entering bills linkSubscriptionPayment");
+		return responseTemplate.apires(billsService.linkSubscriptionPayment(request), BaseError.Success);
 	}
 }

@@ -43,6 +43,8 @@ import com.wealth.common.model.dto.bills.AlertConfirmRequestDto;
 import com.wealth.common.model.dto.bills.AlertDto;
 import com.wealth.common.model.dto.bills.AlertsDto;
 import com.wealth.common.model.dto.bills.SubscriptionDto;
+import com.wealth.common.model.dto.bills.SubscriptionLinkRequestDto;
+import com.wealth.common.model.dto.bills.SubscriptionPaymentsDto;
 import com.wealth.common.model.dto.bills.SubscriptionRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionStatusRequestDto;
 import com.wealth.common.model.dto.bills.SubscriptionSuggestionDto;
@@ -419,8 +421,9 @@ public class BillsServiceImple implements IfBillsService {
 		String key = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
 		BigDecimal amount = request.getAmount();
 		LocalDate next = dayOf(request.getNextDueOn());
-		if (name.isEmpty() || name.length() > WealthServiceConstants.BILL_NAME_MAX_LENGTH || key.isEmpty() || amount == null || amount.signum() <= 0
-				|| amount.doubleValue() > WealthServiceConstants.BILL_AMOUNT_MAX || !WealthServiceConstants.BILL_FREQUENCIES.contains(request.getFrequency()) || next == null
+		// no amount: allowed only on a credit card account, whose billed amount is then the amount of the payment
+		boolean fromCard = amount == null || amount.signum() <= 0;
+		if (name.isEmpty() || name.length() > WealthServiceConstants.BILL_NAME_MAX_LENGTH || key.isEmpty() || (!fromCard && amount.doubleValue() > WealthServiceConstants.BILL_AMOUNT_MAX) || !WealthServiceConstants.BILL_FREQUENCIES.contains(request.getFrequency()) || next == null
 				|| next.isAfter(today.plusDays(WealthServiceConstants.BILL_START_AHEAD_DAYS)) || next.isBefore(today.minusYears(1))) {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_INVALID);
 		}
@@ -429,16 +432,19 @@ public class BillsServiceImple implements IfBillsService {
 			PaginationDto lookup = new PaginationDto();
 			lookup.setUserId(userId);
 			lookup.setId(accountId);
-			if (!ID_SHAPE.matcher(accountId).matches() || accountDao.findById(lookup) == null) {
+			WealthAccountEntity chosen = ID_SHAPE.matcher(accountId).matches() ? accountDao.findById(lookup) : null;
+			if (chosen == null || (fromCard && !WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(chosen.getSubtypeCode()))) {
 				throw new KarthiException(BaseError.BILL_SUBSCRIPTION_INVALID);
 			}
+		} else if (fromCard) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_INVALID);
 		}
 		WealthSubscriptionEntity entity = new WealthSubscriptionEntity();
 		entity.setUserId(userId);
 		entity.setProviderKey(key);
 		entity.setProviderName(name);
 		entity.setMandateKey("manual-" + key);
-		entity.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+		entity.setAmount(fromCard ? null : amount.setScale(2, RoundingMode.HALF_UP));
 		entity.setFrequency(request.getFrequency());
 		entity.setSourceAccountId(accountId);
 		entity.setNextDueDate(next.toString());
@@ -474,6 +480,71 @@ public class BillsServiceImple implements IfBillsService {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, RequestHeaderUtil.getUserId());
+		return subscriptions();
+	}
+
+	@Override
+	public SubscriptionPaymentsDto subscriptionPayments(IdRequestDto request) {
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthSubscriptionEntity subscription = billDao.findSubscription(userId, request.getId());
+		if (subscription == null) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		SubscriptionPaymentsDto result = new SubscriptionPaymentsDto();
+		String from = LocalDate.now(clock).minusDays(WealthServiceConstants.BILL_LINK_LOOKBACK_DAYS).toString();
+		for (WealthBillCandidateEntity candidate : billDao.findRecentPayments(userId, from, subscription.getAmount())) {
+			AlertCandidateDto item = new AlertCandidateDto();
+			item.setTransactionId(candidate.getTransactionId());
+			item.setDay(candidate.getDay());
+			item.setDescription(candidate.getDescription());
+			item.setAmount(candidate.getAmount());
+			item.setAccount(candidate.getAccount());
+			result.getPayments().add(item);
+		}
+		return result;
+	}
+
+	// Makes the waiting payment for the next date when the alert window has not reached it yet, then links the transaction as for an alert: paid, and the next date moves one period on.
+	@Override
+	public SubscriptionsDto linkSubscriptionPayment(SubscriptionLinkRequestDto request) {
+		String methodName = "linkSubscriptionPayment";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches() || request.getTransactionId() == null || !ID_SHAPE.matcher(request.getTransactionId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthSubscriptionEntity subscription = billDao.findSubscription(userId, request.getId());
+		if (subscription == null || subscription.getNextDueDate() == null) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		List<WealthTransactionEntity> found = transactionDao.findByIds(userId, List.of(request.getTransactionId()));
+		if (found.isEmpty()) {
+			throw new KarthiException(BaseError.TRANSACTION_INVALID);
+		}
+		String obligation = subscription.getObligationId() != null ? subscription.getObligationId()
+				: billDao.findObligationId(userId, "mandate:" + subscription.getProviderKey() + ":" + subscription.getMandateKey());
+		if (obligation == null) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		BigDecimal expected = subscription.getAmount() != null && subscription.getAmount().signum() > 0 ? subscription.getAmount() : PLACEHOLDER_AMOUNT;
+		billDao.ensureOccurrence(userId, obligation, subscription.getNextDueDate(), expected);
+		WealthBillOccurrenceEntity waiting = null;
+		for (WealthBillOccurrenceEntity row : billDao.findOpenOccurrences(userId, subscription.getNextDueDate())) {
+			if (subscription.getId().equals(row.getSubscriptionId()) && subscription.getNextDueDate().equals(row.getDueDate())) {
+				waiting = row;
+				break;
+			}
+		}
+		Map<String, WealthSubscriptionEntity> subscriptions = new HashMap<>();
+		subscriptions.put(subscription.getId(), subscription);
+		if (waiting == null || !link(userId, waiting, found.get(0).getId(), found.get(0).getAmount(), subscriptions)) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return subscriptions();
 	}
 

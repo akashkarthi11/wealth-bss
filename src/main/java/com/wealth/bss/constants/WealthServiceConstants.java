@@ -913,6 +913,9 @@ public final class WealthServiceConstants {
 	public static final String BILLS_SUBSCRIPTIONS = "/subscriptions";
 	public static final String BILLS_SUBSCRIPTION_SAVE = "/subscriptions/save";
 	public static final String BILLS_SUBSCRIPTION_STATUS = "/subscriptions/status";
+	public static final String BILLS_SUBSCRIPTION_PAYMENTS = "/subscriptions/payments";
+	public static final String BILLS_SUBSCRIPTION_LINK = "/subscriptions/link";
+	public static final int BILL_LINK_LOOKBACK_DAYS = 90;
 	public static final int BILL_ALERT_DAYS = 5;
 	public static final String BILL_KIND_CARD = "card";
 	public static final String BILL_KIND_SUBSCRIPTION = "subscription";

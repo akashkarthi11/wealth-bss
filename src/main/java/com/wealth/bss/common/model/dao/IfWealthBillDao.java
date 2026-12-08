@@ -50,6 +50,9 @@ public interface IfWealthBillDao {
 	// Money out between the two days (accountId may be null: any account) for that amount or with that text in it, not yet linked to a payment.
 	List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name);
 
+	// Money out since that day (any account) not yet linked to a payment, newest first, those for the amount (may be null) first.
+	List<WealthBillCandidateEntity> findRecentPayments(String userId, String fromDay, BigDecimal amount);
+
 	// Marks the waiting payment paid and links the transaction. Returns false when it was not waiting.
 	boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount);
 

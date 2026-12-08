@@ -71,6 +71,10 @@ public final class BillQueryConstants {
 	public static final String FIND_SUBSCRIPTION_PAYMENTS = CANDIDATE_SELECT + "AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) "
 			+ "AND T.KIND IN ('expense', 'investment') AND (T.AMOUNT = ? OR LOWER(COALESCE(T.DESCRIPTION, '') || ' ' || COALESCE(T.CATEGORY, '')) LIKE ? ESCAPE '\\') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
+	// Recent money out not yet linked to a payment, for the user to pick from: those for the subscription's amount first, then newest first.
+	public static final String FIND_RECENT_PAYMENTS = CANDIDATE_SELECT + "AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND IN ('expense', 'investment') "
+			+ "ORDER BY (T.AMOUNT = CAST(? AS NUMERIC)) DESC NULLS LAST, T.OCCURRED_ON DESC, T.CREATED_AT DESC LIMIT 50";
+
 	public static final String MARK_PAID = "UPDATE " + OCCURRENCES + " SET STATUS = 'paid', TRANSACTION_ID = CAST(? AS UUID), ACTUAL_AMOUNT = ?, PAID_AT = NOW(), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'planned'";
 
