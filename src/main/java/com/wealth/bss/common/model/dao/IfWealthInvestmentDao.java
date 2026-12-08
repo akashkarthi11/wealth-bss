@@ -46,6 +46,10 @@ public interface IfWealthInvestmentDao {
 	// Returns how many were newly stored.
 	int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices);
 
+	// The same, with the USD (or other foreign currency) to INR rate of the same day stored alongside each price (asOf, prices and fxToInr are the same length), for an
+	// instrument whose own currency is not INR, so net worth can convert it. fxToInr is null for a currency that needs none.
+	int saveInstrumentPricesWithFx(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices, List<BigDecimal> fxToInr);
+
 	// Every Indian share that is an active holding of anyone, with the daily closes stored under source (days, firstAsOf, lastAsOf) and the other prices stored (otherRows, otherLastAsOf), by symbol.
 	List<WealthPriceHistoryRowEntity> findPriceHistoryAll(String source);
 
@@ -54,6 +58,10 @@ public interface IfWealthInvestmentDao {
 
 	// The stocks the price history is fetched for: every Indian share that is an active holding of anyone (id, symbol and exchange filled in), by symbol.
 	List<WealthInstrumentEntity> findHeldInstruments();
+
+	// Every US share, US ETF or precious metal that is an active holding of anyone (id, symbol, name, assetClass and currency filled in), by symbol: what the
+	// manual-asset price job prices from Yahoo, since none of these come from a broker.
+	List<WealthInstrumentEntity> findManualPriceInstruments();
 
 	// Every daily close stored under source for one instrument, oldest first (asOf and price).
 	List<WealthDailyCloseEntity> findDailyCloses(String instrumentId, String source);

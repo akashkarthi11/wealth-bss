@@ -687,8 +687,8 @@ public final class WealthServiceConstants {
 	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
 	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
 	public static final int BROKER_HISTORY_MIN_DAYS = 200;
-	public static final long BROKER_HISTORY_PAUSE_MILLIS = 1_000L;
-	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 3_000L, 6_000L, 12_000L, 20_000L };
+	public static final long BROKER_HISTORY_PAUSE_MILLIS = 3_000L;
+	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 10_000L, 20_000L, 40_000L, 60_000L };
 	public static final int MARKET_CLOSE_STAMP_HOUR = 15;
 	public static final int MARKET_CLOSE_STAMP_MINUTE = 30;
 	public static final int MARKET_FINAL_HOUR = 15;
@@ -796,11 +796,23 @@ public final class WealthServiceConstants {
 	public static final String PRICE_SOURCE_YAHOO = "yahoo";
 	public static final String YAHOO_SUFFIX_NSE = ".NS";
 	public static final String YAHOO_SUFFIX_BSE = ".BO";
+
+	// Manually entered US shares, US ETFs and precious metal (Paytm digital gold/silver): none of these come from a broker, so their price is fetched from Yahoo by itself.
+	public static final String INSTRUMENT_CLASS_US_EQUITY = "us_equity";
+	public static final String INSTRUMENT_CLASS_US_ETF = "us_etf";
+	public static final String INSTRUMENT_CLASS_PRECIOUS_METAL = "precious_metal";
+	// COMEX gold and silver futures (USD per troy ounce) and the USD/INR rate, all on Yahoo; a gram is 1/31.1034768 of a troy ounce.
+	public static final String YAHOO_SYMBOL_GOLD_FUTURES = "GC=F";
+	public static final String YAHOO_SYMBOL_SILVER_FUTURES = "SI=F";
+	public static final String YAHOO_SYMBOL_USD_INR = "INR=X";
+	public static final java.math.BigDecimal GRAMS_PER_TROY_OUNCE = new java.math.BigDecimal("31.1034768");
 	public static final String EXCHANGE_BSE = "BSE";
 	public static final String EXCHANGE_NSE = "NSE";
 	public static final String BROKER_EQUITY_SUFFIX = "-EQ";
 	public static final String API_USAGE_BASE = "/wealth-service/api/v1/advisor/api-usage";
 	public static final String API_USAGE_LIST = "/list";
+	public static final String JVM_BASE = "/wealth-service/api/v1/system/jvm";
+	public static final String JVM_STATUS = "/status";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
 	public static final String USAGE_BSS = "bss";
 	public static final String USAGE_BFF = "bff";
@@ -857,6 +869,7 @@ public final class WealthServiceConstants {
 	public static final String MENU_SETTINGS_API_USAGE = "settings-api-usage";
 	public static final String MENU_SETTINGS_ENVIRONMENT = "settings-environment";
 	public static final String MENU_SETTINGS_CLAUDE_WORK = "settings-claude-work";
+	public static final String MENU_SETTINGS_JVM = "settings-jvm";
 	public static final String SESSION_VERSION_CLAIM = "sv";
 
 	// Interest: the screen's routes, the nightly job's tick, the references of the income entries and the accrual's schedule.

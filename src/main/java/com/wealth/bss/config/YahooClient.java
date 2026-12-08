@@ -1,0 +1,106 @@
+package com.wealth.bss.config;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.config.AngelOneClient.Candle;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfApiUsageService;
+import com.wealth.common.logger.KarthiLogger;
+
+// Yahoo Finance's public chart endpoint, read only: a share's daily closes. No sign-in, no key. Used when Angel One has none for a stock (a refusal or a rate limit),
+// so the price history is never only as good as one broker's own limits.
+@Component
+public class YahooClient {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(YahooClient.class);
+	private static final String PROVIDER = "yahoo";
+	private static final String CHART = "/v8/finance/chart/";
+	private static final int SECONDS = 15;
+	private static final ZoneId ZONE = ZoneId.of(WealthServiceConstants.BROKER_ZONE);
+
+	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
+	private final ObjectMapper mapper = new ObjectMapper();
+	private final IfApiUsageService usage;
+
+	public YahooClient() {
+		this(null);
+	}
+
+	@Autowired
+	public YahooClient(IfApiUsageService usage) {
+		this.usage = usage;
+	}
+
+	// The daily closes of one symbol (Yahoo's own form, e.g. RELIANCE.NS), oldest first, for the days from..to inclusive. An empty list when Yahoo has none for the range;
+	// IllegalStateException with a short reason when it refuses or cannot be reached. A day with no close (a Yahoo gap) is left out.
+	public List<Candle> dailyCloses(String baseUrl, String symbol, LocalDate from, LocalDate to) {
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			long period1 = from.atStartOfDay(ZONE).toEpochSecond();
+			long period2 = to.plusDays(1).atStartOfDay(ZONE).toEpochSecond();
+			String url = baseUrl.replaceAll("/+$", "") + CHART + URLEncoder.encode(symbol, StandardCharsets.UTF_8) + "?period1=" + period1 + "&period2=" + period2 + "&interval=1d";
+			HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(SECONDS)).header("User-Agent", "Mozilla/5.0").GET().build();
+			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			JsonNode body;
+			try {
+				body = mapper.readTree(response.body());
+			} catch (IOException e) {
+				body = mapper.createObjectNode();
+			}
+			if (response.statusCode() < 200 || response.statusCode() >= 300) {
+				LOGGER.warn("Yahoo refused a request: HTTP " + response.statusCode());
+				throw new IllegalStateException("Yahoo refused the request (HTTP " + response.statusCode() + ")");
+			}
+			JsonNode error = body.path("chart").path("error");
+			if (!error.isMissingNode() && !error.isNull()) {
+				throw new IllegalStateException(error.path("description").asText("Yahoo refused the request"));
+			}
+			JsonNode result = body.path("chart").path("result").path(0);
+			JsonNode timestamps = result.path("timestamp");
+			JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
+			List<Candle> candles = new ArrayList<>();
+			for (int i = 0; i < timestamps.size() && i < closes.size(); i++) {
+				JsonNode closeNode = closes.get(i);
+				if (closeNode == null || closeNode.isNull()) {
+					continue;
+				}
+				BigDecimal close = closeNode.decimalValue();
+				if (close.signum() <= 0) {
+					continue;
+				}
+				LocalDate day = Instant.ofEpochSecond(timestamps.get(i).asLong()).atZone(ZONE).toLocalDate();
+				candles.add(new Candle(day, close));
+			}
+			worked = true;
+			return candles;
+		} catch (IOException e) {
+			throw new IllegalStateException("Yahoo could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Yahoo call was interrupted");
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, "candles", worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
+	}
+}

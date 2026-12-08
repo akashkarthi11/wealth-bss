@@ -1,6 +1,7 @@
 package com.wealth.bss.serviceimplement;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
@@ -47,6 +48,7 @@ import com.wealth.bss.config.AngelOneClient.Credentials;
 import com.wealth.bss.config.AngelOneClient.Holding;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.SettingsCipher;
+import com.wealth.bss.config.YahooClient;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -80,6 +82,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private final IfWealthAccountBalanceDao balanceDao;
 	private final SettingsCipher cipher;
 	private final AngelOneClient angelOne;
+	private final YahooClient yahoo;
 	private final IfThirdPartyService thirdPartyService;
 	private final IfNexusCacheService nexusCache;
 	private final IfNexusReadService nexusReadService;
@@ -122,10 +125,10 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 
 	@Autowired
 	public BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
-			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, IfThirdPartyService thirdPartyService,
+			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, YahooClient yahoo, IfThirdPartyService thirdPartyService,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
 			IfZerodhaService zerodha, IfUpstoxService upstox, IfStockListService stockList, JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao, zerodha, upstox, stockList, jobs,
+		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, yahoo, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao, zerodha, upstox, stockList, jobs,
 				Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), WealthServiceConstants.BROKER_HISTORY_PAUSE_MILLIS, WealthServiceConstants.BROKER_HISTORY_RETRY_PAUSES_MILLIS,
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "angel-one-history");
@@ -135,7 +138,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
-			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, IfThirdPartyService thirdPartyService,
+			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, YahooClient yahoo, IfThirdPartyService thirdPartyService,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
 			IfZerodhaService zerodha, IfUpstoxService upstox, IfStockListService stockList, JobSettings jobs, Clock clock, long historyPauseMillis, long[] historyRetryPausesMillis, Executor historyWorker, String serviceKey) {
 		this.jobs = jobs;
@@ -158,6 +161,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		this.investmentDao = investmentDao;
 		this.cipher = cipher;
 		this.angelOne = angelOne;
+		this.yahoo = yahoo;
 		this.thirdPartyService = thirdPartyService;
 	}
 
@@ -841,7 +845,112 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				+ (result.getSkipped() > 0 ? ", " + result.getSkipped() + " already up to date" : "")
 				+ (failedNames.isEmpty() ? "" : "; no history for " + String.join(", ", failedNames.subList(0, Math.min(5, failedNames.size()))) + (failedNames.size() > 5 ? " and more" : "") + ". Fetch again to try them again"));
 		LOGGER.info("Angel One price history: " + result.getNote());
+		refreshManualAssetPrices(today, todayIsFinal);
 		return result;
+	}
+
+	// Prices every manually entered US share, US ETF and precious metal holding from Yahoo, since none of them come from a broker. Runs once after the broker
+	// stocks and never fails the price history job itself: a problem here is only logged. Gold and silver are told apart by their symbol or name (containing
+	// "gold" or "silver"); their price per gram is COMEX's futures close (USD per troy ounce) times the day's USD/INR rate, divided by the grams in a troy
+	// ounce. A US share or ETF is stored in its own currency together with that same day's USD/INR rate, so net worth can convert it.
+	private void refreshManualAssetPrices(LocalDate today, boolean todayIsFinal) {
+		try {
+			List<WealthInstrumentEntity> instruments = investmentDao.findManualPriceInstruments();
+			if (instruments.isEmpty()) {
+				return;
+			}
+			WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.PRICE_SOURCE_YAHOO.equals(r.getProvider())).findFirst().orElse(null);
+			if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank()) {
+				return;
+			}
+			String baseUrl = row.getBaseUrl();
+			LocalDate from = today.minusDays(WealthServiceConstants.BROKER_HISTORY_BACKFILL_GAP_DAYS);
+			BigDecimal[] usdToInr = { null };
+			int stored = 0;
+			int failed = 0;
+			for (WealthInstrumentEntity instrument : instruments) {
+				try {
+					boolean metal = WealthServiceConstants.INSTRUMENT_CLASS_PRECIOUS_METAL.equals(instrument.getAssetClass());
+					Timestamp asOf;
+					BigDecimal price;
+					BigDecimal fx = null;
+					if (metal) {
+						String futuresSymbol = metalFuturesSymbol(instrument);
+						Candle futures = futuresSymbol == null ? null : latestCandle(yahoo.dailyCloses(baseUrl, futuresSymbol, from, today), today, todayIsFinal);
+						BigDecimal rate = futures == null ? null : usdToInr(baseUrl, from, today, todayIsFinal, usdToInr);
+						if (futures == null || rate == null) {
+							failed++;
+							continue;
+						}
+						asOf = closeStamp(futures.day());
+						price = futures.close().multiply(rate).divide(WealthServiceConstants.GRAMS_PER_TROY_OUNCE, 4, RoundingMode.HALF_UP);
+					} else {
+						Candle close = latestCandle(yahoo.dailyCloses(baseUrl, instrument.getSymbol(), from, today), today, todayIsFinal);
+						if (close == null) {
+							failed++;
+							continue;
+						}
+						asOf = closeStamp(close.day());
+						price = close.close();
+						if (!WealthServiceConstants.CURRENCY_INR.equals(instrument.getCurrency())) {
+							fx = usdToInr(baseUrl, from, today, todayIsFinal, usdToInr);
+							if (fx == null) {
+								failed++;
+								continue;
+							}
+						}
+					}
+					stored += investmentDao.saveInstrumentPricesWithFx(WealthServiceConstants.ACTOR_OWNER, instrument.getId(), WealthServiceConstants.PRICE_SOURCE_YAHOO, List.of(asOf),
+							List.of(price), java.util.Collections.singletonList(fx));
+				} catch (IllegalStateException e) {
+					LOGGER.warn("Yahoo manual-asset price failed for one stock: " + e.getMessage());
+					failed++;
+				}
+			}
+			LOGGER.info("Manual asset prices: " + instruments.size() + (instruments.size() == 1 ? " instrument: " : " instruments: ") + stored + " stored" + (failed > 0 ? ", " + failed + " failed" : ""));
+		} catch (RuntimeException e) {
+			LOGGER.warn("Manual asset prices could not be refreshed: " + e.getMessage());
+		}
+	}
+
+	// The day's USD/INR close, asked for once per run and kept in cached[0] for every instrument after the first that needs it.
+	private BigDecimal usdToInr(String baseUrl, LocalDate from, LocalDate to, boolean todayIsFinal, BigDecimal[] cached) {
+		if (cached[0] == null) {
+			Candle rate = latestCandle(yahoo.dailyCloses(baseUrl, WealthServiceConstants.YAHOO_SYMBOL_USD_INR, from, to), to, todayIsFinal);
+			cached[0] = rate == null ? null : rate.close();
+		}
+		return cached[0];
+	}
+
+	private Timestamp closeStamp(LocalDate day) {
+		return Timestamp.from(day.atTime(WealthServiceConstants.MARKET_CLOSE_STAMP_HOUR, WealthServiceConstants.MARKET_CLOSE_STAMP_MINUTE).atZone(clock.getZone()).toInstant());
+	}
+
+	// The newest candle that is not a half-finished today, or null when there is none.
+	private static Candle latestCandle(List<Candle> candles, LocalDate today, boolean todayIsFinal) {
+		Candle best = null;
+		for (Candle candle : candles) {
+			if (candle.day().isAfter(today) || (candle.day().equals(today) && !todayIsFinal)) {
+				continue;
+			}
+			if (best == null || candle.day().isAfter(best.day())) {
+				best = candle;
+			}
+		}
+		return best;
+	}
+
+	// Gold or silver from the instrument's own symbol or name (Paytm digital gold/silver are the only precious metals held today); null for a precious metal
+	// that is neither, which is then reported failed rather than guessed.
+	private static String metalFuturesSymbol(WealthInstrumentEntity instrument) {
+		String text = (instrument.getSymbol() + " " + (instrument.getName() == null ? "" : instrument.getName())).toUpperCase(Locale.ROOT);
+		if (text.contains("GOLD")) {
+			return WealthServiceConstants.YAHOO_SYMBOL_GOLD_FUTURES;
+		}
+		if (text.contains("SILVER")) {
+			return WealthServiceConstants.YAHOO_SYMBOL_SILVER_FUTURES;
+		}
+		return null;
 	}
 
 	// The closes of one share saved, only the days not stored yet: how many were new, STORE_SKIPPED when it is already up to date (no call to Angel One), or STORE_FAILED when Angel One has no token
@@ -906,7 +1015,10 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			candles = withRetries(() -> angelOne.dailyCloses(baseUrl, login, token, exchange, useToken, askFrom, askTo), symbol);
 		} catch (IllegalStateException e) {
 			LOGGER.warn("Angel One candles failed for one stock: " + e.getMessage());
-			return STORE_FAILED;
+			candles = yahooCloses(symbol, exchange, askFrom, askTo);
+			if (candles.isEmpty()) {
+				return STORE_FAILED;
+			}
 		}
 		List<Timestamp> asOf = new ArrayList<>();
 		List<BigDecimal> prices = new ArrayList<>();
@@ -922,6 +1034,22 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			return emptyIsFine ? 0 : STORE_FAILED;
 		}
 		return investmentDao.saveInstrumentPrices(WealthServiceConstants.ACTOR_OWNER, instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD, asOf, prices);
+	}
+
+	// Yahoo's daily closes for the same range, used only once Angel One has refused the stock; an empty list (never a thrown error) when there is no enabled Yahoo connection
+	// or Yahoo itself has none for the range, so a failure here never changes the caller's own STORE_FAILED reason.
+	private List<Candle> yahooCloses(String symbol, String exchange, LocalDate askFrom, LocalDate askTo) {
+		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.PRICE_SOURCE_YAHOO.equals(r.getProvider())).findFirst().orElse(null);
+		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank()) {
+			return List.of();
+		}
+		String yahooSymbol = symbol + (WealthServiceConstants.EXCHANGE_BSE.equalsIgnoreCase(exchange) ? WealthServiceConstants.YAHOO_SUFFIX_BSE : WealthServiceConstants.YAHOO_SUFFIX_NSE);
+		try {
+			return yahoo.dailyCloses(row.getBaseUrl(), yahooSymbol, askFrom, askTo);
+		} catch (IllegalStateException e) {
+			LOGGER.warn("Yahoo candles failed for one stock: " + e.getMessage());
+			return List.of();
+		}
 	}
 
 	// The newest day a close can exist for: today once the market's final minutes have passed on a weekday, else the weekday before. Holidays are not known here: the one call a

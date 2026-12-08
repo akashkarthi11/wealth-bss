@@ -148,6 +148,33 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	@Transactional
+	public int saveInstrumentPricesWithFx(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices, List<BigDecimal> fxToInr) {
+		String methodName = "saveInstrumentPricesWithFx";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		WealthHoldingEntity who = new WealthHoldingEntity();
+		who.setActor(actor);
+		setActor(who);
+		int stored = 0;
+		for (int from = 0; from < asOf.size(); from += WealthServiceConstants.PRICE_INSERT_CHUNK) {
+			int to = Math.min(asOf.size(), from + WealthServiceConstants.PRICE_INSERT_CHUNK);
+			List<String> rows = new ArrayList<>();
+			List<Object> args = new ArrayList<>();
+			for (int i = from; i < to; i++) {
+				rows.add(QueryConstants.INSERT_INSTRUMENT_PRICES_FX_ROW);
+				args.add(instrumentId);
+				args.add(asOf.get(i));
+				args.add(source);
+				args.add(prices.get(i));
+				args.add(fxToInr.get(i));
+			}
+			stored += jdbcTemplate.update(QueryConstants.INSERT_INSTRUMENT_PRICES_FX_HEAD + String.join(", ", rows) + QueryConstants.INSERT_INSTRUMENT_PRICES_FX_TAIL, args.toArray());
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + stored);
+		return stored;
+	}
+
+	@Override
 	public List<WealthPriceHistoryRowEntity> findPriceHistoryAll(String source) {
 		return jdbcTemplate.query(QueryConstants.FIND_PRICE_HISTORY_HEAD + QueryConstants.FIND_PRICE_HISTORY_HELD_BY_ANYONE + QueryConstants.FIND_PRICE_HISTORY_TAIL,
 				new BeanPropertyRowMapper<>(WealthPriceHistoryRowEntity.class), source, source, source, source, source);
@@ -162,6 +189,11 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	@Override
 	public List<WealthInstrumentEntity> findHeldInstruments() {
 		return jdbcTemplate.query(QueryConstants.FIND_HELD_INSTRUMENTS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
+	}
+
+	@Override
+	public List<WealthInstrumentEntity> findManualPriceInstruments() {
+		return jdbcTemplate.query(QueryConstants.FIND_MANUAL_PRICE_INSTRUMENTS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
 	}
 
 	@Override

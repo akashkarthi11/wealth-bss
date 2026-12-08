@@ -600,7 +600,8 @@ public final class QueryConstants {
 
 	// Settings > Claude work: read only. A running item whose lock has run out is stalled (its agent is gone); no lock time counts as alive.
 	private static final String JOB_QUEUE_COLUMNS = "CAST(Q.ID AS TEXT) AS ID, Q.PAYLOAD->>'instruction' AS INSTRUCTION, Q.PAYLOAD->>'requested_by' AS REQUESTED_BY, Q.PAYLOAD->>'worker' AS WORKER, "
-			+ "Q.STATUS, Q.ATTEMPTS, COALESCE(Q.STATUS = 'running' AND Q.LOCKED_UNTIL < NOW(), FALSE) AS STALLED, Q.RESULT->>'answer' AS RESULT_TEXT, Q.ERROR, Q.CREATED_AT, Q.STARTED_AT, Q.FINISHED_AT";
+			+ "Q.STATUS, Q.ATTEMPTS, COALESCE(Q.STATUS = 'running' AND Q.LOCKED_UNTIL < NOW(), FALSE) AS STALLED, Q.RESULT->>'answer' AS RESULT_TEXT, Q.ERROR, Q.CREATED_AT, Q.STARTED_AT, Q.FINISHED_AT, "
+			+ "Q.PAYLOAD->>'session_id' AS SESSION_ID, COALESCE(Q.PAYLOAD->>'stop_requested' = 'true', FALSE) AS STOP_REQUESTED";
 
 	public static final String FIND_JOB_QUEUE_BY_HANDLER = "SELECT " + JOB_QUEUE_COLUMNS + " FROM WEALTH_JOB_QUEUE Q WHERE Q.HANDLER_KEY = ? "
 			+ "ORDER BY CASE WHEN Q.STATUS = 'running' THEN 0 WHEN Q.STATUS = 'pending' THEN 1 ELSE 2 END, Q.CREATED_AT DESC LIMIT ?";
@@ -610,6 +611,22 @@ public final class QueryConstants {
 	// A new Claude item: the asker's email goes in the payload (admin when the user is not found).
 	public static final String INSERT_JOB_QUEUE_CLAUDE = "INSERT INTO WEALTH_JOB_QUEUE (HANDLER_KEY, TASK, PAYLOAD, PRIORITY, MIN_BUDGET_MS, MAX_ATTEMPTS) VALUES (?, 'run', "
 			+ "JSONB_BUILD_OBJECT('instruction', CAST(? AS TEXT), 'requested_by', COALESCE((SELECT U.EMAIL FROM WEALTH_USERS U WHERE U.ID = CAST(? AS UUID)), 'admin')), ?, ?, 2) RETURNING CAST(ID AS TEXT)";
+
+	// A follow-up: same agent session and agent as the finished item it carries on from.
+	public static final String INSERT_JOB_QUEUE_CLAUDE_CONTINUE = "INSERT INTO WEALTH_JOB_QUEUE (HANDLER_KEY, TASK, PAYLOAD, PRIORITY, MIN_BUDGET_MS, MAX_ATTEMPTS) VALUES (?, 'run', "
+			+ "JSONB_BUILD_OBJECT('instruction', CAST(? AS TEXT), 'requested_by', COALESCE((SELECT U.EMAIL FROM WEALTH_USERS U WHERE U.ID = CAST(? AS UUID)), 'admin'), "
+			+ "'session_id', CAST(? AS TEXT), 'agent', CAST(? AS TEXT), 'continues', CAST(? AS TEXT)), ?, ?, 2) RETURNING CAST(ID AS TEXT)";
+
+	// Stop: a waiting or stalled item ends at once; a running item gets a stop flag that its agent sees within seconds.
+	public static final String STOP_JOB_QUEUE_CLAUDE = "UPDATE WEALTH_JOB_QUEUE SET "
+			+ "STATUS = CASE WHEN STATUS = 'pending' OR LOCKED_UNTIL < NOW() THEN 'failed' ELSE STATUS END, "
+			+ "ERROR = CASE WHEN STATUS = 'pending' OR LOCKED_UNTIL < NOW() THEN 'Stopped from the app' ELSE ERROR END, "
+			+ "FINISHED_AT = CASE WHEN STATUS = 'pending' OR LOCKED_UNTIL < NOW() THEN NOW() ELSE FINISHED_AT END, "
+			+ "LOCKED_UNTIL = CASE WHEN STATUS = 'pending' OR LOCKED_UNTIL < NOW() THEN NULL ELSE LOCKED_UNTIL END, "
+			+ "PAYLOAD = PAYLOAD || JSONB_BUILD_OBJECT('stop_requested', TRUE, 'stopped_by', COALESCE((SELECT U.EMAIL FROM WEALTH_USERS U WHERE U.ID = CAST(? AS UUID)), 'admin')) "
+			+ "WHERE ID = CAST(? AS UUID) AND HANDLER_KEY = ? AND STATUS IN ('pending', 'running')";
+
+	public static final String COUNT_JOB_QUEUE_OPEN_BY_SESSION = "SELECT COUNT(*) FROM WEALTH_JOB_QUEUE WHERE HANDLER_KEY = ? AND STATUS IN ('pending', 'running') AND PAYLOAD->>'session_id' = ?";
 
 	public static final String COUNT_JOB_QUEUE_BY_HANDLER ="SELECT COUNT(*) FILTER (WHERE STATUS = 'pending') AS PENDING, "
 			+ "COUNT(*) FILTER (WHERE STATUS = 'running' AND (LOCKED_UNTIL IS NULL OR LOCKED_UNTIL >= NOW())) AS RUNNING, "
@@ -736,6 +753,15 @@ public final class QueryConstants {
 	public static final String INSERT_INSTRUMENT_PRICES_HEAD = "INSERT INTO WEALTH_INSTRUMENT_PRICES (INSTRUMENT_ID, AS_OF, SOURCE, PRICE) VALUES ";
 	public static final String INSERT_INSTRUMENT_PRICES_ROW = "(CAST(? AS UUID), ?, ?, ?)";
 	public static final String INSERT_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
+
+	// The same, with the day's FX rate to INR alongside each price (null for an instrument whose own currency needs none).
+	public static final String INSERT_INSTRUMENT_PRICES_FX_HEAD = "INSERT INTO WEALTH_INSTRUMENT_PRICES (INSTRUMENT_ID, AS_OF, SOURCE, PRICE, FX_TO_INR) VALUES ";
+	public static final String INSERT_INSTRUMENT_PRICES_FX_ROW = "(CAST(? AS UUID), ?, ?, ?, ?)";
+	public static final String INSERT_INSTRUMENT_PRICES_FX_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
+
+	// The US shares, US ETFs and precious metals the manual-asset price job prices from Yahoo: every one of them that is an active holding of anyone.
+	public static final String FIND_MANUAL_PRICE_INSTRUMENTS = "SELECT DISTINCT I.ID, I.SYMBOL, I.NAME, I.ASSET_CLASS, I.CURRENCY FROM WEALTH_INSTRUMENTS I "
+			+ "WHERE I.ASSET_CLASS IN ('us_equity', 'us_etf', 'precious_metal') AND EXISTS (SELECT 1 FROM WEALTH_HOLDINGS H WHERE H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active') ORDER BY I.SYMBOL";
 
 	// The Price history screen: the stocks that are an active holding (of anyone, or of one user) with the daily closes stored under one source (the first five parameters, the same source each time):
 	// how many, the oldest and the newest, and the other prices stored (count and newest). A stock with no prices at all stays in the list with zeros.
