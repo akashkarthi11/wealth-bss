@@ -33,7 +33,9 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
 // Hourly full copy of the main database into the standby in one standby transaction; the standby's triggers are off meanwhile, so the copy stays exact.
-// Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added; a table whose columns differ is skipped and logged.
+// Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added. The standby's shape
+// follows the main's: a table the main has and the standby does not is created, and an existing table's columns are added, dropped or re-typed to match;
+// a table that still cannot be reconciled (e.g. a type with no safe ALTER) is skipped and logged, same as before.
 @Service
 public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 
@@ -44,6 +46,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			+ "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY c.relname, a.attnum";
 	private static final String FOREIGN_KEYS = "SELECT conname, conrelid::regclass::text, confrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint "
 			+ "WHERE contype = 'f' AND connamespace = 'public'::regnamespace";
+	private static final String PRIMARY_KEY = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'p' AND conrelid = to_regclass(?)";
+	private static final String COLUMN_DETAILS = "SELECT column_name, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = ?";
 	private static final String SEQUENCES = "SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = 'public' AND last_value IS NOT NULL";
 
 	// What the AI agent writes on the standby (it cannot reach the main): table, created column, updated column; parents before children. Pulled back into the main before every copy.
@@ -109,6 +113,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				LOGGER.info("Database copy: " + pulled + " AI agent rows pulled back into the main first");
 			}
 			LOGGER.info("Database copy into the " + name + ": " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
+					+ (result.created.isEmpty() ? "" : "; created: " + String.join(", ", result.created))
+					+ (result.columnsAdded.isEmpty() ? "" : "; columns added: " + result.columnsAdded)
+					+ (result.columnsDropped.isEmpty() ? "" : "; columns dropped: " + result.columnsDropped)
 					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
 			return result.tables;
 		} catch (Exception e) {
@@ -240,6 +247,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		int tables;
 		long rows;
 		final List<String> skipped = new ArrayList<>();
+		final List<String> created = new ArrayList<>();
+		final Map<String, List<String>> columnsAdded = new LinkedHashMap<>();
+		final Map<String, List<String>> columnsDropped = new LinkedHashMap<>();
 	}
 
 	static final class ForeignKey {
@@ -324,6 +334,35 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			}
 			Map<String, Map<String, String>> from = columns(source);
 			Map<String, Map<String, String>> to = columns(standby);
+			List<ForeignKey> sourceKeys = foreignKeys(source);
+
+			// The standby's shape follows the main's: a table the main has and the standby does not is created; an
+			// existing table's columns are added, dropped or re-typed to match. Each table is best-effort: one that
+			// cannot be reconciled is simply skipped and logged, same as before.
+			Set<String> newTables = new TreeSet<>();
+			for (String table : from.keySet()) {
+				if (!to.containsKey(table)) {
+					try {
+						createTable(standby, source, table, from.get(table));
+						newTables.add(table);
+						result.created.add(table);
+					} catch (SQLException e) {
+						LOGGER.warn("Database copy: could not create " + table + " on the standby (" + e.getMessage() + ")");
+					}
+				}
+			}
+			for (String table : from.keySet()) {
+				if (newTables.contains(table) || !to.containsKey(table)) {
+					continue;
+				}
+				try {
+					reconcileColumns(standby, source, table, from.get(table), to.get(table), result);
+				} catch (SQLException e) {
+					LOGGER.warn("Database copy: could not reconcile columns for " + table + " on the standby (" + e.getMessage() + ")");
+				}
+			}
+			to = columns(standby);
+
 			Set<String> tables = new HashSet<>();
 			for (String table : from.keySet()) {
 				if (from.get(table).equals(to.get(table))) {
@@ -332,12 +371,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 					result.skipped.add(table);
 				}
 			}
-			List<ForeignKey> keys = new ArrayList<>();
-			try (Statement statement = standby.createStatement(); ResultSet rs = statement.executeQuery(FOREIGN_KEYS)) {
-				while (rs.next()) {
-					keys.add(new ForeignKey(rs.getString(1), unquote(rs.getString(2)), unquote(rs.getString(3)), rs.getString(4)));
-				}
-			}
+			List<ForeignKey> keys = foreignKeys(standby);
 			for (String blocked : blockedParents(tables, keys)) {
 				tables.remove(blocked);
 				result.skipped.add(blocked);
@@ -363,6 +397,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 					statement.execute("ALTER TABLE " + quote(key.child) + " ADD CONSTRAINT " + quote(key.name) + " " + key.definition);
 				}
 			}
+			addNewTableForeignKeys(standby, sourceKeys, newTables, tables);
 			copySequences(source, standby);
 			try (Statement statement = standby.createStatement()) {
 				for (String table : plan.order) {
@@ -376,6 +411,162 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			throw e;
 		} finally {
 			source.rollback();
+		}
+	}
+
+	// A table the main has and the standby does not: built from the main's columns (type, NOT NULL, default) and
+	// primary key. Empty on creation, so NOT NULL is always safe here; foreign keys follow once every table's rows
+	// are copied (addNewTableForeignKeys), so a key to another new table never needs an insert order of its own.
+	private void createTable(Connection standby, Connection source, String table, Map<String, String> columnTypes) throws SQLException {
+		Map<String, ColumnDetail> details = columnDetails(source, table);
+		try (Statement statement = standby.createStatement()) {
+			statement.execute(createTableSql(table, columnTypes, details));
+		}
+		String primaryKey = primaryKeyDefinition(source, table);
+		if (primaryKey != null) {
+			try (Statement statement = standby.createStatement()) {
+				statement.execute("ALTER TABLE " + quote(table) + " ADD " + primaryKey);
+			}
+		}
+		LOGGER.info("Database copy: created missing table " + table + " on the standby");
+	}
+
+	// Columns the main has and the standby does not (or has with a different type) are added; columns the standby still
+	// has and the main no longer does (or has with a different type) are dropped first. A new column is never added NOT
+	// NULL: the table still holds its old rows at this point (the truncate-and-copy happens after every table in the
+	// plan is reconciled), so a bare ADD COLUMN, left nullable, is always safe.
+	private void reconcileColumns(Connection standby, Connection source, String table, Map<String, String> fromColumns, Map<String, String> toColumns, Result result) throws SQLException {
+		List<String> add = columnsToAdd(fromColumns, toColumns);
+		List<String> drop = columnsToDrop(fromColumns, toColumns);
+		if (add.isEmpty() && drop.isEmpty()) {
+			return;
+		}
+		Map<String, ColumnDetail> details = add.isEmpty() ? Map.of() : columnDetails(source, table);
+		try (Statement statement = standby.createStatement()) {
+			for (String column : drop) {
+				statement.execute(dropColumnSql(table, column));
+			}
+			for (String column : add) {
+				statement.execute(addColumnSql(table, column, fromColumns.get(column), details.get(column)));
+			}
+		}
+		if (!add.isEmpty()) {
+			result.columnsAdded.put(table, add);
+			LOGGER.info("Database copy: added column(s) " + String.join(", ", add) + " to " + table + " on the standby");
+		}
+		if (!drop.isEmpty()) {
+			result.columnsDropped.put(table, drop);
+			LOGGER.info("Database copy: dropped column(s) " + String.join(", ", drop) + " from " + table + " on the standby (no longer in the main)");
+		}
+	}
+
+	// A table created just now for this copy has no rows on the standby yet, so its own foreign keys (including a
+	// self-reference) can be added once, after every table's rows are in, instead of the drop-and-readd loop dance an
+	// already-populated table needs.
+	private void addNewTableForeignKeys(Connection standby, List<ForeignKey> sourceKeys, Set<String> newTables, Set<String> tables) throws SQLException {
+		for (ForeignKey key : sourceKeys) {
+			if (!newTables.contains(key.child) || !tables.contains(key.parent)) {
+				continue;
+			}
+			try (Statement statement = standby.createStatement()) {
+				statement.execute("ALTER TABLE " + quote(key.child) + " ADD CONSTRAINT " + quote(key.name) + " " + key.definition);
+			} catch (SQLException e) {
+				LOGGER.warn("Database copy: could not add foreign key " + key.name + " on the standby (" + e.getMessage() + ")");
+			}
+		}
+	}
+
+	private List<ForeignKey> foreignKeys(Connection connection) throws SQLException {
+		List<ForeignKey> keys = new ArrayList<>();
+		try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(FOREIGN_KEYS)) {
+			while (rs.next()) {
+				keys.add(new ForeignKey(rs.getString(1), unquote(rs.getString(2)), unquote(rs.getString(3)), rs.getString(4)));
+			}
+		}
+		return keys;
+	}
+
+	private String primaryKeyDefinition(Connection connection, String table) throws SQLException {
+		try (PreparedStatement statement = connection.prepareStatement(PRIMARY_KEY)) {
+			statement.setString(1, "public." + table);
+			try (ResultSet rs = statement.executeQuery()) {
+				return rs.next() ? rs.getString(1) : null;
+			}
+		}
+	}
+
+	private Map<String, ColumnDetail> columnDetails(Connection connection, String table) throws SQLException {
+		Map<String, ColumnDetail> details = new LinkedHashMap<>();
+		try (PreparedStatement statement = connection.prepareStatement(COLUMN_DETAILS)) {
+			statement.setString(1, table);
+			try (ResultSet rs = statement.executeQuery()) {
+				while (rs.next()) {
+					details.put(rs.getString(1), new ColumnDetail("NO".equals(rs.getString(2)), rs.getString(3)));
+				}
+			}
+		}
+		return details;
+	}
+
+	// Columns the main has that the standby either lacks or has under a different type: added (after any stale
+	// version of the same name is dropped first by columnsToDrop).
+	static List<String> columnsToAdd(Map<String, String> from, Map<String, String> to) {
+		List<String> add = new ArrayList<>();
+		for (String column : from.keySet()) {
+			if (!from.get(column).equals(to.get(column))) {
+				add.add(column);
+			}
+		}
+		return add;
+	}
+
+	// Columns the standby has that the main either lacks or has under a different type: dropped.
+	static List<String> columnsToDrop(Map<String, String> from, Map<String, String> to) {
+		List<String> drop = new ArrayList<>();
+		for (String column : to.keySet()) {
+			if (!to.get(column).equals(from.get(column))) {
+				drop.add(column);
+			}
+		}
+		return drop;
+	}
+
+	static String createTableSql(String table, Map<String, String> columnTypes, Map<String, ColumnDetail> details) {
+		List<String> defs = new ArrayList<>();
+		for (Map.Entry<String, String> column : columnTypes.entrySet()) {
+			ColumnDetail detail = details.get(column.getKey());
+			StringBuilder def = new StringBuilder(quote(column.getKey())).append(" ").append(column.getValue());
+			if (detail != null && detail.defaultExpr != null) {
+				def.append(" DEFAULT ").append(detail.defaultExpr);
+			}
+			if (detail != null && detail.notNull) {
+				def.append(" NOT NULL");
+			}
+			defs.add(def.toString());
+		}
+		return "CREATE TABLE " + quote(table) + " (" + String.join(", ", defs) + ")";
+	}
+
+	// A new column is always added nullable (see reconcileColumns); the type is the only thing that must match.
+	static String addColumnSql(String table, String column, String type, ColumnDetail detail) {
+		String sql = "ALTER TABLE " + quote(table) + " ADD COLUMN " + quote(column) + " " + type;
+		if (detail != null && detail.defaultExpr != null) {
+			sql += " DEFAULT " + detail.defaultExpr;
+		}
+		return sql;
+	}
+
+	static String dropColumnSql(String table, String column) {
+		return "ALTER TABLE " + quote(table) + " DROP COLUMN " + quote(column);
+	}
+
+	static final class ColumnDetail {
+		final boolean notNull;
+		final String defaultExpr;
+
+		ColumnDetail(boolean notNull, String defaultExpr) {
+			this.notNull = notNull;
+			this.defaultExpr = defaultExpr;
 		}
 	}
 

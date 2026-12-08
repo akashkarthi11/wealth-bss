@@ -120,4 +120,63 @@ class DatabaseCopyServiceImpleTest {
 		DatabaseCopyServiceImple service = new DatabaseCopyServiceImple(mock(PostgresEndpoint.class), mock(DatabaseFailover.class), mock(com.wealth.bss.config.DatabaseCopyJobSettings.class), "the-key");
 		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> service.pullAgent("wrong")).getMessage());
 	}
+
+	@Test
+	void columnsToAddCoversNewColumnsAndRetypedOnes() {
+		java.util.Map<String, String> from = new java.util.LinkedHashMap<>();
+		from.put("id", "uuid");
+		from.put("name", "text");
+		from.put("count", "integer");
+		java.util.Map<String, String> to = new java.util.LinkedHashMap<>();
+		to.put("id", "uuid");
+		to.put("name", "character varying(50)");
+		assertEquals(List.of("name", "count"), DatabaseCopyServiceImple.columnsToAdd(from, to));
+	}
+
+	@Test
+	void columnsToDropCoversRemovedColumnsAndRetypedOnes() {
+		java.util.Map<String, String> from = new java.util.LinkedHashMap<>();
+		from.put("id", "uuid");
+		from.put("name", "character varying(50)");
+		java.util.Map<String, String> to = new java.util.LinkedHashMap<>();
+		to.put("id", "uuid");
+		to.put("name", "text");
+		to.put("legacy", "text");
+		assertEquals(List.of("name", "legacy"), DatabaseCopyServiceImple.columnsToDrop(from, to));
+	}
+
+	@Test
+	void unchangedColumnsNeedNeitherAddNorDrop() {
+		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
+		columns.put("id", "uuid");
+		columns.put("name", "text");
+		assertTrue(DatabaseCopyServiceImple.columnsToAdd(columns, columns).isEmpty());
+		assertTrue(DatabaseCopyServiceImple.columnsToDrop(columns, columns).isEmpty());
+	}
+
+	@Test
+	void createTableSqlAddsDefaultAndNotNullFromTheMainsColumnDetails() {
+		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
+		columns.put("id", "uuid");
+		columns.put("name", "text");
+		columns.put("note", "text");
+		java.util.Map<String, DatabaseCopyServiceImple.ColumnDetail> details = new java.util.LinkedHashMap<>();
+		details.put("id", new DatabaseCopyServiceImple.ColumnDetail(true, "gen_random_uuid()"));
+		details.put("name", new DatabaseCopyServiceImple.ColumnDetail(true, null));
+		assertEquals("CREATE TABLE \"new_table\" (\"id\" uuid DEFAULT gen_random_uuid() NOT NULL, \"name\" text NOT NULL, \"note\" text)",
+				DatabaseCopyServiceImple.createTableSql("new_table", columns, details));
+	}
+
+	@Test
+	void addColumnSqlNeverForcesNotNullButKeepsAMainDefault() {
+		assertEquals("ALTER TABLE \"t\" ADD COLUMN \"note\" text",
+				DatabaseCopyServiceImple.addColumnSql("t", "note", "text", null));
+		assertEquals("ALTER TABLE \"t\" ADD COLUMN \"flag\" boolean DEFAULT false",
+				DatabaseCopyServiceImple.addColumnSql("t", "flag", "boolean", new DatabaseCopyServiceImple.ColumnDetail(true, "false")));
+	}
+
+	@Test
+	void dropColumnSqlQuotesTheIdentifiers() {
+		assertEquals("ALTER TABLE \"t\" DROP COLUMN \"old\"", DatabaseCopyServiceImple.dropColumnSql("t", "old"));
+	}
 }
