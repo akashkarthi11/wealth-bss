@@ -265,7 +265,7 @@ public final class WealthServiceConstants {
 	public static final List<String> HOLDING_UNITS = List.of("share", "unit", "g");
 	// the asset classes an account type may hold
 	public static final java.util.Map<String, List<String>> HOLDING_ASSET_CLASSES = java.util.Map.of("demat_equity", List.of("indian_equity"), "mutual_fund", List.of("indian_mutual_fund"),
-			"us_brokerage", List.of("us_equity", "us_etf"), "digital_gold", List.of("precious_metal"), "digital_silver", List.of("precious_metal"));
+			"us_brokerage", List.of("us_equity", "us_etf"), "digital_gold", List.of("precious_metal"), "digital_silver", List.of("precious_metal"), "bond", List.of("bond"));
 	public static final String PEOPLE_BASE = "/wealth-service/api/v1/people";
 	public static final String PEOPLE_LIST = "/list";
 	public static final String PEOPLE_REFRESH = "/refresh";
