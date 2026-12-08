@@ -47,8 +47,8 @@ public interface IfWealthBillDao {
 	// Transfers on the card that say payment, on or after that day, not yet linked to a payment.
 	List<WealthBillCandidateEntity> findCardPayments(String userId, String accountId, String fromDay);
 
-	// Money out between the two days (accountId may be null: any account) for that amount or with that text in it, not yet linked to a payment.
-	List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name);
+	// Money out between the two days (accountId may be null: any account) for that amount or with that text in it, or with the same text as a transaction already linked to the subscription; not yet linked.
+	List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name, String subscriptionId);
 
 	// Money out since that day (any account) not yet linked to a payment, newest first, those for the amount (may be null) first.
 	List<WealthBillCandidateEntity> findRecentPayments(String userId, String fromDay, BigDecimal amount);

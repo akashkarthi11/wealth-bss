@@ -68,8 +68,12 @@ public final class BillQueryConstants {
 			+ "AND (COALESCE(T.CATEGORY, '') ~* 'payment' OR COALESCE(T.DESCRIPTION, '') ~* 'payment') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
 	// A subscription payment (an expense, or an investment such as a mandate or SIP): money out from the days before its date until today, on its account when it has one, for the same amount or with its name in the text.
-	public static final String FIND_SUBSCRIPTION_PAYMENTS = CANDIDATE_SELECT + "AND (CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) "
-			+ "AND T.KIND IN ('expense', 'investment') AND (T.AMOUNT = ? OR LOWER(COALESCE(T.DESCRIPTION, '') || ' ' || COALESCE(T.CATEGORY, '')) LIKE ? ESCAPE '\\') ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
+	// Also a match, on any account and for any amount: the same text as a transaction the user already linked to this subscription (learned from a manual "I paid").
+	public static final String FIND_SUBSCRIPTION_PAYMENTS = CANDIDATE_SELECT + "AND T.OCCURRED_ON BETWEEN CAST(? AS DATE) AND CAST(? AS DATE) AND T.KIND IN ('expense', 'investment') "
+			+ "AND (((CAST(? AS UUID) IS NULL OR T.ACCOUNT_ID = CAST(? AS UUID)) AND (T.AMOUNT = ? OR LOWER(COALESCE(T.DESCRIPTION, '') || ' ' || COALESCE(T.CATEGORY, '')) LIKE ? ESCAPE '\\')) "
+			+ "OR LOWER(TRIM(COALESCE(T.DESCRIPTION, ''))) IN (SELECT LOWER(TRIM(T2.DESCRIPTION)) FROM " + OCCURRENCES + " X JOIN " + SUBSCRIPTIONS + " S ON S.OBLIGATION_ID = X.OBLIGATION_ID JOIN " + TRANSACTIONS
+			+ " T2 ON T2.ID = X.TRANSACTION_ID WHERE S.ID = CAST(? AS UUID) AND S.USER_ID = T.USER_ID AND X.STATUS = 'paid' AND TRIM(COALESCE(T2.DESCRIPTION, '')) <> '' AND T2.DESCRIPTION !~* '^bank sms$')) "
+			+ "ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
 	// Recent money out not yet linked to a payment, for the user to pick from: those for the subscription's amount first, then newest first.
 	public static final String FIND_RECENT_PAYMENTS = CANDIDATE_SELECT + "AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND IN ('expense', 'investment') "

@@ -104,9 +104,10 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 
 	// The name is matched as text: the characters LIKE treats as wildcards are escaped.
 	@Override
-	public List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name) {
+	public List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name,
+			String subscriptionId) {
 		String like = "%" + name.toLowerCase().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-		return jdbcTemplate.query(BillQueryConstants.FIND_SUBSCRIPTION_PAYMENTS, new BeanPropertyRowMapper<>(WealthBillCandidateEntity.class), userId, accountId, accountId, fromDay, toDay, amount, like);
+		return jdbcTemplate.query(BillQueryConstants.FIND_SUBSCRIPTION_PAYMENTS, new BeanPropertyRowMapper<>(WealthBillCandidateEntity.class), userId, fromDay, toDay, accountId, accountId, amount, like, subscriptionId);
 	}
 
 	@Override

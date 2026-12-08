@@ -284,7 +284,7 @@ class BillsServiceImpleTest {
 	void aSubscriptionPaidMovesItsNextPaymentDateOnePeriodAndTheAlertGoes() {
 		when(bills.findSubscriptions(USER)).thenReturn(List.of(subscription("2026-12-03", "monthly")));
 		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(subscriptionDue("2026-12-03")));
-		when(bills.findSubscriptionPayments(USER, SAVINGS, "2026-11-28", "2026-12-03", new BigDecimal("199.00"), "Netflix")).thenReturn(List.of(candidate(TX1, "2026-12-03", "199.00")));
+		when(bills.findSubscriptionPayments(USER, SAVINGS, "2026-11-28", "2026-12-03", new BigDecimal("199.00"), "Netflix", SUB)).thenReturn(List.of(candidate(TX1, "2026-12-03", "199.00")));
 		when(bills.markPaid(USER, OCC, TX1, new BigDecimal("199.00"))).thenReturn(true);
 
 		AlertsDto result = service.alerts();
@@ -299,7 +299,7 @@ class BillsServiceImpleTest {
 	void aSubscriptionWhoseDateWasChangedSinceIsNotMovedAgain() {
 		when(bills.findSubscriptions(USER)).thenReturn(List.of(subscription("2027-02-03", "monthly")));
 		when(bills.findOpenOccurrences(USER, "2026-12-06")).thenReturn(List.of(subscriptionDue("2026-12-03")));
-		when(bills.findSubscriptionPayments(any(), any(), any(), any(), any(), any())).thenReturn(List.of(candidate(TX1, "2026-12-03", "199.00")));
+		when(bills.findSubscriptionPayments(any(), any(), any(), any(), any(), any(), any())).thenReturn(List.of(candidate(TX1, "2026-12-03", "199.00")));
 		when(bills.markPaid(any(), any(), any(), any())).thenReturn(true);
 
 		service.alerts();
@@ -341,7 +341,7 @@ class BillsServiceImpleTest {
 		assertEquals(1, result.getItems().size());
 		assertEquals(new BigDecimal("26132"), result.getItems().get(0).getAmount());
 		assertEquals("open", result.getItems().get(0).getState());
-		verify(bills, never()).findSubscriptionPayments(any(), any(), any(), any(), any(), any());
+		verify(bills, never()).findSubscriptionPayments(any(), any(), any(), any(), any(), any(), any());
 	}
 
 	private void totalDueAfterPayment(String paid) {

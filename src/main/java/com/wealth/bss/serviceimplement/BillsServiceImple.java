@@ -203,7 +203,7 @@ public class BillsServiceImple implements IfBillsService {
 			}
 			LocalDate to = today.isAfter(due) ? today : due;
 			return billDao.findSubscriptionPayments(userId, subscription.getSourceAccountId(), due.minusDays(WealthServiceConstants.BILL_ALERT_DAYS).toString(), to.toString(), subscription.getAmount(),
-					subscription.getProviderName());
+					subscription.getProviderName(), subscription.getId());
 		}
 		WealthAccountEntity account = accounts.get(waiting.getAccountId());
 		if (account == null) {
