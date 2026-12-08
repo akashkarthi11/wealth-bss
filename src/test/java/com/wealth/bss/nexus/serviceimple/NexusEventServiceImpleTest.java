@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -251,5 +252,24 @@ class NexusEventServiceImpleTest {
 		assertEquals("eu.example.com:9092", servers.get(1));
 		assertEquals("wealth.money-events", producer.history().get(0).topic());
 		assertEquals("wealth.cmd.investments", producer.history().get(1).topic());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aTopicThatDoesNotExistYetIsNotFollowedAndNothingIsSentToIt() throws Exception {
+		Consumer<String, String> consumer = mock(Consumer.class);
+		when(consumer.listTopics(org.mockito.ArgumentMatchers.any(java.time.Duration.class))).thenReturn(java.util.Map.of("wealth.money-events", java.util.List.of()));
+		when(consumer.poll(org.mockito.ArgumentMatchers.any(java.time.Duration.class))).thenReturn(org.apache.kafka.clients.consumer.ConsumerRecords.empty());
+		when(consumer.assignment()).thenReturn(java.util.Set.of(new org.apache.kafka.common.TopicPartition("wealth.money-events", 0)));
+		NexusEventServiceImple checking = new NexusEventServiceImple(kafka, System::currentTimeMillis, props -> producer, props -> consumer);
+		checking.start();
+		Thread.sleep(1500);
+		checking.stop();
+
+		org.mockito.Mockito.verify(consumer).subscribe(java.util.List.of("wealth.money-events"));
+		org.mockito.Mockito.verify(consumer, never()).subscribe(java.util.List.of("wealth.money-events", "wealth.cmd.transactions", "wealth.cmd.investments"));
+		assertTrue(checking.publishRefresh("k", "p"), "the existing topic still gets requests");
+		assertFalse(checking.publishBrokerSync("u1", "u1"), "the missing topic gets nothing, so the BSS does the work");
+		assertEquals(1, producer.history().size());
 	}
 }

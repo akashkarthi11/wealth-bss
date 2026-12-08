@@ -7,8 +7,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
@@ -131,7 +134,7 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		KafkaClusters.Target target = clusters.forPurpose(purpose);
 		long now = clock.getAsLong();
 		if (!target.usable() || now - connectedAt.getOrDefault(signature(target), 0L) > WealthServiceConstants.KAFKA_CONSUMER_ALIVE_MILLIS
-				|| now < breakerOpenUntil.getOrDefault(purpose, 0L)) {
+				|| now < breakerOpenUntil.getOrDefault(purpose, 0L) || missing.contains(KafkaClusters.PURPOSES.get(purpose))) {
 			return false;
 		}
 		try {
@@ -190,8 +193,42 @@ public class NexusEventServiceImple implements IfNexusEventService {
 		return signature(clusters.forPurpose(purpose));
 	}
 
-	// A consumer and the topics it follows; rebuilt when either changes.
-	private record Listener(org.apache.kafka.clients.consumer.Consumer<String, String> consumer, List<String> topics) {
+	// A consumer, the topics wanted on its cluster (rebuilt when they change), the ones that exist and are followed now, and when that was last checked.
+	private record Listener(org.apache.kafka.clients.consumer.Consumer<String, String> consumer, List<String> topics, AtomicReference<List<String>> followed, AtomicLong checkedAt) {
+	}
+
+	// Topics found missing on their cluster at the last check; nothing is sent to them and no consumer follows them until they exist.
+	private final Set<String> missing = ConcurrentHashMap.newKeySet();
+
+	// Once a minute asks the cluster which wanted topics exist and follows only those; a cluster that does not answer keeps the last choice.
+	private void checkTopics(Listener held) {
+		if (clock.getAsLong() - held.checkedAt().get() < WealthServiceConstants.KAFKA_TOPIC_CHECK_MILLIS) {
+			return;
+		}
+		held.checkedAt().set(clock.getAsLong());
+		Set<String> existing;
+		try {
+			existing = held.consumer().listTopics(Duration.ofMillis(WealthServiceConstants.KAFKA_SEND_TIMEOUT_MS)).keySet();
+		} catch (RuntimeException e) {
+			return;
+		}
+		List<String> now = new ArrayList<>();
+		for (String topic : held.topics()) {
+			if (existing.contains(topic)) {
+				now.add(topic);
+				missing.remove(topic);
+			} else if (missing.add(topic)) {
+				LOGGER.warn("Kafka topic " + topic + " does not exist on its cluster yet; it is not used until it is created");
+			}
+		}
+		if (!now.equals(held.followed().get())) {
+			held.followed().set(now);
+			if (now.isEmpty()) {
+				held.consumer().unsubscribe();
+			} else {
+				held.consumer().subscribe(now);
+			}
+		}
 	}
 
 	// The topics to follow on each usable cluster, by cluster signature; targets gets the cluster behind each signature.
@@ -239,9 +276,12 @@ public class NexusEventServiceImple implements IfNexusEventService {
 						Listener held = listeners.get(signature);
 						if (held == null) {
 							org.apache.kafka.clients.consumer.Consumer<String, String> consumer = consumerFactory.apply(consumerProperties(targets.get(signature)));
-							consumer.subscribe(entry.getValue());
-							held = new Listener(consumer, entry.getValue());
+							held = new Listener(consumer, entry.getValue(), new AtomicReference<>(List.of()), new AtomicLong());
 							listeners.put(signature, held);
+						}
+						checkTopics(held);
+						if (held.followed().get().isEmpty()) {
+							continue;
 						}
 						ConsumerRecords<String, String> records = held.consumer().poll(Duration.ofMillis(millis));
 						polled = true;

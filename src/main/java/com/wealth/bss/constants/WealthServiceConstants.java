@@ -771,6 +771,8 @@ public final class WealthServiceConstants {
 	// The pause after a failed connect doubles this many times (10 s, 20 s, 40 s) and then stays.
 	public static final int KAFKA_RETRY_DOUBLINGS = 2;
 	public static final long KAFKA_CONSUMER_ALIVE_MILLIS = 15_000;
+	// How often a consumer asks its cluster which of the wanted topics exist.
+	public static final long KAFKA_TOPIC_CHECK_MILLIS = 60_000;
 	// The client waits 1 s, then up to 30 s, between reconnects to an unreachable broker (the default 50 ms floods the log); a poll may take up to 5 minutes.
 	public static final int KAFKA_RECONNECT_BACKOFF_MS = 1000;
 	public static final int KAFKA_RECONNECT_BACKOFF_MAX_MS = 30_000;
