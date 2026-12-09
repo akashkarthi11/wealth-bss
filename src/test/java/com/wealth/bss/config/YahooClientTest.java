@@ -1,6 +1,7 @@
 package com.wealth.bss.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -81,6 +82,33 @@ class YahooClientTest {
 		answer = "not json";
 		code = 500;
 		assertTrue(assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, "HAL.NS", LocalDate.of(2025, 11, 26), LocalDate.of(2025, 11, 27))).getMessage().contains("HTTP 500"));
+	}
+
+	// 26 Nov 2025 in India: bars at 09:15 and 15:15 that day, one the day before and one the day after.
+	private static final String HOURLY = "{\"chart\":{\"result\":[{\"timestamp\":[1764063900,1764128700,1764150300,1764215100],"
+			+ "\"indicators\":{\"quote\":[{\"close\":[99.0,104.2,105.62000274658203,111.0]}]}}],\"error\":null}}";
+
+	@Test
+	void theLastTradeOfADayIsItsLastHourlyBarWithAPrice() {
+		answer = HOURLY;
+		assertEquals(new java.math.BigDecimal("105.6200"), client.lastTradeOfDay(base, "HAL.NS", LocalDate.of(2025, 11, 26)));
+		// that one India day whole, by the hour
+		assertEquals("/v8/finance/chart/HAL.NS?period1=1764095400&period2=1764181800&interval=1h", seenPath.get());
+
+		answer = HOURLY.replace("105.62000274658203", "null");
+		assertEquals(new java.math.BigDecimal("104.2000"), client.lastTradeOfDay(base, "HAL.NS", LocalDate.of(2025, 11, 26)), "a bar with no price is passed over");
+	}
+
+	@Test
+	void aDayWithNoHourlyBarsHasNoLastTradeAndARefusalIsAFailure() {
+		answer = "{\"chart\":{\"result\":[{\"meta\":{\"symbol\":\"HAL.NS\"},\"indicators\":{\"quote\":[{}]}}],\"error\":null}}";
+		assertNull(client.lastTradeOfDay(base, "HAL.NS", LocalDate.of(2025, 11, 29)), "a weekend: Yahoo answers with no bars");
+		answer = HOURLY;
+		assertNull(client.lastTradeOfDay(base, "HAL.NS", LocalDate.of(2025, 11, 29)), "bars of other days are not that day's");
+
+		answer = "{\"chart\":{\"result\":null,\"error\":{\"description\":\"1h data not available\"}}}";
+		code = 422;
+		assertTrue(assertThrows(IllegalStateException.class, () -> client.lastTradeOfDay(base, "HAL.NS", LocalDate.of(2023, 1, 2))).getMessage().contains("HTTP 422"));
 	}
 
 	@Test

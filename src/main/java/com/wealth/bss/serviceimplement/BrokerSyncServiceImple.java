@@ -116,6 +116,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	// India's most traded gold and silver ETFs, in Yahoo's form: what the owner's entered gold and silver prices follow from day to day.
 	private static final String METAL_ETF_GOLD = "GOLDBEES.NS";
 	private static final String METAL_ETF_SILVER = "SILVERBEES.NS";
+	// Yahoo keeps hourly bars for about two years: an older day is not asked for by the hour.
+	private static final int YAHOO_HOURLY_REACH_DAYS = 700;
 	// A US bar is stamped when New York closed that day: 16:00 there, 01:30 or 02:30 the next morning in India.
 	private static final ZoneId US_MARKET_ZONE = ZoneId.of("America/New_York");
 	private static final int US_MARKET_CLOSE_HOUR = 16;
@@ -945,12 +947,23 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			return null;
 		}
 		List<Candle> candles = yahoo.dailyCloses(baseUrl, etf, enteredDay.minusDays(WealthServiceConstants.BROKER_HISTORY_BACKFILL_GAP_DAYS), lastFinal);
-		Candle then = latestCandle(candles, enteredDay);
-		Candle latest = latestCandle(candles, lastFinal);
+		Candle then = closeOnOrBefore(baseUrl, etf, candles, enteredDay);
+		Candle latest = then == null ? null : closeOnOrBefore(baseUrl, etf, candles, lastFinal);
 		if (then == null || latest == null || !latest.day().isAfter(then.day())) {
 			return null;
 		}
 		return new Candle(latest.day(), entered.getPrice().multiply(latest.close()).divide(then.close(), 4, java.math.RoundingMode.HALF_UP));
+	}
+
+	// The ETF's close on that day, else on the nearest day before it. Yahoo's daily bars sometimes leave out a day the market was open, while its hourly bars still have it: a day with no
+	// daily bar is asked for by the hour before an older close stands in for it, or the move of that missing day would be counted twice. A refusal fails the instrument (nothing is stored).
+	private Candle closeOnOrBefore(String baseUrl, String etf, List<Candle> candles, LocalDate day) {
+		Candle daily = latestCandle(candles, day);
+		if ((daily != null && daily.day().equals(day)) || day.isBefore(LocalDate.now(clock).minusDays(YAHOO_HOURLY_REACH_DAYS))) {
+			return daily;
+		}
+		BigDecimal traded = yahoo.lastTradeOfDay(baseUrl, etf, day);
+		return traded == null ? daily : new Candle(day, traded);
 	}
 
 	// The newest finished USD/INR close, asked for once per run and kept in cached[0] for every instrument after the first that needs it.

@@ -1015,6 +1015,9 @@ class BrokerSyncServiceImpleTest {
 		assertEquals(0, new BigDecimal("156.8").compareTo(prices.getValue().get(0)), "160 moved by 147 / 150");
 		// asked from before the day of the entry up to the last finished day, and never for a futures price
 		verify(yahoo).dailyCloses(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-11-11")), eq(java.time.LocalDate.parse("2026-11-29")));
+		// the last finished day is a Sunday: it has no hourly bars either, so Friday's close stands
+		verify(yahoo).lastTradeOfDay(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-11-29")));
+		verify(yahoo, never()).lastTradeOfDay(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-11-25")));
 		verify(yahoo, never()).dailyCloses(any(), eq("GC=F"), any(), any());
 		verify(yahoo, never()).dailyCloses(any(), eq("SI=F"), any(), any());
 		verify(yahoo, never()).dailyCloses(any(), eq("INR=X"), any(), any());
@@ -1041,6 +1044,63 @@ class BrokerSyncServiceImpleTest {
 		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
 		verify(yahoo, org.mockito.Mockito.times(1)).dailyCloses(any(), eq("GOLDBEES.NS"), any(), any());
 		verify(investments, never()).findDailyCloses("inst-other", "manual");
+	}
+
+	// Seen on 9 Dec 2026: Yahoo's daily bars had no 8 Dec for the gold and silver ETFs, though both traded. Its hourly bars had the day.
+	@SuppressWarnings("unchecked")
+	@Test
+	void aDayYahoosDailyBarsLeaveOutIsReadFromItsHourlyBarsAndNeverReplacedByTheDayBefore() {
+		BrokerSyncServiceImple history = readyForHistory("2026-12-10T07:30:00");
+		stocksHeld(List.of(), List.of());
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		when(investments.findManualPriceInstruments()).thenReturn(
+				List.of(manualInstrument("inst-gold", "PAYTM-GOLD", "paytm-gold", "precious_metal", "INR"), manualInstrument("inst-silver", "PAYTM-SILVER", "paytm-silver", "precious_metal", "INR")));
+		when(investments.findDailyCloses("inst-gold", "manual")).thenReturn(List.of(entered("2026-12-08T11:32:00", "13000")));
+		when(investments.findDailyCloses("inst-silver", "manual")).thenReturn(List.of(entered("2026-12-07T11:28:00", "160")));
+		// gold: no daily bar for the day of the entry. silver: none for the last finished day.
+		when(yahoo.dailyCloses(any(), eq("GOLDBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-12-07", "110"), candle("2026-12-09", "107.1")));
+		when(yahoo.dailyCloses(any(), eq("SILVERBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-12-04", "140"), candle("2026-12-07", "150")));
+		when(yahoo.lastTradeOfDay(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-12-08")))).thenReturn(new BigDecimal("105"));
+		when(yahoo.lastTradeOfDay(any(), eq("SILVERBEES.NS"), eq(java.time.LocalDate.parse("2026-12-09")))).thenReturn(new BigDecimal("147"));
+		when(investments.saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList())).thenReturn(1);
+
+		history.priceHistoryStart();
+
+		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-gold"), eq("yahoo"), anyList(), prices.capture(), anyList());
+		assertEquals(0, new BigDecimal("13260").compareTo(prices.getValue().get(0)), "13000 moved by 107.1 / 105, the day of the entry itself; from the day before (110) it would be 12657.27");
+		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-silver"), eq("yahoo"), asOf.capture(), prices.capture(), anyList());
+		assertEquals(0, new BigDecimal("156.8").compareTo(prices.getValue().get(0)), "160 moved by 147 / 150");
+		assertEquals(List.of(java.sql.Timestamp.from(java.time.ZonedDateTime.parse("2026-12-09T15:30:00+05:30[Asia/Kolkata]").toInstant())), asOf.getValue(), "stamped on the day read by the hour");
+		// a day that has its daily bar is never asked for by the hour
+		verify(yahoo, never()).lastTradeOfDay(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-12-09")));
+		verify(yahoo, never()).lastTradeOfDay(any(), eq("SILVERBEES.NS"), eq(java.time.LocalDate.parse("2026-12-07")));
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void anEntryOlderThanYahoosHourlyBarsIsMeasuredFromTheDailyBarsAndARefusedHourlyRequestStoresNothing() {
+		BrokerSyncServiceImple history = readyForHistory("2026-12-10T07:30:00");
+		stocksHeld(List.of(), List.of());
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-old", "PAYTM-GOLD", "entered on a Saturday in 2024", "precious_metal", "INR"),
+				manualInstrument("inst-refused", "PAYTM-SILVER", "paytm-silver", "precious_metal", "INR")));
+		when(investments.findDailyCloses("inst-old", "manual")).thenReturn(List.of(entered("2024-06-01T10:00:00", "7000")));
+		when(investments.findDailyCloses("inst-refused", "manual")).thenReturn(List.of(entered("2026-12-08T11:28:00", "160")));
+		when(yahoo.dailyCloses(any(), eq("GOLDBEES.NS"), any(), any())).thenReturn(List.of(candle("2024-05-31", "60"), candle("2026-12-09", "105")));
+		when(yahoo.dailyCloses(any(), eq("SILVERBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-12-07", "150"), candle("2026-12-09", "147")));
+		when(yahoo.lastTradeOfDay(any(), eq("SILVERBEES.NS"), any())).thenThrow(new IllegalStateException("Yahoo refused the request (HTTP 429)"));
+		when(investments.saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList())).thenReturn(1);
+
+		history.priceHistoryStart();
+
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-old"), eq("yahoo"), anyList(), prices.capture(), anyList());
+		assertEquals(0, new BigDecimal("12250").compareTo(prices.getValue().get(0)), "7000 moved by 105 / 60, from the close before that Saturday");
+		verify(yahoo, never()).lastTradeOfDay(any(), eq("GOLDBEES.NS"), any());
+		// silver's day of entry could not be read: nothing is stored, so the entered price stands
+		verify(investments, never()).saveInstrumentPricesWithFx(any(), eq("inst-refused"), any(), anyList(), anyList(), anyList());
 	}
 
 	@Test

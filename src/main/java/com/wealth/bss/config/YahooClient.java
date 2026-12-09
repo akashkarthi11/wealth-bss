@@ -25,7 +25,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
 
-// Yahoo Finance's public chart endpoint, read only: a share's daily closes. No sign-in, no key. Used when Angel One has none for a stock (a refusal or a rate limit),
+// Yahoo Finance's public chart endpoint, read only: a share's daily closes, and one day's last trade from its hourly bars. No sign-in, no key. Used when Angel One has none for a stock (a refusal or a rate limit),
 // so the price history is never only as good as one broker's own limits.
 @Component
 public class YahooClient {
@@ -52,12 +52,61 @@ public class YahooClient {
 	// The daily closes of one symbol (Yahoo's own form, e.g. RELIANCE.NS), oldest first, for the days from..to inclusive. An empty list when Yahoo has none for the range;
 	// IllegalStateException with a short reason when it refuses or cannot be reached. A day with no close (a Yahoo gap) is left out.
 	public List<Candle> dailyCloses(String baseUrl, String symbol, LocalDate from, LocalDate to) {
+		JsonNode result = chart(baseUrl, symbol, from, to, "1d");
+		JsonNode timestamps = result.path("timestamp");
+		JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
+		List<Candle> candles = new ArrayList<>();
+		for (int i = 0; i < timestamps.size() && i < closes.size(); i++) {
+			BigDecimal close = price(closes.get(i));
+			if (close != null) {
+				candles.add(new Candle(day(timestamps.get(i)), close));
+			}
+		}
+		return candles;
+	}
+
+	// The last price one symbol traded at on one day in India, from Yahoo's hourly bars, or null when it did not trade that day (a weekend or a holiday). For a day the daily
+	// bars leave out although the market was open. Hourly bars reach back about two years: an older day is refused, and fails like any other refusal.
+	public BigDecimal lastTradeOfDay(String baseUrl, String symbol, LocalDate day) {
+		JsonNode result = chart(baseUrl, symbol, day, day, "1h");
+		JsonNode timestamps = result.path("timestamp");
+		JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
+		BigDecimal last = null;
+		long lastAt = Long.MIN_VALUE;
+		for (int i = 0; i < timestamps.size() && i < closes.size(); i++) {
+			BigDecimal close = price(closes.get(i));
+			long at = timestamps.get(i).asLong();
+			if (close != null && at > lastAt && day.equals(day(timestamps.get(i)))) {
+				last = close;
+				lastAt = at;
+			}
+		}
+		return last;
+	}
+
+	// One bar's close, or null for a gap (no close, or one that is not a price).
+	private static BigDecimal price(JsonNode closeNode) {
+		if (closeNode == null || closeNode.isNull()) {
+			return null;
+		}
+		// Yahoo sends single-precision numbers written out long (101.30000305175781): four places is the price that was meant
+		BigDecimal close = closeNode.decimalValue().setScale(4, java.math.RoundingMode.HALF_UP);
+		return close.signum() <= 0 ? null : close;
+	}
+
+	// The bar's own time, read as a day in India.
+	private static LocalDate day(JsonNode timestamp) {
+		return Instant.ofEpochSecond(timestamp.asLong()).atZone(ZONE).toLocalDate();
+	}
+
+	// One chart answer for the India days from..to whole, at the given bar size: the first result, which is empty when Yahoo has nothing for the range.
+	private JsonNode chart(String baseUrl, String symbol, LocalDate from, LocalDate to, String interval) {
 		long started = System.nanoTime();
 		boolean worked = false;
 		try {
 			long period1 = from.atStartOfDay(ZONE).toEpochSecond();
 			long period2 = to.plusDays(1).atStartOfDay(ZONE).toEpochSecond();
-			String url = baseUrl.replaceAll("/+$", "") + CHART + URLEncoder.encode(symbol, StandardCharsets.UTF_8) + "?period1=" + period1 + "&period2=" + period2 + "&interval=1d";
+			String url = baseUrl.replaceAll("/+$", "") + CHART + URLEncoder.encode(symbol, StandardCharsets.UTF_8) + "?period1=" + period1 + "&period2=" + period2 + "&interval=" + interval;
 			HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(SECONDS)).header("User-Agent", "Mozilla/5.0").GET().build();
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 			JsonNode body;
@@ -74,25 +123,8 @@ public class YahooClient {
 			if (!error.isMissingNode() && !error.isNull()) {
 				throw new IllegalStateException(error.path("description").asText("Yahoo refused the request"));
 			}
-			JsonNode result = body.path("chart").path("result").path(0);
-			JsonNode timestamps = result.path("timestamp");
-			JsonNode closes = result.path("indicators").path("quote").path(0).path("close");
-			List<Candle> candles = new ArrayList<>();
-			for (int i = 0; i < timestamps.size() && i < closes.size(); i++) {
-				JsonNode closeNode = closes.get(i);
-				if (closeNode == null || closeNode.isNull()) {
-					continue;
-				}
-				// Yahoo sends single-precision numbers written out long (101.30000305175781): four places is the price that was meant
-				BigDecimal close = closeNode.decimalValue().setScale(4, java.math.RoundingMode.HALF_UP);
-				if (close.signum() <= 0) {
-					continue;
-				}
-				LocalDate day = Instant.ofEpochSecond(timestamps.get(i).asLong()).atZone(ZONE).toLocalDate();
-				candles.add(new Candle(day, close));
-			}
 			worked = true;
-			return candles;
+			return body.path("chart").path("result").path(0);
 		} catch (IOException e) {
 			throw new IllegalStateException("Yahoo could not be reached");
 		} catch (InterruptedException e) {
