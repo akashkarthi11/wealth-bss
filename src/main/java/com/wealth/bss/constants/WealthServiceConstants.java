@@ -258,6 +258,9 @@ public final class WealthServiceConstants {
 	public static final String DAY_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 	public static final List<String> TRANSACTION_KINDS = List.of("income", "expense", "transfer", "own_payment", "investment", "liability");
 	public static final String INVESTMENTS_HOLDING_SAVE = "/holdings/save";
+	public static final String INVESTMENTS_BOND_LIST = "/bond/list";
+	public static final String INVESTMENTS_BOND_LOOKUP = "/bond/lookup";
+	public static final String INVESTMENTS_BOND_SAVE = "/bond/save";
 	public static final String PRICE_SOURCE_MANUAL = "manual";
 	public static final String BROKER_CASH_NOTE = "Angel One funds: available cash (may include margin)";
 	public static final String UUID_PATTERN = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";

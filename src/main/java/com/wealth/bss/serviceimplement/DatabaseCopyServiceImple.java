@@ -33,7 +33,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 
-// Copy of the main database into the standby in one standby transaction: every table the first time and once a day, otherwise only the changed tables and those below them by foreign key; the standby's triggers are off meanwhile, so the copy stays exact.
+// Copy of the main database into the standby in one standby transaction: every table the first time and once a day, otherwise only the changed tables and those below them by foreign key, and of a big stamped table only its new rows; the standby's triggers are off meanwhile, so the copy stays exact.
 // Values travel as text and are cast back to the column type. Keys between tables that depend on each other are dropped and re-added. The standby's shape
 // follows the main's: a table the main has and the standby does not is created, and an existing table's columns are added, dropped or re-typed to match;
 // a table that still cannot be reconciled (e.g. a type with no safe ALTER) is skipped and logged, same as before.
@@ -65,6 +65,10 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	// Set by the main's own audit trigger on every write: a difference in these alone never makes a pulled row worth writing again.
 	private static final Set<String> AUDIT_COLUMNS = Set.of("updated_at", "updt_dt", "updt_by", "crtd_by", "crtd_dt");
 	private static final String TABLE_STATS ="SELECT relname, n_tup_ins || '/' || n_tup_upd || '/' || n_tup_del || '/' || n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'";
+	private static final String AUDIT_STAMPED = "SELECT tgrelid::regclass::text FROM pg_trigger WHERE tgname = 'wealth_audit_cols' AND NOT tgisinternal AND tgenabled <> 'D'";
+	// A table this big that the audit trigger stamps sends only the rows stamped since the last copy, re-reading the last minutes for a write that was still open then.
+	static final int NEW_ROWS_MIN_TABLE = 5000;
+	private static final int NEW_ROWS_OVERLAP_MINUTES = 15;
 	private static final long FULL_COPY_MILLIS = 24L * 60 * 60 * 1000;
 	private static final int FULL_PULL_MINUTES = 1440;
 	private static final int QUICK_PULL_MINUTES = 15;
@@ -76,6 +80,10 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	private final AtomicBoolean running = new AtomicBoolean(false);
 	private final Map<String, Map<String, String>> lastStats = new ConcurrentHashMap<>();
 	private final Map<String, Long> lastFull = new ConcurrentHashMap<>();
+	// Per standby: the main's clock at the last good copy, whether the copy in hand sends new rows only, and whether that way failed (then it waits for the next full copy).
+	private final Map<String, String> lastCopyAt = new ConcurrentHashMap<>();
+	private final Set<String> newRowsInUse = ConcurrentHashMap.newKeySet();
+	private final Set<String> newRowsOff = ConcurrentHashMap.newKeySet();
 
 	public DatabaseCopyServiceImple(PostgresEndpoint postgres, DatabaseFailover failover, DatabaseCopyJobSettings jobSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
 		this.postgres = postgres;
@@ -122,6 +130,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			}
 			LOGGER.info("Database copy into the " + name + ": " + result.tables + " tables, " + result.rows + " rows in " + (System.currentTimeMillis() - started) / 1000 + " s"
 					+ (result.unchanged > 0 ? " (" + result.unchanged + " unchanged tables left as they were)" : "")
+					+ (result.newRowsOnly.isEmpty() ? "" : "; new rows only: " + String.join(", ", result.newRowsOnly))
+					+ (result.reloaded.isEmpty() ? "" : "; copied whole after a row count mismatch: " + String.join(", ", result.reloaded))
 					+ (result.created.isEmpty() ? "" : "; created: " + String.join(", ", result.created))
 					+ (result.columnsAdded.isEmpty() ? "" : "; columns added: " + result.columnsAdded)
 					+ (result.columnsDropped.isEmpty() ? "" : "; columns dropped: " + result.columnsDropped)
@@ -129,6 +139,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			return result.tables;
 		} catch (Exception e) {
 			lastStats.remove(name);
+			if (newRowsInUse.remove(name) && newRowsOff.add(name)) {
+				LOGGER.warn("Database copy into the " + name + ": sending new rows only is switched off until the next full copy, as a copy that used it failed");
+			}
 			LOGGER.warn("Database copy into the " + name + " failed, it keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
 			return 0;
 		}
@@ -264,6 +277,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		int unchanged;
 		long rows;
 		final List<String> skipped = new ArrayList<>();
+		final List<String> newRowsOnly = new ArrayList<>();
+		final List<String> reloaded = new ArrayList<>();
 		final List<String> created = new ArrayList<>();
 		final Map<String, List<String>> columnsAdded = new LinkedHashMap<>();
 		final Map<String, List<String>> columnsDropped = new LinkedHashMap<>();
@@ -286,6 +301,17 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	static final class Plan {
 		final List<String> order = new ArrayList<>();
 		final List<ForeignKey> loop = new ArrayList<>();
+	}
+
+	// How one table sends new rows only: the column the audit trigger stamps and the primary key the rows are matched by.
+	static final class NewRows {
+		final String stamp;
+		final List<String> key;
+
+		NewRows(String stamp, List<String> key) {
+			this.stamp = stamp;
+			this.key = key;
+		}
 	}
 
 	// Parents before children; when tables depend on each other in a circle, their keys are listed in loop so they can be dropped for the copy.
@@ -349,6 +375,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			try (Statement statement = source.createStatement()) {
 				statement.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
 			}
+			String copyAt = mainClock(source);
 			Map<String, Map<String, String>> from = columns(source);
 			Map<String, Map<String, String>> to = columns(standby);
 			List<ForeignKey> sourceKeys = foreignKeys(source);
@@ -396,6 +423,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			Set<String> all = tables;
 			Map<String, String> stats = tableStats(source);
 			boolean full = !lastStats.containsKey(name) || System.currentTimeMillis() - lastFull.getOrDefault(name, 0L) >= FULL_COPY_MILLIS;
+			Map<String, NewRows> newRows = new TreeMap<>();
+			String since = lastCopyAt.get(name);
 			if (!full) {
 				Set<String> forced = new HashSet<>(newTables);
 				forced.addAll(result.columnsAdded.keySet());
@@ -403,10 +432,33 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				Set<String> keep = tablesToCopy(tables, keys, stats, lastStats.get(name), forced);
 				result.unchanged = tables.size() - keep.size();
 				tables = keep;
+				if (since != null && !newRowsOff.contains(name)) {
+					for (String table : newRowsTables(tables, keys, stats, auditStamped(source), forced)) {
+						String stamp = stampColumn(from.get(table));
+						String key = primaryKeyDefinition(source, table);
+						if (stamp != null && key != null && key.equals(primaryKeyDefinition(standby, table)) && !keyColumns(key).isEmpty()) {
+							newRows.put(table, new NewRows(stamp, keyColumns(key)));
+						}
+					}
+				}
 			}
-			Plan plan = plan(tables, keys);
+			// A table that sends new rows only is not emptied; its keys to a table that is emptied are dropped for the copy and re-added after, like the loop keys.
+			Set<String> emptied = new HashSet<>(tables);
+			emptied.removeAll(newRows.keySet());
+			Plan plan = plan(emptied, keys);
+			for (ForeignKey key : keys) {
+				if (newRows.containsKey(key.child) && emptied.contains(key.parent)) {
+					plan.loop.add(key);
+				}
+			}
+			if (!newRows.isEmpty()) {
+				newRowsInUse.add(name);
+			}
 			try (Statement statement = standby.createStatement()) {
 				for (String table : plan.order) {
+					statement.execute("ALTER TABLE " + quote(table) + " DISABLE TRIGGER USER");
+				}
+				for (String table : newRows.keySet()) {
 					statement.execute("ALTER TABLE " + quote(table) + " DISABLE TRIGGER USER");
 				}
 				for (ForeignKey key : plan.loop) {
@@ -420,6 +472,22 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				result.rows += copyTable(source, standby, table, from.get(table));
 				result.tables++;
 			}
+			for (Map.Entry<String, NewRows> entry : newRows.entrySet()) {
+				String table = entry.getKey();
+				long rows = copyNewRows(source, standby, table, from.get(table), entry.getValue(), since);
+				if (rowCount(source, table) == rowCount(standby, table)) {
+					result.newRowsOnly.add(table);
+				} else {
+					// a row was deleted in the main, or a write was missed: nothing points at this table, so it can be emptied alone and copied whole
+					try (Statement statement = standby.createStatement()) {
+						statement.execute("TRUNCATE " + quote(table));
+					}
+					rows = copyTable(source, standby, table, from.get(table));
+					result.reloaded.add(table);
+				}
+				result.rows += rows;
+				result.tables++;
+			}
 			try (Statement statement = standby.createStatement()) {
 				for (ForeignKey key : plan.loop) {
 					statement.execute("ALTER TABLE " + quote(key.child) + " ADD CONSTRAINT " + quote(key.name) + " " + key.definition);
@@ -431,11 +499,17 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				for (String table : plan.order) {
 					statement.execute("ALTER TABLE " + quote(table) + " ENABLE TRIGGER USER");
 				}
+				for (String table : newRows.keySet()) {
+					statement.execute("ALTER TABLE " + quote(table) + " ENABLE TRIGGER USER");
+				}
 			}
 			standby.commit();
+			newRowsInUse.remove(name);
+			lastCopyAt.put(name, copyAt);
 			lastStats.put(name, stats);
 			if (full) {
 				lastFull.put(name, System.currentTimeMillis());
+				newRowsOff.remove(name);
 			}
 			return result;
 		} catch (SQLException | RuntimeException e) {
@@ -474,6 +548,113 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			}
 		}
 		return copy;
+	}
+
+	// Big tables in this copy that the audit trigger stamps and no table points at: they send new rows only. An agent table or a forced one is always copied whole.
+	static Set<String> newRowsTables(Set<String> copying, List<ForeignKey> keys, Map<String, String> stats, Set<String> stamped, Set<String> forced) {
+		Set<String> chosen = new TreeSet<>();
+		for (String table : copying) {
+			if (stamped.contains(table) && !forced.contains(table) && liveRows(stats.get(table)) >= NEW_ROWS_MIN_TABLE
+					&& AGENT_TABLES.stream().noneMatch(a -> a[0].equals(table)) && keys.stream().noneMatch(k -> k.parent.equals(table))) {
+				chosen.add(table);
+			}
+		}
+		return chosen;
+	}
+
+	// The live row count is the last figure of a table's change counters.
+	static long liveRows(String stats) {
+		try {
+			return stats == null ? 0 : Long.parseLong(stats.substring(stats.lastIndexOf('/') + 1));
+		} catch (NumberFormatException e) {
+			return 0;
+		}
+	}
+
+	// The column the audit trigger stamps on every write: updated_at when the table has one, else updt_dt (the trigger's own rule).
+	static String stampColumn(Map<String, String> columns) {
+		String stamp = columns.containsKey("updated_at") ? "updated_at" : "updt_dt";
+		return "timestamp with time zone".equals(columns.get(stamp)) ? stamp : null;
+	}
+
+	// The column names of "PRIMARY KEY (a, b)"; empty when the definition is anything else.
+	static List<String> keyColumns(String definition) {
+		List<String> names = new ArrayList<>();
+		if (definition == null || !definition.startsWith("PRIMARY KEY (") || definition.indexOf(')') < 0) {
+			return names;
+		}
+		for (String name : definition.substring("PRIMARY KEY (".length(), definition.indexOf(')')).split(",")) {
+			names.add(unquote(name.trim()));
+		}
+		return names;
+	}
+
+	static String newRowsSelect(String table, List<String> names, String stamp) {
+		return "SELECT " + String.join(", ", names.stream().map(c -> quote(c) + "::text").toList()) + " FROM " + quote(table)
+				+ " WHERE " + quote(stamp) + " > ?::timestamptz - make_interval(mins => ?)";
+	}
+
+	// Written over the standby's row by primary key; a row that already carries the same stamp is the same version and is left alone.
+	static String newRowsUpsert(String table, Map<String, String> columns, NewRows how) {
+		List<String> names = new ArrayList<>(columns.keySet());
+		List<String> rest = names.stream().filter(c -> !how.key.contains(c)).toList();
+		return "INSERT INTO " + quote(table) + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
+				+ String.join(", ", names.stream().map(c -> "?::" + columns.get(c)).toList()) + ") ON CONFLICT (" + String.join(", ", how.key.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") DO "
+				+ (rest.isEmpty() ? "NOTHING" : "UPDATE SET " + String.join(", ", rest.stream().map(c -> quote(c) + " = EXCLUDED." + quote(c)).toList())
+						+ " WHERE " + quote(table) + "." + quote(how.stamp) + " IS DISTINCT FROM EXCLUDED." + quote(how.stamp));
+	}
+
+	private long copyNewRows(Connection source, Connection standby, String table, Map<String, String> columns, NewRows how, String since) throws SQLException {
+		List<String> names = new ArrayList<>(columns.keySet());
+		long rows = 0;
+		try (PreparedStatement read = source.prepareStatement(newRowsSelect(table, names, how.stamp)); PreparedStatement write = standby.prepareStatement(newRowsUpsert(table, columns, how))) {
+			read.setString(1, since);
+			read.setInt(2, NEW_ROWS_OVERLAP_MINUTES);
+			read.setFetchSize(BATCH);
+			try (ResultSet rs = read.executeQuery()) {
+				int pending = 0;
+				while (rs.next()) {
+					for (int i = 1; i <= names.size(); i++) {
+						write.setString(i, rs.getString(i));
+					}
+					write.addBatch();
+					rows++;
+					if (++pending == BATCH) {
+						write.executeBatch();
+						pending = 0;
+					}
+				}
+				if (pending > 0) {
+					write.executeBatch();
+				}
+			}
+		}
+		return rows;
+	}
+
+	private long rowCount(Connection connection, String table) throws SQLException {
+		try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery("SELECT count(*) FROM " + quote(table))) {
+			rs.next();
+			return rs.getLong(1);
+		}
+	}
+
+	// The main's own clock at the start of this copy, as text: the next copy asks for the rows stamped after it.
+	private String mainClock(Connection source) throws SQLException {
+		try (Statement statement = source.createStatement(); ResultSet rs = statement.executeQuery("SELECT now()::text")) {
+			rs.next();
+			return rs.getString(1);
+		}
+	}
+
+	private Set<String> auditStamped(Connection source) throws SQLException {
+		Set<String> tables = new HashSet<>();
+		try (Statement statement = source.createStatement(); ResultSet rs = statement.executeQuery(AUDIT_STAMPED)) {
+			while (rs.next()) {
+				tables.add(unquote(rs.getString(1)));
+			}
+		}
+		return tables;
 	}
 
 	// A table the main has and the standby does not: built from the main's columns (type, NOT NULL, default) and

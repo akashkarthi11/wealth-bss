@@ -115,6 +115,40 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void aBigStampedTableThatNothingPointsAtSendsNewRowsOnly() {
+		Set<String> copying = Set.of("prices", "instruments", "small", "wealth_stock_advisor_messages", "parent", "plain");
+		List<ForeignKey> keys = List.of(new ForeignKey("p_i", "prices", "instruments", "d1"), new ForeignKey("c_p", "child", "parent", "d2"));
+		Map<String, String> stats = Map.of("prices", "9/0/0/90000", "instruments", "1/9/0/74", "small", "1/0/0/100", "wealth_stock_advisor_messages", "1/0/0/9000", "parent", "1/0/0/9000", "plain", "1/0/0/9000");
+		Set<String> stamped = Set.of("prices", "instruments", "small", "wealth_stock_advisor_messages", "parent");
+
+		// too small, an agent table, a table another one points at and a table with no audit stamp are all copied whole
+		assertEquals(Set.of("prices"), DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of()));
+		assertTrue(DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of("prices")).isEmpty());
+		assertEquals(90000, DatabaseCopyServiceImple.liveRows("9/0/0/90000"));
+		assertEquals(0, DatabaseCopyServiceImple.liveRows(null));
+	}
+
+	@Test
+	void newRowsAreReadByTheAuditStampAndWrittenOverTheStandbysByPrimaryKey() {
+		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
+		columns.put("instrument_id", "uuid");
+		columns.put("as_of", "timestamp with time zone");
+		columns.put("price", "numeric(24,10)");
+		columns.put("updt_dt", "timestamp with time zone");
+
+		assertEquals("updt_dt", DatabaseCopyServiceImple.stampColumn(columns));
+		assertEquals(null, DatabaseCopyServiceImple.stampColumn(Map.of("id", "uuid", "updt_dt", "date")));
+		assertEquals(List.of("instrument_id", "as_of"), DatabaseCopyServiceImple.keyColumns("PRIMARY KEY (instrument_id, as_of)"));
+		assertTrue(DatabaseCopyServiceImple.keyColumns("UNIQUE (instrument_id)").isEmpty());
+		assertEquals("SELECT \"instrument_id\"::text, \"as_of\"::text, \"price\"::text, \"updt_dt\"::text FROM \"prices\" WHERE \"updt_dt\" > ?::timestamptz - make_interval(mins => ?)",
+				DatabaseCopyServiceImple.newRowsSelect("prices", List.copyOf(columns.keySet()), "updt_dt"));
+		// a row that already carries the same stamp is the same version: it is not written again
+		assertEquals("INSERT INTO \"prices\" (\"instrument_id\", \"as_of\", \"price\", \"updt_dt\") VALUES (?::uuid, ?::timestamp with time zone, ?::numeric(24,10), ?::timestamp with time zone) "
+				+ "ON CONFLICT (\"instrument_id\", \"as_of\") DO UPDATE SET \"price\" = EXCLUDED.\"price\", \"updt_dt\" = EXCLUDED.\"updt_dt\" WHERE \"prices\".\"updt_dt\" IS DISTINCT FROM EXCLUDED.\"updt_dt\"",
+				DatabaseCopyServiceImple.newRowsUpsert("prices", columns, new DatabaseCopyServiceImple.NewRows("updt_dt", List.of("instrument_id", "as_of"))));
+	}
+
+	@Test
 	void theAgentRowsAreUpsertedByIdWhenTheMainHasNoChangeTimeOrTheStandbysCopyIsNewer() {
 		java.util.Map<String, String> columns = new java.util.LinkedHashMap<>();
 		columns.put("id", "uuid");
