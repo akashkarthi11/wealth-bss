@@ -83,7 +83,8 @@ public class YahooClient {
 				if (closeNode == null || closeNode.isNull()) {
 					continue;
 				}
-				BigDecimal close = closeNode.decimalValue();
+				// Yahoo sends single-precision numbers written out long (101.30000305175781): four places is the price that was meant
+				BigDecimal close = closeNode.decimalValue().setScale(4, java.math.RoundingMode.HALF_UP);
 				if (close.signum() <= 0) {
 					continue;
 				}

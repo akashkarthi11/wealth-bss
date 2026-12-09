@@ -27,17 +27,20 @@ import org.mockito.InOrder;
 
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
+import com.wealth.bss.serviceinterface.IfDatabaseCopyService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.bss.serviceinterface.IfStockDiscoveryService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.admin.BrokerHistoryResultDto;
+import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.advisor.EvidenceRunDto;
 
 class StockEvidenceJobServiceImpleTest {
@@ -55,6 +58,8 @@ class StockEvidenceJobServiceImpleTest {
 	private IfApiUsageService usage;
 	private EvidenceJobSettings settings;
 	private ResearchJobSettings researchSettings;
+	private IfDatabaseCopyService copy;
+	private DatabaseFailover failover;
 
 	@BeforeEach
 	void setUp() {
@@ -67,6 +72,8 @@ class StockEvidenceJobServiceImpleTest {
 		usage = mock(IfApiUsageService.class);
 		settings = new EvidenceJobSettings();
 		researchSettings = new ResearchJobSettings();
+		copy = mock(IfDatabaseCopyService.class);
+		failover = mock(DatabaseFailover.class);
 		when(nexusCache.tryLock(any(), any(Duration.class))).thenReturn(true);
 		org.mockito.Mockito.doAnswer(i -> {
 			((BooleanSupplier) i.getArgument(1)).getAsBoolean();
@@ -113,7 +120,7 @@ class StockEvidenceJobServiceImpleTest {
 
 	private StockEvidenceJobServiceImple at(String isoIst, long pollMillis, long maxWaitMillis) {
 		Clock clock = Clock.fixed(ZonedDateTime.parse(isoIst + "+05:30[Asia/Kolkata]").toInstant(), IST);
-		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
+		return new StockEvidenceJobServiceImple(connections, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, copy, failover, KEY, clock, Runnable::run, pollMillis, maxWaitMillis);
 	}
 
 	@Test
@@ -390,6 +397,98 @@ class StockEvidenceJobServiceImpleTest {
 		order.verify(evidence).collectOne(OWNER, "ABB");
 		order.verify(discovery).startDebate("ABB", OWNER);
 		verify(evidence, never()).collectAs(any());
+	}
+
+	// The AI agent reads the standby: a debate started before the copy has carried the fresh figures there is refused for old data.
+	private void standbyInUse() {
+		when(failover.isSecondConfigured()).thenReturn(true);
+		when(failover.isAnyStandbyActive()).thenReturn(true);
+		copyJobSwitched(true);
+	}
+
+	private void copyJobSwitched(boolean on) {
+		DatabaseCopyJobSettingsDto job = new DatabaseCopyJobSettingsDto();
+		job.setEnabled(on);
+		when(copy.pickCron(KEY)).thenReturn(job);
+	}
+
+	@Test
+	void theDailyRunCopiesTheFreshFiguresToTheStandbyBeforeItRedebates() {
+		standbyInUse();
+		when(copy.run(KEY)).thenReturn(89);
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		InOrder order = inOrder(evidence, copy, advisor);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(copy).run(KEY);
+		order.verify(advisor).redebateStale();
+		verify(copy, times(1)).run(KEY);
+	}
+
+	@Test
+	void aNewStocksFiguresAreCopiedToTheStandbyBeforeItsFirstDebate() {
+		standbyInUse();
+		when(copy.run(KEY)).thenReturn(89);
+		when(advisor.newStockCount()).thenReturn(1);
+
+		assertEquals(1, at("2026-12-05T11:00:00").runDue(KEY));
+
+		InOrder order = inOrder(evidence, copy, advisor);
+		order.verify(evidence).collectAs(OWNER);
+		order.verify(copy).run(KEY);
+		order.verify(advisor).runNewStocks();
+	}
+
+	@Test
+	void aShareFoundByAiDiscoverIsCopiedToTheStandbyBeforeItsDebateStarts() {
+		standbyInUse();
+		when(copy.run(KEY)).thenReturn(89);
+		when(discovery.prepareNext()).thenReturn("ABB");
+		when(evidence.collectOne(OWNER, "ABB")).thenReturn("statement stored");
+
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
+
+		InOrder order = inOrder(evidence, copy, discovery);
+		order.verify(evidence).collectOne(OWNER, "ABB");
+		order.verify(copy).run(KEY);
+		order.verify(discovery).startDebate("ABB", OWNER);
+	}
+
+	@Test
+	void aCopyAlreadyRunningIsWaitedOutAndAFailedOneNeverStopsTheDebates() {
+		standbyInUse();
+		// 0 means another copy is running (or nothing was copied): asked again until one has run
+		when(copy.run(KEY)).thenReturn(0, 0, 89);
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+		verify(copy, times(3)).run(KEY);
+		verify(advisor).redebateStale();
+
+		when(copy.run(KEY)).thenReturn(0);
+		assertEquals(1, at("2026-12-02T17:00:00").runDue(KEY));
+		verify(copy, times(11)).run(KEY);
+		verify(advisor, times(2)).redebateStale();
+
+		when(copy.run(KEY)).thenThrow(new IllegalStateException("standby down"));
+		assertEquals(1, at("2026-12-03T17:00:00").runDue(KEY));
+		verify(advisor, times(3)).redebateStale();
+		assertEquals("Evidence: 2 stocks: 1 statements stored. News: 0 new headlines stored. Predictions judged: 0. Redebated: 0.", settings.lastNote());
+	}
+
+	@Test
+	void noCopyIsAskedForWithNoStandbyInUseWithTheCopyJobSwitchedOffOrWhileTheMainDatabaseIsDown() {
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+		when(failover.isConfigured()).thenReturn(true);
+		assertEquals(1, at("2026-12-02T17:00:00").runDue(KEY), "set but switched off");
+		standbyInUse();
+		copyJobSwitched(false);
+		assertEquals(1, at("2026-12-03T17:00:00").runDue(KEY), "the owner switched the copy job off: it is not run behind their back");
+		copyJobSwitched(true);
+		when(failover.isOnFallback()).thenReturn(true);
+		assertEquals(1, at("2026-12-04T17:00:00").runDue(KEY), "queries are on the standby: there is no main to copy from");
+
+		verify(copy, never()).run(any());
+		verify(advisor, times(4)).redebateStale();
 	}
 
 	@Test

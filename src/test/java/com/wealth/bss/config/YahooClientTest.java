@@ -54,10 +54,19 @@ class YahooClientTest {
 	void dailyClosesAreReadOldestFirstAndAGapCloseIsLeftOut() {
 		List<Candle> candles = client.dailyCloses(base, "HAL.NS", LocalDate.of(2025, 11, 26), LocalDate.of(2025, 11, 27));
 
-		assertTrue(seenPath.get().startsWith("/v8/finance/chart/HAL.NS?period1="));
+		// the range is the two India days whole: midnight of the first to midnight after the last
+		assertEquals("/v8/finance/chart/HAL.NS?period1=1764095400&period2=1764268200&interval=1d", seenPath.get());
 		assertEquals("Mozilla/5.0", seenUserAgent.get());
 		assertEquals(1, candles.size(), "the null close is left out");
+		assertEquals(LocalDate.of(2025, 11, 26), candles.get(0).day(), "the bar's own time, read as a day in India");
 		assertEquals(0, new java.math.BigDecimal("101.5").compareTo(candles.get(0).close()));
+	}
+
+	@Test
+	void aCloseWrittenOutLongIsRoundedToThePriceThatWasMeant() {
+		answer = "{\"chart\":{\"result\":[{\"timestamp\":[1764115200],\"indicators\":{\"quote\":[{\"close\":[101.30000305175781]}]}}],\"error\":null}}";
+
+		assertEquals(new java.math.BigDecimal("101.3000"), client.dailyCloses(base, "HAL.NS", LocalDate.of(2025, 11, 26), LocalDate.of(2025, 11, 27)).get(0).close());
 	}
 
 	@Test

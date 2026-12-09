@@ -18,12 +18,14 @@ import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.config.DatabaseFailover;
 import com.wealth.bss.config.EvidenceJobSettings;
 import com.wealth.bss.config.ResearchJobSettings;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
+import com.wealth.bss.serviceinterface.IfDatabaseCopyService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.bss.serviceinterface.IfStockDiscoveryService;
 import com.wealth.bss.serviceinterface.IfStockEvidenceJobService;
@@ -41,6 +43,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	// AI Discover takes one step at most every few minutes, and only on a tick where nothing else was due.
 	private static final String DISCOVERY_LOCK = "wealth:stock-discovery";
 	private static final int DISCOVERY_LOCK_MINUTES = 5;
+	// A copy already running is waited out this many polls before the debates go ahead without their own copy.
+	private static final int COPY_ATTEMPTS = 8;
 
 	private final IfWealthConnectionDao connectionDao;
 	private final IfBrokerSyncService broker;
@@ -51,6 +55,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	private final IfApiUsageService usage;
 	private final EvidenceJobSettings settings;
 	private final ResearchJobSettings researchSettings;
+	private final IfDatabaseCopyService copy;
+	private final DatabaseFailover failover;
 	private final String serviceKey;
 	private final Clock clock;
 	private final Executor worker;
@@ -59,8 +65,9 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 
 	@Autowired
 	public StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfStockDiscoveryService discovery,
-			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(connectionDao, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, IfDatabaseCopyService copy, DatabaseFailover failover,
+			@Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(connectionDao, broker, evidence, advisor, discovery, nexusCache, usage, settings, researchSettings, copy, failover, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "stock-evidence-job");
 					thread.setDaemon(true);
@@ -69,8 +76,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 	}
 
 	StockEvidenceJobServiceImple(IfWealthConnectionDao connectionDao, IfBrokerSyncService broker, IfStockEvidenceService evidence, IfStockAdvisorService advisor, IfStockDiscoveryService discovery,
-			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, String serviceKey, Clock clock, Executor worker, long pollMillis,
-			long maxWaitMillis) {
+			IfNexusCacheService nexusCache, IfApiUsageService usage, EvidenceJobSettings settings, ResearchJobSettings researchSettings, IfDatabaseCopyService copy, DatabaseFailover failover,
+			String serviceKey, Clock clock, Executor worker, long pollMillis, long maxWaitMillis) {
 		this.connectionDao = connectionDao;
 		this.broker = broker;
 		this.evidence = evidence;
@@ -80,6 +87,8 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		this.usage = usage;
 		this.settings = settings;
 		this.researchSettings = researchSettings;
+		this.copy = copy;
+		this.failover = failover;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
 		this.worker = worker;
@@ -158,6 +167,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history + " Evidence: " + collected);
 				return;
 			}
+			copyStep();
 			String runId = discovery.startDebate(symbol, owner);
 			LOGGER.info(WealthServiceConstants.EXITING + "stockDiscovery | " + symbol + " | Price history: " + history + " Evidence: " + collected + (runId == null ? ". The debate did not start." : ". The debate started."));
 		} catch (RuntimeException e) {
@@ -195,6 +205,7 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				String history = historyStep(owner);
 				String collected = collectStep(owner);
 				String news = newsStep();
+				copyStep();
 				int debated = advisor.runNewStocks();
 				note = "New stocks. Price history: " + history + " Evidence: " + collected + " News: " + news + " Stock Advisor runs: " + debated + ".";
 			}
@@ -232,9 +243,31 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 		LOGGER.info(WealthServiceConstants.EXITING + "stockEvidenceJob | " + note);
 	}
 
+	// The AI agent reads the standby, not the main: the figures just collected are copied there before a debate starts, or the agent refuses the stock for old data. Nothing is copied with no
+	// standby in use or with the copy job switched off (Settings > Environment). A copy already running is waited out and a fresh one run after it. Never stops the job.
+	private void copyStep() {
+		try {
+			if ((!failover.isConfigured() && !failover.isSecondConfigured()) || !failover.isAnyStandbyActive() || failover.isOnFallback() || !copy.pickCron(serviceKey).isEnabled()) {
+				return;
+			}
+			for (int attempt = 0; attempt < COPY_ATTEMPTS; attempt++) {
+				if (copy.run(serviceKey) > 0) {
+					return;
+				}
+				if (!pause()) {
+					return;
+				}
+			}
+			LOGGER.warn("The database copy reported nothing copied before the Stock Advisor debates; they go ahead with what the standby already holds");
+		} catch (RuntimeException e) {
+			LOGGER.warn("The database copy before the Stock Advisor debates stopped (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
 	// A HOLD or SELL from an earlier day is re-tested against today's fresh evidence and news, same as pressing Run all by hand; a failure here never stops the steps before it.
 	private String redebateStep() {
 		try {
+			copyStep();
 			return "Redebated: " + advisor.redebateStale() + ".";
 		} catch (RuntimeException e) {
 			LOGGER.warn("Redebating stale Stock Advisor runs stopped (" + e.getClass().getSimpleName() + ")");

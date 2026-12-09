@@ -155,8 +155,10 @@ public class AccountsServiceImple implements IfAccountsService {
 			if (!WealthServiceConstants.ACCOUNT_ACTIVE.equals(entity.getStatus())) {
 				continue;
 			}
-			AccountDto account = toAccount(entity, subtype, valued(subtype, held.get(entity.getId()), latest.get(entity.getId())));
-			add(totals, account);
+			WealthAccountBalanceEntity value = valued(subtype, held.get(entity.getId()), latest.get(entity.getId()));
+			AccountDto account = toAccount(entity, subtype, value);
+			BigDecimal rupees = rupees(account, subtype, value);
+			add(totals, account, rupees);
 			// A broker account valued by its holdings (demat) is an investment, not a bank account: it counts in the totals and shows on Investments.
 			if (subtype != null && WealthServiceConstants.VALUATION_HOLDINGS.equals(subtype.getValuation())) {
 				investmentAccounts.add(account);
@@ -164,7 +166,7 @@ public class AccountsServiceImple implements IfAccountsService {
 			}
 			BankDto bank = banks.computeIfAbsent(entity.getBankName(), name -> newBank(name));
 			bank.getAccounts().add(account);
-			add(bank.getTotals(), account);
+			add(bank.getTotals(), account, rupees);
 		}
 		for (BankDto bank : banks.values()) {
 			close(bank.getTotals());
@@ -524,7 +526,19 @@ public class AccountsServiceImple implements IfAccountsService {
 	// An account valued by holdings (demat, funds, gold) shows its holdings value, or none while it has no priced holding; its own balance rows are not its value (Angel One's cash is
 	// kept there). Every other account shows its latest balance.
 	private WealthAccountBalanceEntity valued(WealthAccountSubtypeEntity subtype, WealthAccountBalanceEntity held, WealthAccountBalanceEntity balance) {
-		return subtype != null && WealthServiceConstants.VALUATION_HOLDINGS.equals(subtype.getValuation()) ? held : balance;
+		return holdingsValued(subtype) ? held : balance;
+	}
+
+	private boolean holdingsValued(WealthAccountSubtypeEntity subtype) {
+		return subtype != null && WealthServiceConstants.VALUATION_HOLDINGS.equals(subtype.getValuation());
+	}
+
+	// What an account adds to the totals: a rupee account its balance; a holdings account in another currency its holdings at the stored exchange rate; any other foreign account nothing.
+	private BigDecimal rupees(AccountDto account, WealthAccountSubtypeEntity subtype, WealthAccountBalanceEntity value) {
+		if (WealthServiceConstants.CURRENCY_INR.equals(account.getCurrency())) {
+			return account.getBalance();
+		}
+		return value != null && holdingsValued(subtype) ? value.getBalance() : null;
 	}
 
 	private AccountDto toAccount(WealthAccountEntity entity, WealthAccountSubtypeEntity subtype, WealthAccountBalanceEntity balance) {
@@ -534,7 +548,8 @@ public class AccountsServiceImple implements IfAccountsService {
 		dto.setNextBillOn(nextOccurrence(entity.getBillDay(), today));
 		dto.setNextDueOn(nextOccurrence(entity.getDueDay(), today));
 		if (balance != null) {
-			dto.setBalance(balance.getBalance());
+			// A holdings account in another currency shows its own currency's figure; the rupee figure only goes into the totals.
+			dto.setBalance(holdingsValued(subtype) && !WealthServiceConstants.CURRENCY_INR.equals(entity.getCurrency()) ? balance.getNativeBalance() : balance.getBalance());
 			dto.setBalanceAsOf(balance.getAsOf());
 			dto.setBalanceStatus(balance.getStatus());
 		}
@@ -623,8 +638,8 @@ public class AccountsServiceImple implements IfAccountsService {
 		return totals;
 	}
 
-	// Rupee balances only; a balance waiting for reconciliation is left out; a holdings account counts at the market value of its holdings.
-	private void add(AccountTotalsDto totals, AccountDto account) {
+	// In rupees (see rupees); a balance waiting for reconciliation is left out; a holdings account counts at the market value of its holdings.
+	private void add(AccountTotalsDto totals, AccountDto account, BigDecimal rupees) {
 		// What a credit card is billed and not yet billed counts whatever its balance is (a card with no balance recorded still owes its bill).
 		if (WealthServiceConstants.SUBTYPE_CREDIT_CARD.equals(account.getSubtypeCode()) && WealthServiceConstants.CURRENCY_INR.equals(account.getCurrency())) {
 			if (account.getBilledAmount() != null) {
@@ -634,16 +649,15 @@ public class AccountsServiceImple implements IfAccountsService {
 				totals.setUnbilled(totals.getUnbilled().add(account.getUnbilledAmount()));
 			}
 		}
-		if (account.getBalance() == null || !WealthServiceConstants.CURRENCY_INR.equals(account.getCurrency())
-				|| WealthServiceConstants.BALANCE_PENDING_RECONCILIATION.equals(account.getBalanceStatus())) {
+		if (rupees == null || WealthServiceConstants.BALANCE_PENDING_RECONCILIATION.equals(account.getBalanceStatus())) {
 			return;
 		}
 		if (WealthServiceConstants.CATEGORY_CASA.equals(account.getCategory())) {
-			totals.setCasa(totals.getCasa().add(account.getBalance()));
+			totals.setCasa(totals.getCasa().add(rupees));
 		} else if (WealthServiceConstants.CATEGORY_INVESTMENT.equals(account.getCategory())) {
-			totals.setInvestment(totals.getInvestment().add(account.getBalance()));
+			totals.setInvestment(totals.getInvestment().add(rupees));
 		} else if (WealthServiceConstants.CATEGORY_LIABILITY.equals(account.getCategory())) {
-			totals.setLiability(totals.getLiability().add(account.getBalance()));
+			totals.setLiability(totals.getLiability().add(rupees));
 		}
 	}
 

@@ -228,6 +228,47 @@ class AccountsServiceImpleTest {
 		assertEquals(2, overview.getBanks().size());
 	}
 
+	private WealthAccountSubtypeEntity usBrokerageSubtype() {
+		WealthAccountSubtypeEntity e = subtype("us_brokerage", "INVESTMENT");
+		e.setValuation("holdings");
+		return e;
+	}
+
+	@Test
+	void aUsHoldingsAccountShowsItsDollarValueAndCountsInTheTotalsAtItsRupeeValue() {
+		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("savings", "CASA"), usBrokerageSubtype()));
+		when(accounts.findByUser(any())).thenReturn(List.of(account("a1", "Atom", "savings", "INR", "active"), account("u1", "INDmoney", "us_brokerage", "USD", "active")));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(balance("a1", "1000", "verified")));
+		WealthAccountBalanceEntity held = balance("u1", "4500.25", "x");
+		held.setNativeBalance(new BigDecimal("53.20"));
+		when(investments.findHoldingValuesByUser(any())).thenReturn(List.of(held));
+
+		AccountsOverviewDto overview = service.overview();
+
+		AccountDto us = overview.getInvestmentAccounts().get(0);
+		assertEquals("USD", us.getCurrency());
+		assertEquals(0, new BigDecimal("53.20").compareTo(us.getBalance()), "shown in dollars, the account's own currency");
+		assertEquals(0, new BigDecimal("4500.25").compareTo(overview.getTotals().getInvestment()), "counted in rupees");
+		assertEquals(0, new BigDecimal("5500.25").compareTo(overview.getTotals().getNetWorth()));
+	}
+
+	@Test
+	void aUsHoldingsAccountWithNoExchangeRateStoredYetStillShowsItsDollarValueAndAddsNothingToTheTotals() {
+		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("savings", "CASA"), usBrokerageSubtype()));
+		when(accounts.findByUser(any())).thenReturn(List.of(account("a1", "Atom", "savings", "INR", "active"), account("u1", "INDmoney", "us_brokerage", "USD", "active")));
+		when(balances.findLatestByUser(any())).thenReturn(List.of(balance("a1", "1000", "verified")));
+		WealthAccountBalanceEntity held = new WealthAccountBalanceEntity();
+		held.setAccountId("u1");
+		held.setNativeBalance(new BigDecimal("53.20"));
+		when(investments.findHoldingValuesByUser(any())).thenReturn(List.of(held));
+
+		AccountsOverviewDto overview = service.overview();
+
+		assertEquals(0, new BigDecimal("53.20").compareTo(overview.getInvestmentAccounts().get(0).getBalance()));
+		assertEquals(0, BigDecimal.ZERO.compareTo(overview.getTotals().getInvestment()), "no rate, so no rupee value to count");
+		assertEquals(0, new BigDecimal("1000").compareTo(overview.getTotals().getNetWorth()));
+	}
+
 	@Test
 	void transactionsAfterTheLatestBalanceMoveTheBalanceShownAndMarkItAnEstimate() {
 		when(accounts.findByUser(any())).thenReturn(List.of(account("a1", "Atom", "savings", "INR", "active"), account("a2", "Atom", "savings", "INR", "active"),

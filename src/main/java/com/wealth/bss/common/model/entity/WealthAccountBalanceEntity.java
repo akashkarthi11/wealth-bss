@@ -18,6 +18,8 @@ public class WealthAccountBalanceEntity extends GenericEntity {
 	private String accountId;
 	private Timestamp asOf;
 	private BigDecimal balance;
+	// Not a column: a holdings account's value in its own currency (the balance beside it is then in rupees).
+	private BigDecimal nativeBalance;
 	private String status;
 	private String note;
 	private String enteredBy;

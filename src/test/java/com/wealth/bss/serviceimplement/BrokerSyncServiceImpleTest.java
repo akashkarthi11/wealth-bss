@@ -927,76 +927,216 @@ class BrokerSyncServiceImpleTest {
 		return entity;
 	}
 
+	@SuppressWarnings("unchecked")
 	@Test
 	void aUsShareIsStoredInItsOwnCurrencyWithTheDaysUsdToInrRateAlongside() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		stocksHeld(List.of(), List.of());
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
 		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-nvda", "NVDA", "Nvidia", "us_equity", "USD")));
-		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("NVDA"), any(), any())).thenReturn(List.of(candle("2026-11-27", "150")));
+		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("NVDA"), any(), any())).thenReturn(List.of(candle("2026-11-25", "148"), candle("2026-11-27", "150")));
 		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("INR=X"), any(), any())).thenReturn(List.of(candle("2026-11-27", "84.5")));
 		when(investments.saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList())).thenReturn(1);
 
 		history.priceHistoryStart();
 
+		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
 		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
 		ArgumentCaptor<List<BigDecimal>> fx = ArgumentCaptor.forClass(List.class);
-		verify(investments).saveInstrumentPricesWithFx(eq(WealthServiceConstants.ACTOR_OWNER), eq("inst-nvda"), eq("yahoo"), anyList(), prices.capture(), fx.capture());
+		verify(investments).saveInstrumentPricesWithFx(eq(WealthServiceConstants.ACTOR_OWNER), eq("inst-nvda"), eq("yahoo"), asOf.capture(), prices.capture(), fx.capture());
+		assertEquals(List.of(java.sql.Timestamp.from(java.time.ZonedDateTime.parse("2026-11-28T02:30:00+05:30[Asia/Kolkata]").toInstant())), asOf.getValue(),
+				"only the newest finished day, stamped when New York closed (16:00 there)");
 		assertEquals(0, new BigDecimal("150").compareTo(prices.getValue().get(0)));
 		assertEquals(0, new BigDecimal("84.5").compareTo(fx.getValue().get(0)));
+		// Yahoo is asked up to the last finished day (yesterday), never for today
+		verify(yahoo).dailyCloses(any(), eq("NVDA"), eq(java.time.LocalDate.parse("2026-11-15")), eq(java.time.LocalDate.parse("2026-11-29")));
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyCloses(any(), eq("INR=X"), any(), any());
 	}
 
+	// New York closes at 02:30 and currencies at 05:30 in India: a bar is stored only from 06:00 the next morning, because a stored price is never corrected afterwards.
+	@SuppressWarnings("unchecked")
 	@Test
-	void goldAndSilverArePricedPerGramFromComexFuturesAndTheDaysFxRate() {
+	void aBarOfADayThatIsStillTradingIsNeverStoredOnlyAFinishedOne() {
+		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-nvda", "NVDA", "Nvidia", "us_equity", "USD")));
+		when(yahoo.dailyCloses(any(), eq("NVDA"), any(), any())).thenReturn(List.of(candle("2026-11-30", "150"), candle("2026-12-01", "155"), candle("2026-12-02", "999")));
+		when(yahoo.dailyCloses(any(), eq("INR=X"), any(), any())).thenReturn(List.of(candle("2026-11-30", "84"), candle("2026-12-01", "85"), candle("2026-12-02", "99")));
+		when(investments.saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList())).thenReturn(1);
+		String[][] cases = { { "2026-12-01T21:30:00", "150", "84" }, { "2026-12-02T03:00:00", "150", "84" }, { "2026-12-02T07:00:00", "155", "85" } };
+		for (String[] at : cases) {
+			BrokerSyncServiceImple history = readyForHistory(at[0]);
+			stocksHeld(List.of(), List.of());
+			when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+			org.mockito.Mockito.clearInvocations(investments);
+
+			history.priceHistoryStart();
+
+			ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+			ArgumentCaptor<List<BigDecimal>> fx = ArgumentCaptor.forClass(List.class);
+			verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-nvda"), eq("yahoo"), anyList(), prices.capture(), fx.capture());
+			assertEquals(0, new BigDecimal(at[1]).compareTo(prices.getValue().get(0)), "the share's close stored at " + at[0]);
+			assertEquals(0, new BigDecimal(at[2]).compareTo(fx.getValue().get(0)), "the rate stored at " + at[0]);
+		}
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthDailyCloseEntity entered(String isoIstTime, String price) {
+		com.wealth.bss.common.model.entity.WealthDailyCloseEntity entity = new com.wealth.bss.common.model.entity.WealthDailyCloseEntity();
+		entity.setAsOf(java.sql.Timestamp.from(java.time.ZonedDateTime.parse(isoIstTime + "+05:30[Asia/Kolkata]").toInstant()));
+		entity.setPrice(new BigDecimal(price));
+		return entity;
+	}
+
+	// Futures leave out India's import duty (15-20% under the provider's rate): a metal follows India's ETF from the owner's own last price instead.
+	@SuppressWarnings("unchecked")
+	@Test
+	void goldAndSilverFollowIndiasEtfFromThePriceTheOwnerLastEntered() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		stocksHeld(List.of(), List.of());
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
 		when(investments.findManualPriceInstruments()).thenReturn(
 				List.of(manualInstrument("inst-gold", "PAYTM-GOLD", "paytm-gold", "precious_metal", "INR"), manualInstrument("inst-silver", "PAYTM-SILVER", "paytm-silver", "precious_metal", "INR")));
-		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("GC=F"), any(), any())).thenReturn(List.of(candle("2026-11-27", "4000")));
-		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("SI=F"), any(), any())).thenReturn(List.of(candle("2026-11-27", "50")));
-		when(yahoo.dailyCloses(eq("https://query1.finance.yahoo.com"), eq("INR=X"), any(), any())).thenReturn(List.of(candle("2026-11-27", "88")));
+		// the newest entry is the starting point, not an older one
+		when(investments.findDailyCloses("inst-gold", "manual")).thenReturn(List.of(entered("2026-11-24T11:00:00", "12000"), entered("2026-11-25T11:32:00", "13000")));
+		when(investments.findDailyCloses("inst-silver", "manual")).thenReturn(List.of(entered("2026-11-25T11:58:00", "160")));
+		when(yahoo.dailyCloses(any(), eq("GOLDBEES.NS"), any(), any()))
+				.thenReturn(List.of(candle("2026-11-24", "100"), candle("2026-11-25", "104"), candle("2026-11-26", "105"), candle("2026-11-27", "106.08"), candle("2026-11-30", "999")));
+		when(yahoo.dailyCloses(any(), eq("SILVERBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-11-25", "150"), candle("2026-11-27", "147")));
 		when(investments.saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList())).thenReturn(1);
 
 		history.priceHistoryStart();
 
-		ArgumentCaptor<List<BigDecimal>> goldPrice = ArgumentCaptor.forClass(List.class);
-		ArgumentCaptor<List<BigDecimal>> goldFx = ArgumentCaptor.forClass(List.class);
-		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-gold"), eq("yahoo"), anyList(), goldPrice.capture(), goldFx.capture());
-		assertEquals(0, new BigDecimal("4000").multiply(new BigDecimal("88")).divide(WealthServiceConstants.GRAMS_PER_TROY_OUNCE, 4, java.math.RoundingMode.HALF_UP).compareTo(goldPrice.getValue().get(0)));
-		assertEquals(null, goldFx.getValue().get(0), "the metal price is already in INR: no separate FX row is kept for it");
-
-		ArgumentCaptor<List<BigDecimal>> silverPrice = ArgumentCaptor.forClass(List.class);
-		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-silver"), eq("yahoo"), anyList(), silverPrice.capture(), anyList());
-		assertEquals(0, new BigDecimal("50").multiply(new BigDecimal("88")).divide(WealthServiceConstants.GRAMS_PER_TROY_OUNCE, 4, java.math.RoundingMode.HALF_UP).compareTo(silverPrice.getValue().get(0)));
-		verify(yahoo, org.mockito.Mockito.times(1)).dailyCloses(any(), eq("INR=X"), any(), any());
+		ArgumentCaptor<List<java.sql.Timestamp>> asOf = ArgumentCaptor.forClass(List.class);
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		ArgumentCaptor<List<BigDecimal>> fx = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPricesWithFx(eq(WealthServiceConstants.ACTOR_OWNER), eq("inst-gold"), eq("yahoo"), asOf.capture(), prices.capture(), fx.capture());
+		assertEquals(List.of(java.sql.Timestamp.from(java.time.ZonedDateTime.parse("2026-11-27T15:30:00+05:30[Asia/Kolkata]").toInstant())), asOf.getValue(), "the ETF's newest finished day");
+		assertEquals(0, new BigDecimal("13260").compareTo(prices.getValue().get(0)), "13000 moved by 106.08 / 104, the ETF's move since the day of the entry");
+		assertEquals(java.util.Collections.singletonList(null), fx.getValue(), "a rupee price carries no exchange rate");
+		verify(investments).saveInstrumentPricesWithFx(eq(WealthServiceConstants.ACTOR_OWNER), eq("inst-silver"), eq("yahoo"), anyList(), prices.capture(), anyList());
+		assertEquals(0, new BigDecimal("156.8").compareTo(prices.getValue().get(0)), "160 moved by 147 / 150");
+		// asked from before the day of the entry up to the last finished day, and never for a futures price
+		verify(yahoo).dailyCloses(any(), eq("GOLDBEES.NS"), eq(java.time.LocalDate.parse("2026-11-11")), eq(java.time.LocalDate.parse("2026-11-29")));
+		verify(yahoo, never()).dailyCloses(any(), eq("GC=F"), any(), any());
+		verify(yahoo, never()).dailyCloses(any(), eq("SI=F"), any(), any());
+		verify(yahoo, never()).dailyCloses(any(), eq("INR=X"), any(), any());
 	}
 
 	@Test
-	void aPreciousMetalThatIsNeitherGoldNorSilverIsFailedNotGuessed() {
+	void aMetalKeepsThePriceTheOwnerEnteredWhileThereIsNothingNewerToFollow() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		stocksHeld(List.of(), List.of());
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
-		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-plat", "PLATINUM", "platinum", "precious_metal", "INR")));
+		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-none", "PAYTM-GOLD", "never entered", "precious_metal", "INR"),
+				manualInstrument("inst-today", "MMTC-GOLD", "entered today", "precious_metal", "INR"), manualInstrument("inst-friday", "PAYTM-SILVER", "entered on the last ETF day", "precious_metal", "INR"),
+				manualInstrument("inst-early", "SAFE-GOLD", "entered before any ETF day asked for", "precious_metal", "INR"), manualInstrument("inst-other", "PLATINUM", "neither metal", "precious_metal", "INR")));
+		when(investments.findDailyCloses("inst-today", "manual")).thenReturn(List.of(entered("2026-11-30T10:00:00", "13000")));
+		when(investments.findDailyCloses("inst-friday", "manual")).thenReturn(List.of(entered("2026-11-27T10:00:00", "160")));
+		when(investments.findDailyCloses("inst-early", "manual")).thenReturn(List.of(entered("2026-11-20T10:00:00", "12500")));
+		when(investments.findDailyCloses("inst-other", "manual")).thenReturn(List.of(entered("2026-11-20T10:00:00", "3000")));
+		// silver: the ETF has not traded since the day of the entry (a weekend). gold: Yahoo has no day on or before the entry to measure from.
+		when(yahoo.dailyCloses(any(), eq("SILVERBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-11-26", "150"), candle("2026-11-27", "147")));
+		when(yahoo.dailyCloses(any(), eq("GOLDBEES.NS"), any(), any())).thenReturn(List.of(candle("2026-11-26", "105"), candle("2026-11-27", "106")));
 
 		history.priceHistoryStart();
 
-		verify(investments, never()).saveInstrumentPricesWithFx(any(), eq("inst-plat"), any(), anyList(), anyList(), anyList());
-		verify(yahoo, never()).dailyCloses(any(), eq("GC=F"), any(), any());
-		verify(yahoo, never()).dailyCloses(any(), eq("SI=F"), any(), any());
+		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyCloses(any(), eq("GOLDBEES.NS"), any(), any());
+		verify(investments, never()).findDailyCloses("inst-other", "manual");
 	}
 
 	@Test
-	void manualAssetPricesAreSkippedWithNoEnabledYahooConnectionAndNeverFailThePriceHistoryJob() {
+	void otherMarketPricesAreSkippedWithNoEnabledYahooConnectionAndNeverFailThePriceHistoryFetch() {
 		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
 		stocksHeld(List.of(), List.of());
 		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-nvda", "NVDA", "Nvidia", "us_equity", "USD")));
 
+		assertEquals("0 stocks: 0 daily closes stored", history.priceHistoryStart().getNote());
+		verify(yahoo, never()).dailyCloses(any(), any(), any(), any());
+		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+
+		// a refusal by Yahoo, and even a database error, are only logged: the fetch still ends as it would have
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		when(yahoo.dailyCloses(any(), any(), any(), any())).thenThrow(new IllegalStateException("Yahoo refused the request (HTTP 429)"));
+		assertEquals("0 stocks: 0 daily closes stored", history.priceHistoryStart().getNote());
+		when(investments.findManualPriceInstruments()).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("down"));
+		assertEquals("0 stocks: 0 daily closes stored", history.priceHistoryStart().getNote());
+		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+	}
+
+	@Test
+	void otherMarketPricesAreStillRefreshedWhenTheBrokerSignInFails() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid totp")).when(angel).login(any(), any());
+		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-nvda", "NVDA", "Nvidia", "us_equity", "USD")));
+		when(yahoo.dailyCloses(any(), eq("NVDA"), any(), any())).thenReturn(List.of(candle("2026-11-27", "150")));
+		when(yahoo.dailyCloses(any(), eq("INR=X"), any(), any())).thenReturn(List.of(candle("2026-11-27", "84.5")));
+
+		assertTrue(history.priceHistoryStart().getNote().startsWith("Failed"), "the broker part failed");
+		verify(investments).saveInstrumentPricesWithFx(any(), eq("inst-nvda"), eq("yahoo"), anyList(), anyList(), anyList());
+	}
+
+	// The BFF's once-a-minute tick: these prices need no broker, no market window and no broker job switch, only an enabled Yahoo connection.
+	@Test
+	void otherMarketPricesRunOnceADayFromSevenOnEveryDayOfTheWeekWithoutTheBroker() {
+		jobs.set(job(false, 10, List.of(1, 5, 10, 15, 30, 60), 3, 30));
+		when(investments.findManualPriceInstruments()).thenReturn(List.of(manualInstrument("inst-nvda", "NVDA", "Nvidia", "us_equity", "USD")));
+		when(yahoo.dailyCloses(any(), eq("NVDA"), any(), any())).thenReturn(List.of(candle("2026-12-04", "150")));
+		when(yahoo.dailyCloses(any(), eq("INR=X"), any(), any())).thenReturn(List.of(candle("2026-12-04", "84.5")));
+
+		moving.set("2026-12-05T07:00:00");
+		when(connections.findAll()).thenReturn(List.of());
+		assertEquals(0, service.syncDue(SERVICE_KEY), "a Saturday, no Yahoo connection: nothing is asked and the day's lock is not taken");
+		verify(nexusCache, never()).tryLock(any(), any(java.time.Duration.class));
+
+		when(connections.findAll()).thenReturn(List.of(yahooRow(true)));
+		moving.set("2026-12-05T06:50:00");
+		service.syncDue(SERVICE_KEY);
+		moving.set("2026-12-05T07:05:00");
+		service.syncDue(SERVICE_KEY);
+		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+
+		moving.set("2026-12-05T07:10:00");
+		assertEquals(0, service.syncDue(SERVICE_KEY), "not counted as a broker fetch");
+		verify(nexusCache).tryLock(eq("wealth:other-prices:2026-12-05"), any(java.time.Duration.class));
+		verify(investments).saveInstrumentPricesWithFx(eq(WealthServiceConstants.ACTOR_CRON), eq("inst-nvda"), eq("yahoo"), anyList(), anyList(), anyList());
+
+		moving.set("2026-12-05T07:20:00");
+		service.syncDue(SERVICE_KEY);
+		moving.set("2026-12-05T19:00:00");
+		service.syncDue(SERVICE_KEY);
+		verify(investments, org.mockito.Mockito.times(1)).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+
+		moving.set("2026-12-06T07:00:00");
+		service.syncDue(SERVICE_KEY);
+		verify(investments, org.mockito.Mockito.times(2)).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+
+		// another instance already has the next day's lock: this one stays out
+		when(nexusCache.tryLock(eq("wealth:other-prices:2026-12-07"), any(java.time.Duration.class))).thenReturn(false);
+		moving.set("2026-12-07T07:00:00");
+		service.syncDue(SERVICE_KEY);
+		verify(investments, org.mockito.Mockito.times(2)).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+	}
+
+	// A throttled Angel One stays shut for hours: with Yahoo to turn to, the waits are skipped, so a whole refused run takes seconds instead of half an hour.
+	@Test
+	void withAYahooConnectionARefusedStockIsNotWaitedOutAndOneAngelOneHasNoTokenForIsStillPriced() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		BrokerSyncServiceImple history = historyService("2026-11-30T16:00:00");
+		history.userSave(login("k", "A1", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doReturn("jwt").when(angel).login(any(), any());
+		stocksHeld(List.of(instrument("inst-hal", "HAL"), instrument("inst-new", "NEWCO")), List.of(holding("HAL-EQ", "NSE", "5", "1", "1")));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Access denied because of exceeding access rate")).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		org.mockito.Mockito.doReturn(null).when(angel).shareToken(any(), any(), any(), any(), eq("NEWCO"));
+		when(yahoo.dailyCloses(any(), eq("HAL.NS"), any(), any())).thenReturn(List.of(candle("2026-11-27", "101")));
+		when(yahoo.dailyCloses(any(), eq("NEWCO.NS"), any(), any())).thenReturn(List.of(candle("2026-11-27", "55")));
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
+
 		var result = history.priceHistoryStart();
 
-		assertFalse(result.isRunning());
-		verify(yahoo, never()).dailyCloses(eq("https://query1.finance.yahoo.com"), eq("NVDA"), any(), any());
-		verify(investments, never()).saveInstrumentPricesWithFx(any(), any(), any(), anyList(), anyList(), anyList());
+		assertEquals(2, result.getFetched());
+		assertEquals(0, result.getFailed());
+		verify(angel, org.mockito.Mockito.times(1)).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		verify(investments).saveInstrumentPrices(any(), eq("inst-new"), eq("angel-one-eod"), anyList(), anyList());
 	}
 
 	@Test
