@@ -173,6 +173,14 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "judge_match", STEP_SECONDS);
 	}
 
+	// AI Life: the user's figures and findings in (totals only: no name, account or payee); the model's wording of a plan out (summary, steps that each name a finding).
+	public JsonNode lifePlan(String baseUrl, String secret, JsonNode facts) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("action", "life_plan");
+		body.set("facts", facts);
+		return call(baseUrl, secret, body, "life_plan", STEP_SECONDS);
+	}
+
 	// One step on the agent's own made-up company: proves the whole path to the model without any stored evidence.
 	public JsonNode selftest(String baseUrl, String secret, int step) {
 		ObjectNode body = mapper.createObjectNode();

@@ -947,4 +947,18 @@ public final class QueryConstants {
 	public static final String UPSERT_NET_WORTH = "INSERT INTO WEALTH_NET_WORTH_SNAPSHOTS (USER_ID, SNAP_DATE, CASA, INVESTMENT, LIABILITY, NET_WORTH, ACCOUNTS_COUNTED, SOURCE) "
 			+ "VALUES (CAST(? AS UUID), ?, ?, ?, ?, ?, ?, 'nightly') ON CONFLICT (USER_ID, SNAP_DATE) DO UPDATE SET CASA = EXCLUDED.CASA, INVESTMENT = EXCLUDED.INVESTMENT, "
 			+ "LIABILITY = EXCLUDED.LIABILITY, NET_WORTH = EXCLUDED.NET_WORTH, ACCOUNTS_COUNTED = EXCLUDED.ACCOUNTS_COUNTED, SOURCE = 'nightly', UPDT_DT = NOW()";
+
+	// ---- AI Life ----
+	// the rows the transactions dashboard counts (no transfers, own payments, copies, dismissed rows or lend repayments), newest first. Parameters: user, first day, limit.
+	public static final String FIND_LIFE_ROWS = "SELECT T.KIND, T.CATEGORY, T.DESCRIPTION, T.AMOUNT, TO_CHAR(T.OCCURRED_ON, 'YYYY-MM-DD') AS OCCURRED_ON, T.ACCOUNT_ID, T.EXTERNAL_REF, T.REVIEW_STATUS "
+			+ "FROM WEALTH_TRANSACTIONS T WHERE T.USER_ID = CAST(? AS UUID) AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND NOT IN ('transfer', 'own_payment') AND T.DUPLICATE_OF IS NULL "
+			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Lend repayment' ORDER BY T.OCCURRED_ON DESC, T.CREATED_AT DESC LIMIT ?";
+	public static final String FIND_LIFE_PLAN_LATEST = "SELECT CAST(ID AS TEXT) AS ID, CAST(USER_ID AS TEXT) AS USER_ID, STATUS, REQUESTED_AT, MADE_AT, CAST(PLAN AS TEXT) AS PLAN, MODEL, NOTE "
+			+ "FROM WEALTH_LIFE_PLANS WHERE USER_ID = CAST(? AS UUID) ORDER BY REQUESTED_AT DESC LIMIT 1";
+	// one plan is made at a time for a user: a second request while one is being made stores nothing
+	public static final String INSERT_LIFE_PLAN = "INSERT INTO WEALTH_LIFE_PLANS (USER_ID, STATUS, FACTS) VALUES (CAST(? AS UUID), 'making', CAST(? AS JSONB)) "
+			+ "ON CONFLICT (USER_ID) WHERE STATUS = 'making' DO NOTHING RETURNING CAST(ID AS TEXT)";
+	public static final String FINISH_LIFE_PLAN = "UPDATE WEALTH_LIFE_PLANS SET STATUS = ?, MADE_AT = NOW(), PLAN = CAST(? AS JSONB), MODEL = ?, NOTE = ? WHERE ID = CAST(? AS UUID) AND STATUS = 'making'";
+	public static final String EXPIRE_LIFE_PLANS = "UPDATE WEALTH_LIFE_PLANS SET STATUS = 'failed', MADE_AT = NOW(), NOTE = ? WHERE USER_ID = CAST(? AS UUID) AND STATUS = 'making' "
+			+ "AND REQUESTED_AT < NOW() - (? * INTERVAL '1 second')";
 }

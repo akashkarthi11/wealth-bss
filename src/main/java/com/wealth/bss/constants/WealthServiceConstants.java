@@ -949,4 +949,18 @@ public final class WealthServiceConstants {
 	public static final int BILL_SUGGEST_RECENT_DAYS = 45;
 	public static final int BILL_CARD_LOOKBACK_DAYS = 30;
 	public static final String NET_WORTH_HISTORY = "/net-worth/history";
+
+	// AI Life: the user's own figures worked out by rule, and a plan the AI agent words from them
+	public static final String LIFE_BASE = "/wealth-service/api/v1/life";
+	public static final String LIFE_VIEW = "/view";
+	public static final String LIFE_PLAN = "/plan";
+	public static final String LIFE_STATUS_NONE = "none";
+	public static final String LIFE_STATUS_MAKING = "making";
+	public static final String LIFE_STATUS_READY = "ready";
+	public static final String LIFE_STATUS_FAILED = "failed";
+	public static final int LIFE_ROWS_MAX = 6000;
+	public static final int LIFE_PLAN_EXPIRY_SECONDS = 180;
+	public static final int LIFE_PLAN_STEPS_MAX = 6;
+	public static final int LIFE_PLAN_TEXT_MAX_LENGTH = 400;
+	public static final int LIFE_PLAN_SUMMARY_MAX_LENGTH = 700;
 }
