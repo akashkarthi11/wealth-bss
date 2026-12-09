@@ -170,13 +170,14 @@ class BondsServiceImpleTest {
 	}
 
 	@Test
-	void theLookupAndTheSaveAreForAnAdminAndAQueryMustBeThreeToEightyCharacters() {
+	void aQueryMustBeThreeToEightyCharactersAndANonAdminMayLookUpAndSave() {
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.lookup(asking("ab"))).getMessage());
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.lookup(asking("x".repeat(81)))).getMessage());
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.lookup(asking(ISIN))).getMessage());
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.save(bond(false))).getMessage());
-		verifyNoInteractions(exa, investments, dao);
+		when(connections.findAll()).thenReturn(List.of());
+		assertFalse(service.lookup(asking(ISIN)).isFound());
+		assertEquals(List.of(), service.save(bond(true)).getProblems());
+		org.mockito.Mockito.verify(context, org.mockito.Mockito.never()).requireAdmin();
 	}
 
 	@Test

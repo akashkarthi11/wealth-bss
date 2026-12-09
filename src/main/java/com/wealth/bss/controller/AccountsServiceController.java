@@ -15,6 +15,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.AccountIdRequestDto;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
+import com.wealth.common.model.dto.account.AccountUpdateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
 import com.wealth.common.model.dto.account.AccountBillingRequestDto;
@@ -55,6 +56,12 @@ public class AccountsServiceController implements IfAccountsServiceContract {
 	public ResponseEntity<ApiResponse<AccountDto, Void>> create(AccountCreateRequestDto request) throws KarthiException {
 		LOGGER.info("Entering create");
 		return responseTemplate.apires(accountsService.create(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AccountDto, Void>> update(AccountUpdateRequestDto request) throws KarthiException {
+		LOGGER.info("Entering update");
+		return responseTemplate.apires(accountsService.update(request), BaseError.Success);
 	}
 
 	@Override

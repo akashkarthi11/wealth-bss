@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.invest.HoldingCloseRequestDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
@@ -22,6 +23,9 @@ public interface IfInvestmentsServiceContract {
 
 	@PostMapping(WealthServiceConstants.INVESTMENTS_HOLDING_SAVE)
 	ResponseEntity<ApiResponse<HoldingDto, Void>> saveHolding(@RequestBody HoldingSaveRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.INVESTMENTS_HOLDING_CLOSE)
+	ResponseEntity<ApiResponse<InvestmentsDto, Void>> closeHolding(@RequestBody HoldingCloseRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.INVESTMENTS_PRICE_HISTORY)
 	ResponseEntity<ApiResponse<PriceHistoryDto, Void>> priceHistory() throws KarthiException;

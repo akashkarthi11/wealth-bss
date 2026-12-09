@@ -43,6 +43,7 @@ import com.wealth.common.model.dto.account.AccountBillingRequestDto;
 import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.AccountBalanceDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
+import com.wealth.common.model.dto.account.AccountUpdateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
 import com.wealth.common.model.dto.account.FdTermsRequestDto;
@@ -186,11 +187,14 @@ public class AccountsServiceImple implements IfAccountsService {
 	public AccountDto create(AccountCreateRequestDto request) {
 		String methodName = "create";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
+		WealthAccountSubtypeEntity subtype = request == null || request.getSubtype() == null ? null : subtypesByCode().get(request.getSubtype().trim());
+		// Any user may add an investment account (valued by holdings); every other type stays admin only.
+		if (!holdingsValued(subtype)) {
+			requestContextService.requireAdmin();
+		}
 		if (request == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		WealthAccountSubtypeEntity subtype = request.getSubtype() == null ? null : subtypesByCode().get(request.getSubtype().trim());
 		if (subtype == null) {
 			throw new KarthiException(BaseError.ACCOUNT_TYPE_INVALID);
 		}
@@ -241,13 +245,13 @@ public class AccountsServiceImple implements IfAccountsService {
 	public BalanceRecordResultDto recordBalance(BalanceRecordRequestDto request) {
 		String methodName = "recordBalance";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		if (request == null || !isId(request.getAccountId())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -303,13 +307,13 @@ public class AccountsServiceImple implements IfAccountsService {
 	public AccountDto updateFdTerms(FdTermsRequestDto request) {
 		String methodName = "updateFdTerms";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		if (request == null || !isId(request.getAccountId()) || request.getFdTerms() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -347,13 +351,13 @@ public class AccountsServiceImple implements IfAccountsService {
 	// from -> to for one of the caller's accounts; an account already at `to` is returned as it is.
 	private AccountDto changeStatus(AccountIdRequestDto request, String from, String to, String methodName) {
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		if (request == null || !isId(request.getAccountId())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -374,6 +378,51 @@ public class AccountsServiceImple implements IfAccountsService {
 		evictAccountViews(change.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
+	}
+
+	// The caller's own investment account (valued by holdings) is open to any user; any other account, or none found, needs an admin.
+	private void requireAdminUnlessHoldings(WealthAccountEntity account) {
+		if (account == null || !holdingsValued(subtypesByCode().get(account.getSubtypeCode()))) {
+			requestContextService.requireAdmin();
+		}
+	}
+
+	// Edits the institution, name and masked identifier of the caller's own active investment account; the account key and every other column stay.
+	@Override
+	public AccountDto update(AccountUpdateRequestDto request) {
+		String methodName = "update";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || !isId(request.getAccountId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		PaginationDto paginationDto = caller();
+		paginationDto.setId(request.getAccountId());
+		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		WealthAccountSubtypeEntity subtype = account == null ? null : subtypesByCode().get(account.getSubtypeCode());
+		if (account == null || !WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus()) || !holdingsValued(subtype)) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		String institution = request.getInstitution() == null ? "" : request.getInstitution().trim();
+		String name = request.getName() == null ? "" : request.getName().trim();
+		String masked = request.getMaskedIdentifier() == null ? "" : request.getMaskedIdentifier().trim();
+		if (institution.isEmpty() || name.isEmpty() || institution.length() > WealthServiceConstants.ACCOUNT_TEXT_MAX_LENGTH || name.length() > WealthServiceConstants.ACCOUNT_TEXT_MAX_LENGTH
+				|| masked.length() > WealthServiceConstants.ACCOUNT_MASK_MAX_LENGTH) {
+			throw new KarthiException(BaseError.ACCOUNT_DETAILS_INVALID);
+		}
+		WealthAccountEntity change = new WealthAccountEntity();
+		change.setUserId(paginationDto.getUserId());
+		change.setId(account.getId());
+		change.setBankName(institution);
+		change.setAccountName(name);
+		change.setMaskedIdentifier(masked.isEmpty() ? null : masked);
+		WealthAccountEntity saved = wealthAccountDao.updateDetails(change);
+		if (saved == null) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		evictAccountViews(change.getUserId());
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, change.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return toAccount(saved, subtype, null);
 	}
 
 	// What a user's own change to an account can alter: the overview, the card payment alerts and the interest view (the last two are kept for hours).

@@ -173,6 +173,7 @@ public final class WealthServiceConstants {
 	public static final String ACCOUNTS_SPLITS_LIST = "/splits/list";
 	public static final String ACCOUNTS_REFRESH = "/refresh";
 	public static final String ACCOUNTS_CREATE = "/create";
+	public static final String ACCOUNTS_UPDATE = "/update";
 	public static final String ACCOUNTS_BALANCE_RECORD = "/balances/record";
 	public static final String ACCOUNTS_FD_TERMS_UPDATE = "/fd-terms/update";
 	public static final String ACCOUNTS_BILLING_UPDATE = "/billing/update";
@@ -262,6 +263,7 @@ public final class WealthServiceConstants {
 	public static final String DAY_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 	public static final List<String> TRANSACTION_KINDS = List.of("income", "expense", "transfer", "own_payment", "investment", "liability");
 	public static final String INVESTMENTS_HOLDING_SAVE = "/holdings/save";
+	public static final String INVESTMENTS_HOLDING_CLOSE = "/holdings/close";
 	public static final String INVESTMENTS_BOND_LIST = "/bond/list";
 	public static final String INVESTMENTS_BOND_LOOKUP = "/bond/lookup";
 	public static final String INVESTMENTS_BOND_SAVE = "/bond/save";

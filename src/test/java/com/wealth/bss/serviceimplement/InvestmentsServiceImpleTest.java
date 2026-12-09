@@ -251,11 +251,93 @@ class InvestmentsServiceImpleTest {
 		for (var bad : java.util.List.of(noPrice, future)) {
 			org.junit.jupiter.api.Assertions.assertEquals(BaseError.HOLDING_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.saveHolding(bad)).getMessage());
 		}
-		org.mockito.Mockito.doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
-		org.junit.jupiter.api.Assertions.assertEquals(BaseError.ADMIN_ONLY_ACTION, org.junit.jupiter.api.Assertions
-				.assertThrows(KarthiException.class, () -> service.saveHolding(holdingOf("precious_metal", "Gold", "g", "1"))).getMessage());
 		org.mockito.Mockito.verify(dao, org.mockito.Mockito.never()).saveHolding(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
 				org.mockito.ArgumentMatchers.any());
+	}
+
+	@Test
+	void aNonAdminSavesAHoldingInTheirOwnInvestmentAccount() {
+		account("digital_gold", "active", "INR");
+		org.mockito.Mockito.doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+
+		service.saveHolding(holdingOf("precious_metal", "Gold", "g", "1"));
+
+		org.mockito.Mockito.verify(dao).saveHolding(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq(ACCOUNT_ID), org.mockito.ArgumentMatchers.eq("manual"),
+				org.mockito.ArgumentMatchers.any());
+		org.mockito.Mockito.verify(context, org.mockito.Mockito.never()).requireAdmin();
+	}
+
+	// ---- closing a holding (any signed-in user, own account) ----
+
+	private static final String INSTRUMENT_ID = "99999999-8888-7777-6666-555555555555";
+
+	private com.wealth.common.model.dto.invest.HoldingCloseRequestDto closeOf(String accountId, String instrumentId) {
+		com.wealth.common.model.dto.invest.HoldingCloseRequestDto request = new com.wealth.common.model.dto.invest.HoldingCloseRequestDto();
+		request.setAccountId(accountId);
+		request.setInstrumentId(instrumentId);
+		return request;
+	}
+
+	private void activeHolding(String priceSource) {
+		WealthHoldingDetailEntity row = new WealthHoldingDetailEntity();
+		row.setAccountId(ACCOUNT_ID);
+		row.setInstrumentId(INSTRUMENT_ID);
+		row.setQuantity(new BigDecimal("1"));
+		when(dao.findHoldingDetailsByUser(any())).thenReturn(List.of(row));
+		when(dao.findInstrumentPriceSource(INSTRUMENT_ID)).thenReturn(priceSource);
+		when(dao.closeHolding(any(), any(), any())).thenReturn(1);
+	}
+
+	@Test
+	void aNonAdminClosesTheirOwnManualHoldingAndGetsTheRefreshedListAndTheCachesAreDropped() {
+		account("digital_gold", "active", "INR");
+		activeHolding("manual");
+		org.mockito.Mockito.doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+
+		InvestmentsDto result = service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID));
+
+		verify(dao).closeHolding("owner", ACCOUNT_ID, INSTRUMENT_ID);
+		verify(nexus).evict("investments", "2a7014a8-9cf0-4d39-bed2-c83a83eddf0c");
+		verify(nexus).evict("accounts-overview", "2a7014a8-9cf0-4d39-bed2-c83a83eddf0c");
+		verify(nexus).hardRefresh(org.mockito.ArgumentMatchers.eq("investments"), org.mockito.ArgumentMatchers.eq(InvestmentsDto.class), any());
+		org.junit.jupiter.api.Assertions.assertNotNull(result);
+	}
+
+	@Test
+	void aHoldingOfAnotherUsersOrANonInvestmentOrClosedAccountIsRefused() {
+		activeHolding("manual");
+		when(accounts.findById(any())).thenReturn(null);
+		assertEquals(BaseError.HOLDING_ACCOUNT_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID))).getMessage());
+		account("savings", "active", "INR");
+		com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity balance = new com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity();
+		balance.setCode("savings");
+		balance.setValuation("balance");
+		org.mockito.Mockito.when(accounts.findAllSubtypes()).thenReturn(java.util.List.of(balance));
+		assertEquals(BaseError.HOLDING_ACCOUNT_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID))).getMessage());
+		account("digital_gold", "closed", "INR");
+		assertEquals(BaseError.HOLDING_ACCOUNT_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID))).getMessage());
+		verify(dao, org.mockito.Mockito.never()).closeHolding(any(), any(), any());
+	}
+
+	@Test
+	void aBrokerPricedOrMissingHoldingIsRefusedAndNothingIsClosed() {
+		account("digital_gold", "active", "INR");
+		activeHolding("angel-one");
+		assertEquals(BaseError.HOLDING_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID))).getMessage());
+		when(dao.findHoldingDetailsByUser(any())).thenReturn(List.of());
+		when(dao.findInstrumentPriceSource(INSTRUMENT_ID)).thenReturn("manual");
+		assertEquals(BaseError.HOLDING_INVALID, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(closeOf(ACCOUNT_ID, INSTRUMENT_ID))).getMessage());
+		verify(dao, org.mockito.Mockito.never()).closeHolding(any(), any(), any());
+	}
+
+	@Test
+	void badIdsAreRefusedBeforeAnythingIsRead() {
+		for (var bad : java.util.List.of(closeOf("nope", INSTRUMENT_ID), closeOf(ACCOUNT_ID, "nope"), closeOf(null, INSTRUMENT_ID), closeOf(ACCOUNT_ID, null))) {
+			assertEquals(BaseError.INVALID_REQUEST, org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(bad)).getMessage());
+		}
+		org.junit.jupiter.api.Assertions.assertThrows(KarthiException.class, () -> service.closeHolding(null));
+		verify(accounts, org.mockito.Mockito.never()).findById(any());
+		verify(dao, org.mockito.Mockito.never()).closeHolding(any(), any(), any());
 	}
 
 	@Test

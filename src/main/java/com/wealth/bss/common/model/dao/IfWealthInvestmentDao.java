@@ -31,6 +31,12 @@ public interface IfWealthInvestmentDao {
 	// price (when more than 0) is added under priceSource. actor is "owner". Returns the instrument id.
 	String saveHolding(String actor, String accountId, String priceSource, WealthHoldingEntity holding);
 
+	// Soft close: the active holding of the account and instrument becomes closed with quantity 0 (the row stays). actor is "owner". Returns the rows changed (0 when none was active).
+	int closeHolding(String actor, String accountId, String instrumentId);
+
+	// The price source of the instrument (for example manual), or null when there is no such instrument.
+	String findInstrumentPriceSource(String instrumentId);
+
 	int[] saveBrokerHoldings(String actor, String accountId, String priceSource, List<WealthHoldingEntity> holdings);
 
 	// The id of the instrument with this asset class and symbol, or null when there is none.

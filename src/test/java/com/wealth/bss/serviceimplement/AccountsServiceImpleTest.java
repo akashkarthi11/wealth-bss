@@ -943,4 +943,86 @@ class AccountsServiceImpleTest {
 
 		verify(balances).insert(argThat(e -> new BigDecimal("25002").compareTo(e.getBalance()) == 0 && e.getNote() == null));
 	}
+
+	// ---- investment accounts open to any signed-in user ----
+
+	private com.wealth.common.model.dto.account.AccountUpdateRequestDto updateOf(String institution, String name, String masked) {
+		com.wealth.common.model.dto.account.AccountUpdateRequestDto request = new com.wealth.common.model.dto.account.AccountUpdateRequestDto();
+		request.setAccountId(ACCOUNT_ID);
+		request.setInstitution(institution);
+		request.setName(name);
+		request.setMaskedIdentifier(masked);
+		return request;
+	}
+
+	@Test
+	void aNonAdminAddsAnInvestmentAccountButNotABankAccount() {
+		knownTypes();
+		WealthAccountSubtypeEntity demat = dematSubtype();
+		WealthAccountSubtypeEntity savings = typed("savings", "CASA");
+		savings.setValuation("balance");
+		when(accounts.findAllSubtypes()).thenReturn(List.of(demat, savings));
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+
+		var created = service.create(newAccount("demat_equity", "Zerodha", "Demat"));
+
+		assertEquals("demat_equity", created.getSubtypeCode());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.create(newAccount("savings", "HDFC", "Main"))).getMessage());
+		verify(accounts, org.mockito.Mockito.times(1)).insert(any());
+	}
+
+	@Test
+	void aNonAdminClosesAndReopensTheirOwnInvestmentAccountOnly() {
+		depositAccount("demat_equity", "active");
+		when(accounts.updateStatus(any())).thenAnswer(invocation -> {
+			WealthAccountEntity saved = invocation.getArgument(0);
+			saved.setSubtypeCode("demat_equity");
+			return saved;
+		});
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		com.wealth.common.model.dto.AccountIdRequestDto request = new com.wealth.common.model.dto.AccountIdRequestDto();
+		request.setAccountId(ACCOUNT_ID);
+
+		assertEquals("closed", service.closeAccount(request).getStatus());
+
+		depositAccount("savings", "active");
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
+		verify(accounts, org.mockito.Mockito.times(1)).updateStatus(any());
+	}
+
+	@Test
+	void aNonAdminEditsTheirOwnInvestmentAccountAndOnlyTheThreeTextsAreWritten() {
+		depositAccount("demat_equity", "active");
+		when(accounts.updateDetails(any())).thenAnswer(invocation -> {
+			WealthAccountEntity saved = invocation.getArgument(0);
+			saved.setSubtypeCode("demat_equity");
+			return saved;
+		});
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+
+		var dto = service.update(updateOf(" Zerodha ", " Kite ", "  "));
+
+		verify(accounts).updateDetails(argThat(e -> USER_ID.equals(e.getUserId()) && ACCOUNT_ID.equals(e.getId()) && "Zerodha".equals(e.getBankName()) && "Kite".equals(e.getAccountName())
+				&& e.getMaskedIdentifier() == null));
+		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("investments", USER_ID);
+		assertEquals("Zerodha", dto.getBankName());
+		verify(context, never()).requireAdmin();
+	}
+
+	@Test
+	void anAccountUpdateIsRefusedForABankAccountAClosedOneAnotherUsersAndBadText() {
+		depositAccount("savings", "active");
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.update(updateOf("HDFC", "Main", null))).getMessage());
+		depositAccount("demat_equity", "closed");
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.update(updateOf("HDFC", "Main", null))).getMessage());
+		when(accounts.findById(any())).thenReturn(null);
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.update(updateOf("HDFC", "Main", null))).getMessage());
+		depositAccount("demat_equity", "active");
+		assertEquals(BaseError.ACCOUNT_DETAILS_INVALID, assertThrows(KarthiException.class, () -> service.update(updateOf(" ", "Main", null))).getMessage());
+		assertEquals(BaseError.ACCOUNT_DETAILS_INVALID, assertThrows(KarthiException.class, () -> service.update(updateOf("HDFC", "x".repeat(81), null))).getMessage());
+		assertEquals(BaseError.ACCOUNT_DETAILS_INVALID, assertThrows(KarthiException.class, () -> service.update(updateOf("HDFC", "Main", "9".repeat(21)))).getMessage());
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.update(null)).getMessage());
+		verify(accounts, never()).updateDetails(any());
+	}
 }

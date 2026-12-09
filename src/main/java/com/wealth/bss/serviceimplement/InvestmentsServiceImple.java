@@ -27,6 +27,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.assembler.GenericAssembler;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.CachedValueDto;
+import com.wealth.common.model.dto.invest.HoldingCloseRequestDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
@@ -134,7 +135,6 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 	public HoldingDto saveHolding(HoldingSaveRequestDto request) {
 		String methodName = "saveHolding";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		if (request == null || request.getAccountId() == null || !request.getAccountId().matches(WealthServiceConstants.UUID_PATTERN)) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -184,6 +184,38 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return new HoldingDto();
+	}
+
+	// Only the owner's own active holdings account and a manual-priced holding: a broker-synced holding would be re-created by the next sync.
+	@Override
+	public InvestmentsDto closeHolding(HoldingCloseRequestDto request) {
+		String methodName = "closeHolding";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getAccountId() == null || !request.getAccountId().matches(WealthServiceConstants.UUID_PATTERN) || request.getInstrumentId() == null
+				|| !request.getInstrumentId().matches(WealthServiceConstants.UUID_PATTERN)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setUserId(RequestHeaderUtil.getUserId());
+		paginationDto.setId(request.getAccountId());
+		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		WealthAccountSubtypeEntity subtype = account == null ? null : wealthAccountDao.findAllSubtypes().stream().filter(s -> s.getCode().equals(account.getSubtypeCode())).findFirst().orElse(null);
+		if (account == null || !WealthServiceConstants.ACCOUNT_ACTIVE.equals(account.getStatus()) || subtype == null || !WealthServiceConstants.VALUATION_HOLDINGS.equals(subtype.getValuation())) {
+			throw new KarthiException(BaseError.HOLDING_ACCOUNT_INVALID);
+		}
+		paginationDto.setId(null);
+		boolean active = wealthInvestmentDao.findHoldingDetailsByUser(paginationDto).stream()
+				.anyMatch(row -> account.getId().equals(row.getAccountId()) && request.getInstrumentId().equalsIgnoreCase(row.getInstrumentId()));
+		if (!active || !WealthServiceConstants.PRICE_SOURCE_MANUAL.equals(wealthInvestmentDao.findInstrumentPriceSource(request.getInstrumentId()))) {
+			throw new KarthiException(BaseError.HOLDING_INVALID);
+		}
+		if (wealthInvestmentDao.closeHolding(WealthServiceConstants.ACTOR_OWNER, account.getId(), request.getInstrumentId()) == 0) {
+			throw new KarthiException(BaseError.HOLDING_INVALID);
+		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, paginationDto.getUserId());
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, paginationDto.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return refresh();
 	}
 
 	private InvestmentsDto stamp(CachedValueDto<InvestmentsDto> cached) {

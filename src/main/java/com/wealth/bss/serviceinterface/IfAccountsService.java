@@ -7,6 +7,7 @@ import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountBillingRequestDto;
 import com.wealth.common.model.dto.account.AccountCardRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
+import com.wealth.common.model.dto.account.AccountUpdateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
 import com.wealth.common.model.dto.account.FdTermsRequestDto;
@@ -28,9 +29,14 @@ public interface IfAccountsService {
 	// The same figures worked out for one user with no request behind it (the nightly net worth job); never cached.
 	AccountsOverviewDto overviewOf(String userId);
 
-	// Admin only. Adds an account for the caller (the bank is the institution text, so a bank exists once it has an account). A fixed deposit may carry its terms.
+	// Adds an account for the caller (the bank is the institution text, so a bank exists once it has an account). A fixed deposit may carry its terms. Admin only, except an investment account
+	// (a type valued by holdings), which any signed-in user may add.
 	// ACCOUNT_TYPE_INVALID, ACCOUNT_DETAILS_INVALID, ACCOUNT_CURRENCY_INVALID, FD_TERMS_INVALID, ACCOUNT_EXISTS (same institution, type and name).
 	AccountDto create(AccountCreateRequestDto request);
+
+	// Any signed-in user, for their own active investment account (type valued by holdings) only: changes its institution, name and masked identifier (blank clears it).
+	// ACCOUNT_DETAILS_INVALID for bad text, WEALTH_ACCOUNT_NOT_FOUND for another user's or a non-investment or inactive account.
+	AccountDto update(AccountUpdateRequestDto request);
 
 	// Admin only. Records a balance for one of the caller's active accounts that is valued by balance (not by holdings). status is verified (from the bank) or reported (an
 	// estimate); pending_reconciliation is never used. asOf defaults to now and must not be in the future. A second balance at the same moment is not stored (stored = false).

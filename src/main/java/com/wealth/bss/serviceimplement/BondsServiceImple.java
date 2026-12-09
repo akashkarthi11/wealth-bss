@@ -114,7 +114,6 @@ public class BondsServiceImple implements IfBondsService {
 	public BondLookupDto lookup(BondLookupRequestDto request) {
 		String methodName = "lookup";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		String query = request == null || request.getQuery() == null ? "" : request.getQuery().trim();
 		if (query.length() < QUERY_MIN || query.length() > QUERY_MAX) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -151,7 +150,6 @@ public class BondsServiceImple implements IfBondsService {
 	public BondDto save(BondSaveRequestDto request) {
 		String methodName = "save";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		requestContextService.requireAdmin();
 		if (request == null || request.getHolding() == null || request.getTerms() == null || !ASSET_CLASS_BOND.equals(request.getHolding().getAssetClass())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}

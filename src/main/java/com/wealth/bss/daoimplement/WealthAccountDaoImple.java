@@ -13,6 +13,7 @@ import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSubtypeEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.query.InvestmentQueryConstants;
 import com.wealth.bss.query.QueryConstants;
 import com.wealth.common.logger.KarthiLogger;
 
@@ -83,6 +84,18 @@ public class WealthAccountDaoImple extends WealthBaseDaoImple implements IfWealt
 		List<WealthAccountEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_ACCOUNT_FD_TERMS, new BeanPropertyRowMapper<>(WealthAccountEntity.class),
 				entity.getFdPrincipal(), sqlDate(entity.getFdBookedOn()), sqlDate(entity.getFdMaturityOn()), entity.getFdPayout(),
 				entity.getFdCompounding(), entity.getUserId(), entity.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public WealthAccountEntity updateDetails(WealthAccountEntity entity) {
+		String methodName = "updateDetails";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(entity);
+		List<WealthAccountEntity> rows = jdbcTemplate.query(InvestmentQueryConstants.UPDATE_ACCOUNT_DETAILS, new BeanPropertyRowMapper<>(WealthAccountEntity.class), entity.getBankName(),
+				entity.getAccountName(), entity.getMaskedIdentifier(), entity.getUserId(), entity.getId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
 		return rows.isEmpty() ? null : rows.get(0);
 	}

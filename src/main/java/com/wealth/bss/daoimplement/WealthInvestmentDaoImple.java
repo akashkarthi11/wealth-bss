@@ -20,6 +20,7 @@ import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.query.InvestmentQueryConstants;
 import com.wealth.bss.query.QueryConstants;
 import com.wealth.common.logger.KarthiLogger;
 
@@ -86,6 +87,23 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 			jdbcTemplate.update(QueryConstants.INSERT_INSTRUMENT_PRICE, instrumentId, holding.getAsOf(), priceSource, holding.getLastPrice());
 		}
 		return instrumentId;
+	}
+
+	@Override
+	@Transactional
+	public int closeHolding(String actor, String accountId, String instrumentId) {
+		String methodName = "closeHolding";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(actor);
+		int closed = jdbcTemplate.update(InvestmentQueryConstants.CLOSE_HOLDING, accountId, instrumentId);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | closed=" + closed);
+		return closed;
+	}
+
+	@Override
+	public String findInstrumentPriceSource(String instrumentId) {
+		List<String> sources = jdbcTemplate.queryForList(InvestmentQueryConstants.FIND_INSTRUMENT_PRICE_SOURCE, String.class, instrumentId);
+		return sources.isEmpty() ? null : sources.get(0);
 	}
 
 	@Override

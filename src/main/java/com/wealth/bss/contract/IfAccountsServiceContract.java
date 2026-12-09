@@ -13,6 +13,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.AccountIdRequestDto;
 import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.account.AccountCreateRequestDto;
+import com.wealth.common.model.dto.account.AccountUpdateRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordRequestDto;
 import com.wealth.common.model.dto.account.BalanceRecordResultDto;
 import com.wealth.common.model.dto.account.AccountBillingRequestDto;
@@ -36,6 +37,9 @@ public interface IfAccountsServiceContract {
 
 	@PostMapping(WealthServiceConstants.ACCOUNTS_CREATE)
 	ResponseEntity<ApiResponse<AccountDto, Void>> create(@RequestBody AccountCreateRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ACCOUNTS_UPDATE)
+	ResponseEntity<ApiResponse<AccountDto, Void>> update(@RequestBody AccountUpdateRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ACCOUNTS_BALANCE_RECORD)
 	ResponseEntity<ApiResponse<BalanceRecordResultDto, Void>> recordBalance(@RequestBody BalanceRecordRequestDto request) throws KarthiException;
