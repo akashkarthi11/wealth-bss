@@ -28,12 +28,14 @@ import com.wealth.bss.common.model.dao.IfWealthLifeDao;
 import com.wealth.bss.common.model.dao.IfWealthUserDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthLifeAnswersEntity;
 import com.wealth.bss.common.model.entity.WealthLifePlanEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.config.AiAgentClient;
 import com.wealth.bss.config.AiAgentClient.AgentFailure;
 import com.wealth.bss.config.LifeEngine;
+import com.wealth.bss.config.LifePlanner;
 import com.wealth.bss.config.PersonMatcher;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -51,6 +53,9 @@ import com.wealth.common.model.dto.life.LifeFindingDto;
 import com.wealth.common.model.dto.life.LifeGroupDto;
 import com.wealth.common.model.dto.life.LifeInsightDto;
 import com.wealth.common.model.dto.life.LifePlanDto;
+import com.wealth.common.model.dto.life.LifePlannerAnswersDto;
+import com.wealth.common.model.dto.life.LifePlannerDto;
+import com.wealth.common.model.dto.life.LifePlannerResultDto;
 import com.wealth.common.model.dto.life.LifeStepDto;
 import com.wealth.common.model.dto.life.LifeViewDto;
 import com.wealth.common.model.dto.people.PeopleOverviewDto;
@@ -145,6 +150,88 @@ public class LifeServiceImple implements IfLifeService {
 		view.setPlan(planOf(lifeDao.findLatest(userId)));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | started=" + (id != null));
 		return view;
+	}
+
+	@Override
+	public LifePlannerDto plannerView() {
+		String methodName = "plannerView";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String userId = RequestHeaderUtil.getUserId();
+		LifePlannerDto out = new LifePlannerDto();
+		out.setPrefill(prefill(figures(userId, null)));
+		WealthLifeAnswersEntity row = lifeDao.findAnswers(userId);
+		if (row != null && !blank(row.getAnswers())) {
+			try {
+				LifePlannerAnswersDto saved = LifePlanner.clean(MAPPER.readValue(row.getAnswers(), LifePlannerAnswersDto.class));
+				out.setSaved(saved);
+				out.setSavedAt(row.getSavedAt());
+				out.setResult(LifePlanner.compute(saved, LocalDate.now(clock)));
+			} catch (JsonProcessingException e) {
+				LOGGER.warn(WealthServiceConstants.EXITING + methodName + " | saved answers unreadable");
+			}
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | saved=" + (out.getSaved() != null));
+		return out;
+	}
+
+	@Override
+	public LifePlannerResultDto plannerCalc(LifePlannerAnswersDto answers) {
+		return LifePlanner.compute(answers == null ? new LifePlannerAnswersDto() : answers, LocalDate.now(clock));
+	}
+
+	@Override
+	public LifePlannerResultDto plannerSave(LifePlannerAnswersDto answers) {
+		String methodName = "plannerSave";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		LifePlannerResultDto result = LifePlanner.compute(answers == null ? new LifePlannerAnswersDto() : answers, LocalDate.now(clock));
+		if (result.getError() == null) {
+			try {
+				lifeDao.saveAnswers(RequestHeaderUtil.getUserId(), MAPPER.writeValueAsString(answers));
+			} catch (JsonProcessingException e) {
+				result.setError("The answers could not be saved. Try again.");
+			}
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | saved=" + (result.getError() == null));
+		return result;
+	}
+
+	@Override
+	public LifePlannerDto plannerDelete() {
+		String methodName = "plannerDelete";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		boolean deleted = lifeDao.deleteAnswers(RequestHeaderUtil.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | deleted=" + deleted);
+		return plannerView();
+	}
+
+	// The figures the planner starts from, read from the user's own data; age, goal and time are theirs to answer.
+	static LifePlannerAnswersDto prefill(LifeViewDto view) {
+		LifePlannerAnswersDto a = new LifePlannerAnswersDto();
+		a.setIncome(num(view.getIncomePerMonth()));
+		a.setLowIncome(num(view.getIncomePerMonth()));
+		a.setSpend(num(view.getSpendingPerMonth()));
+		a.setBank(Math.max(0, num(view.getCash())));
+		a.setInvest(Math.max(0, num(view.getInvestments())));
+		a.setDebts(Math.max(0, num(view.getLiabilities())));
+		a.setCardLimit(num(view.getCardLimit()));
+		a.setCardUsed(num(view.getCardUsed()));
+		a.setBill(num(view.getCardBilled()));
+		a.setBillDue(view.getNextCardDue());
+		a.setRetireAge(60);
+		a.setRate(18);
+		a.setGoal("safety");
+		a.setMonths(36);
+		a.setGrowth(6);
+		a.setInflation(5);
+		a.setMultiple(30);
+		a.setBankFirst(true);
+		a.setTarget(Math.round(6 * a.getSpend()));
+		a.setHave(a.getBank());
+		return LifePlanner.clean(a);
+	}
+
+	private static double num(BigDecimal value) {
+		return value == null ? 0 : value.doubleValue();
 	}
 
 	// The newest plan; one that has been "being made" for too long is closed as failed first, so the screen never waits for an answer that will not come.

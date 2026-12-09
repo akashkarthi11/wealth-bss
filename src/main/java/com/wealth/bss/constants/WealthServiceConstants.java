@@ -960,6 +960,10 @@ public final class WealthServiceConstants {
 	public static final String LIFE_BASE = "/wealth-service/api/v1/life";
 	public static final String LIFE_VIEW = "/view";
 	public static final String LIFE_PLAN = "/plan";
+	public static final String LIFE_PLANNER_VIEW = "/planner/view";
+	public static final String LIFE_PLANNER_CALC = "/planner/calc";
+	public static final String LIFE_PLANNER_SAVE = "/planner/save";
+	public static final String LIFE_PLANNER_DELETE = "/planner/delete";
 	public static final String LIFE_STATUS_NONE = "none";
 	public static final String LIFE_STATUS_MAKING = "making";
 	public static final String LIFE_STATUS_READY = "ready";

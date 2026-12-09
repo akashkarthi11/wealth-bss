@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.wealth.bss.common.model.dao.IfWealthLifeDao;
+import com.wealth.bss.common.model.entity.WealthLifeAnswersEntity;
 import com.wealth.bss.common.model.entity.WealthLifePlanEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -66,5 +67,25 @@ public class WealthLifeDaoImple extends WealthBaseDaoImple implements IfWealthLi
 		int changed = jdbcTemplate.update(QueryConstants.FINISH_LIFE_PLAN, status, plan, model, note, id);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
 		return changed == 1;
+	}
+
+	@Override
+	public WealthLifeAnswersEntity findAnswers(String userId) {
+		List<WealthLifeAnswersEntity> rows = jdbcTemplate.query(QueryConstants.FIND_LIFE_ANSWERS, new BeanPropertyRowMapper<>(WealthLifeAnswersEntity.class), userId);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public void saveAnswers(String userId, String answers) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(QueryConstants.UPSERT_LIFE_ANSWERS, userId, answers);
+	}
+
+	@Override
+	@Transactional
+	public boolean deleteAnswers(String userId) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(QueryConstants.DELETE_LIFE_ANSWERS, userId) > 0;
 	}
 }

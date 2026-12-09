@@ -3,6 +3,7 @@ package com.wealth.bss.common.model.dao;
 import java.sql.Date;
 import java.util.List;
 
+import com.wealth.bss.common.model.entity.WealthLifeAnswersEntity;
 import com.wealth.bss.common.model.entity.WealthLifePlanEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 
@@ -22,4 +23,13 @@ public interface IfWealthLifeDao {
 
 	// Ends a plan that is being made: ready with the answer and the model, or failed with a note. False when it was ended already.
 	boolean finish(String id, String status, String plan, String model, String note);
+
+	// The user's saved planner answers, or null.
+	WealthLifeAnswersEntity findAnswers(String userId);
+
+	// Saves (replaces) the user's planner answers, JSON text.
+	void saveAnswers(String userId, String answers);
+
+	// Deletes the user's planner answers; true when there were some.
+	boolean deleteAnswers(String userId);
 }
