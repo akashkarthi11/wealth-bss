@@ -30,6 +30,7 @@ public final class InterestEngine {
 	public static final int STALE_PRINCIPAL_DAYS = 2;
 	// why a day is skipped when the balance of a bank account works out below zero
 	public static final String BELOW_ZERO = "balance below zero";
+	public static final String FD_EMPTY = "FD balance is 0";
 	// Periods are counted from here when an account has no start of its own.
 	public static final LocalDate DEFAULT_ANCHOR = LocalDate.of(2020, 1, 1);
 	public static final String KIND_FD = "fd";
@@ -346,8 +347,21 @@ public final class InterestEngine {
 		BigDecimal principal;
 		String basis;
 		if (KIND_FD.equals(in.kind())) {
-			principal = fdPrincipal(in.terms(), day, rate.annualRate());
-			basis = "FD " + in.terms().payout() + (in.terms().compounding() != null ? "/" + in.terms().compounding() : "") + " principal from terms";
+			// The latest recorded balance of the deposit, from its booking date, is the amount that earns: a lower balance earns less and a zero balance earns nothing.
+			// A deposit with no recorded balance uses the principal of its terms.
+			Balance latest = in.balances().stream().filter(b -> isBase(b) && !istDay(b.asOf()).isAfter(day) && !istDay(b.asOf()).isBefore(in.terms().bookedOn()))
+					.max(Comparator.comparing(Balance::asOf)).orElse(null);
+			if (latest != null) {
+				if (latest.balance().signum() <= 0) {
+					return new Computed(FD_EMPTY, null, null, 0, null, null);
+				}
+				Terms held = new Terms(latest.balance(), istDay(latest.asOf()), in.terms().maturityOn(), in.terms().payout(), in.terms().compounding());
+				principal = fdPrincipal(held, day, rate.annualRate());
+				basis = "FD " + in.terms().payout() + (in.terms().compounding() != null ? "/" + in.terms().compounding() : "") + " latest balance as of " + latest.asOf();
+			} else {
+				principal = fdPrincipal(in.terms(), day, rate.annualRate());
+				basis = "FD " + in.terms().payout() + (in.terms().compounding() != null ? "/" + in.terms().compounding() : "") + " principal from terms";
+			}
 		} else {
 			Object[] p = savingsPrincipal(in.balances(), day, in.maxAgeDays(), in.moves());
 			if (p[2] != null) {

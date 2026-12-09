@@ -97,7 +97,9 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 		boolean fd = InterestEngine.KIND_FD.equals(kind);
 		List<Rate> rates = interestDao.findRates(l.getProductId(), l.getProductKey()).stream()
 				.map(r -> new Rate(r.getId(), r.getAnnualRate(), LocalDate.parse(r.getEffectiveFrom()), date(r.getEffectiveTo()), r.getSourceUrl())).toList();
-		Timestamp since = Timestamp.from(clock.instant().minus(InterestEngine.MAX_CATCH_UP_DAYS + 5L, ChronoUnit.DAYS));
+		LocalDate booked = fd ? date(l.getFdBookedOn()) : null;
+		// A deposit looks back to its booking date (its latest balance may be old); any other account to the catch-up window.
+		Timestamp since = booked != null ? Timestamp.from(booked.minusDays(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant()) : Timestamp.from(clock.instant().minus(InterestEngine.MAX_CATCH_UP_DAYS + 5L, ChronoUnit.DAYS));
 		List<Balance> balances = interestDao.findBalancesSince(l.getAccountId(), since).stream()
 				.map(b -> new Balance(b.getAsOf().toInstant(), b.getBalance(), b.getStatus(), b.getEnteredBy())).toList();
 		List<Entry> ledger = interestDao.findLedger(userId, l.getAccountKey(), l.getProductKey(), l.getPartitionKey()).stream()

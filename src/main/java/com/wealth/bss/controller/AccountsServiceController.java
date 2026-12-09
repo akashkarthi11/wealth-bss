@@ -70,6 +70,18 @@ public class AccountsServiceController implements IfAccountsServiceContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<AccountDto, Void>> closeAccount(AccountIdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering closeAccount");
+		return responseTemplate.apires(accountsService.closeAccount(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AccountDto, Void>> reopenAccount(AccountIdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering reopenAccount");
+		return responseTemplate.apires(accountsService.reopenAccount(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<AccountDto, Void>> updateBilling(AccountBillingRequestDto request) throws KarthiException {
 		LOGGER.info("Entering updateBilling");
 		return responseTemplate.apires(accountsService.updateBilling(request), BaseError.Success);

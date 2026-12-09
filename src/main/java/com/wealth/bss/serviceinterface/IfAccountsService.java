@@ -40,6 +40,13 @@ public interface IfAccountsService {
 	// Admin only. Changes the terms of one of the caller's fixed deposits; a term that is not sent keeps its value. FD_TERMS_INVALID for another type or terms that do not fit.
 	AccountDto updateFdTerms(FdTermsRequestDto request);
 
+	// Admin only. Closes one of the caller's active accounts: it leaves the totals, interest stops and it is listed under closed accounts; its history stays. Closing a closed account
+	// changes nothing. WEALTH_ACCOUNT_NOT_FOUND for another user's account, INVALID_REQUEST for an account that is neither active nor closed.
+	AccountDto closeAccount(AccountIdRequestDto request);
+
+	// Admin only. The reverse of closeAccount: a closed account becomes active again.
+	AccountDto reopenAccount(AccountIdRequestDto request);
+
 	// The caller sets the bill day and the payment due day (each 1 to 31, a day left out clears it) of one of their own active card or loan accounts. ACCOUNT_BILLING_INVALID for a day outside 1 to 31 or
 	// an account that is not a card or loan, WEALTH_ACCOUNT_NOT_FOUND for another user's account. The account then carries both days and the next date of each.
 	AccountDto updateBilling(AccountBillingRequestDto request);

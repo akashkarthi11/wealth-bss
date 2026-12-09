@@ -120,6 +120,22 @@ class InterestEngineTest {
 		assertEquals(new BigDecimal("100000.00"), plan.rows().get(0).principal());
 	}
 
+
+	@Test
+	void aDepositEarnsOnItsLatestBalanceALowerOneEarnsLessAndAZeroOneEarnsNothing() {
+		Terms terms = new Terms(new BigDecimal("3000.00"), LocalDate.of(2026, 11, 3), LocalDate.of(2028, 11, 3), "monthly", "simple");
+		Input kept = new Input(InterestEngine.KIND_FD, List.of(verified(LocalDate.of(2026, 11, 20), "2000")), List.of(RATE), terms, List.of(), LocalDate.of(2026, 11, 22), false, null, 2);
+		InterestEngine.Row before = InterestEngine.plan(kept).rows().stream().filter(r -> r.date().equals(LocalDate.of(2026, 11, 19))).findFirst().orElseThrow();
+		InterestEngine.Row after = InterestEngine.plan(kept).rows().stream().filter(r -> r.date().equals(LocalDate.of(2026, 11, 21))).findFirst().orElseThrow();
+		assertEquals(new BigDecimal("3000.00"), before.principal());
+		assertEquals(new BigDecimal("2000"), after.principal());
+
+		Input emptied = new Input(InterestEngine.KIND_FD, List.of(verified(LocalDate.of(2026, 11, 10), "0")), List.of(RATE), terms, List.of(), LocalDate.of(2026, 11, 12), false, null, 2);
+		Plan plan = InterestEngine.plan(emptied);
+		assertEquals(7, plan.rows().size());
+		assertEquals(3, plan.skipped().size());
+		assertEquals(InterestEngine.FD_EMPTY, plan.skipped().get(0).reason());
+	}
 	@Test
 	void fixedDepositWithoutTermsWaits() {
 		Input in = new Input(InterestEngine.KIND_FD, List.of(), List.of(RATE), new Terms(null, null, null, null, null), List.of(), D1, false, null, 2);

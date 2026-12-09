@@ -23,6 +23,9 @@ public interface IfWealthAccountDao {
 	// Only the fixed-deposit columns of the entity are written; a null field keeps the stored value. Returns null when the account is not the owner's.
 	WealthAccountEntity updateFdTerms(WealthAccountEntity entity);
 
+	// Only the status of the entity is written (active or closed). Returns null when the account is not the owner's.
+	WealthAccountEntity updateStatus(WealthAccountEntity entity);
+
 	// Only the bill day and the due day of the entity are written (a null clears the day). Returns null when the account is not the owner's.
 	WealthAccountEntity updateBilling(WealthAccountEntity entity);
 

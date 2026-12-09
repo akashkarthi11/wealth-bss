@@ -334,6 +334,48 @@ public class AccountsServiceImple implements IfAccountsService {
 		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
 	}
 
+	@Override
+	public AccountDto closeAccount(AccountIdRequestDto request) {
+		return changeStatus(request, WealthServiceConstants.ACCOUNT_ACTIVE, WealthServiceConstants.ACCOUNT_CLOSED, "closeAccount");
+	}
+
+	@Override
+	public AccountDto reopenAccount(AccountIdRequestDto request) {
+		return changeStatus(request, WealthServiceConstants.ACCOUNT_CLOSED, WealthServiceConstants.ACCOUNT_ACTIVE, "reopenAccount");
+	}
+
+	// from -> to for one of the caller's accounts; an account already at `to` is returned as it is.
+	private AccountDto changeStatus(AccountIdRequestDto request, String from, String to, String methodName) {
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		requestContextService.requireAdmin();
+		if (request == null || !isId(request.getAccountId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		PaginationDto paginationDto = caller();
+		paginationDto.setId(request.getAccountId());
+		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
+		if (account == null) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		if (to.equals(account.getStatus())) {
+			return toAccount(account, subtypesByCode().get(account.getSubtypeCode()), null);
+		}
+		if (!from.equals(account.getStatus())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		WealthAccountEntity change = new WealthAccountEntity();
+		change.setUserId(paginationDto.getUserId());
+		change.setId(account.getId());
+		change.setStatus(to);
+		WealthAccountEntity saved = wealthAccountDao.updateStatus(change);
+		if (saved == null) {
+			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
+		}
+		evictAccountViews(change.getUserId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
+	}
+
 	// What a user's own change to an account can alter: the overview, the card payment alerts and the interest view (the last two are kept for hours).
 	private void evictAccountViews(String userId) {
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);

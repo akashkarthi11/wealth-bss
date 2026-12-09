@@ -89,6 +89,18 @@ public class WealthAccountDaoImple extends WealthBaseDaoImple implements IfWealt
 
 	@Override
 	@Transactional
+	public WealthAccountEntity updateStatus(WealthAccountEntity entity) {
+		String methodName = "updateStatus";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(entity);
+		List<WealthAccountEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_ACCOUNT_STATUS, new BeanPropertyRowMapper<>(WealthAccountEntity.class), entity.getStatus(), entity.getUserId(),
+				entity.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
 	public WealthAccountEntity updateBilling(WealthAccountEntity entity) {
 		String methodName = "updateBilling";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);

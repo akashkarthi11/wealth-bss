@@ -62,7 +62,9 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			new String[] { "wealth_stock_advisor_predictions", "created_at", "updt_dt" },
 			new String[] { "wealth_stock_advisor_reports", "created_at", "updt_dt" },
 			new String[] { "wealth_stock_advisor_research_sources", "created_at", "updt_dt", "\"run_id\" IS NOT NULL OR \"source_type\" = 'web_news'" });
-	private static final String TABLE_STATS = "SELECT relname, n_tup_ins || '/' || n_tup_upd || '/' || n_tup_del || '/' || n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'";
+	// Set by the main's own audit trigger on every write: a difference in these alone never makes a pulled row worth writing again.
+	private static final Set<String> AUDIT_COLUMNS = Set.of("updated_at", "updt_dt", "updt_by", "crtd_by", "crtd_dt");
+	private static final String TABLE_STATS ="SELECT relname, n_tup_ins || '/' || n_tup_upd || '/' || n_tup_del || '/' || n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'";
 	private static final long FULL_COPY_MILLIS = 24L * 60 * 60 * 1000;
 	private static final int FULL_PULL_MINUTES = 1440;
 	private static final int QUICK_PULL_MINUTES = 15;
@@ -220,13 +222,18 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				+ " WHERE " + (table.length > 3 ? "(" + recent + ") AND (" + table[3] + ")" : recent);
 	}
 
-	// Insert by id; an existing row is replaced only when it has no change time or the standby's copy was changed later.
+	// Insert by id; an existing row is replaced only when it has no change time or the standby's copy was changed later, and some column other than the audit ones differs.
+	// The main's audit trigger stamps every offered row with now(), so the time test alone is always met and the same rows were written again on every pull.
 	static String upsertSql(String[] table, Map<String, String> columns) {
 		List<String> names = new ArrayList<>(columns.keySet());
-		return "INSERT INTO " + quote(table[0]) + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
+		String target = quote(table[0]);
+		List<String> differs = names.stream().filter(c -> !c.equals("id") && !AUDIT_COLUMNS.contains(c))
+				.map(c -> target + "." + quote(c) + "::text IS DISTINCT FROM EXCLUDED." + quote(c) + "::text").toList();
+		return "INSERT INTO " + target + " (" + String.join(", ", names.stream().map(DatabaseCopyServiceImple::quote).toList()) + ") VALUES ("
 				+ String.join(", ", names.stream().map(c -> "?::" + columns.get(c)).toList()) + ") ON CONFLICT (id) DO UPDATE SET "
 				+ String.join(", ", names.stream().filter(c -> !c.equals("id")).map(c -> quote(c) + " = EXCLUDED." + quote(c)).toList())
-				+ " WHERE " + quote(table[0]) + "." + quote(table[2]) + " IS NULL OR " + quote(table[0]) + "." + quote(table[2]) + " < EXCLUDED." + quote(table[2]);
+				+ " WHERE (" + target + "." + quote(table[2]) + " IS NULL OR " + target + "." + quote(table[2]) + " < EXCLUDED." + quote(table[2]) + ")"
+				+ (differs.isEmpty() ? "" : " AND (" + String.join(" OR ", differs) + ")");
 	}
 
 	private void requireServiceKey(String presentedKey) {

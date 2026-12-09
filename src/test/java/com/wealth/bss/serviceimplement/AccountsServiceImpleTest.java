@@ -671,6 +671,48 @@ class AccountsServiceImpleTest {
 		assertEquals(BaseError.FD_TERMS_INVALID, assertThrows(KarthiException.class, () -> service.updateFdTerms(request)).getMessage());
 	}
 
+	@Test
+	void closingAnAccountWritesOnlyTheStatusDropsTheViewsAndIsRepeatableAndReversible() {
+		depositAccount("fixed_deposit", "active");
+		when(accounts.updateStatus(any())).thenAnswer(invocation -> {
+			WealthAccountEntity saved = invocation.getArgument(0);
+			saved.setSubtypeCode("fixed_deposit");
+			return saved;
+		});
+		com.wealth.common.model.dto.AccountIdRequestDto request = new com.wealth.common.model.dto.AccountIdRequestDto();
+		request.setAccountId(ACCOUNT_ID);
+
+		assertEquals("closed", service.closeAccount(request).getStatus());
+		verify(accounts).updateStatus(argThat(e -> USER_ID.equals(e.getUserId()) && ACCOUNT_ID.equals(e.getId()) && "closed".equals(e.getStatus())));
+		verify(nexus).evict("accounts-overview", USER_ID);
+		verify(nexus).evict("interest-view", USER_ID);
+
+		depositAccount("fixed_deposit", "closed");
+		service.closeAccount(request);
+		verify(accounts, org.mockito.Mockito.times(1)).updateStatus(any());
+
+		assertEquals("active", service.reopenAccount(request).getStatus());
+		verify(accounts).updateStatus(argThat(e -> "active".equals(e.getStatus())));
+	}
+
+	@Test
+	void aNonAdminCannotCloseAndAnUnknownOrOddStatusAccountIsRefused() {
+		com.wealth.common.model.dto.AccountIdRequestDto request = new com.wealth.common.model.dto.AccountIdRequestDto();
+		request.setAccountId(ACCOUNT_ID);
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.reopenAccount(request)).getMessage());
+		verify(accounts, never()).updateStatus(any());
+
+		org.mockito.Mockito.doNothing().when(context).requireAdmin();
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.closeAccount(null)).getMessage());
+		depositAccount("fixed_deposit", "pending");
+		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
+		when(accounts.findById(any())).thenReturn(null);
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
+		verify(accounts, never()).updateStatus(any());
+	}
+
 	private static final String CARD_ID = "11111111-1111-1111-1111-111111111111";
 
 	private com.wealth.common.model.dto.account.AccountBillingRequestDto billing(Integer bill, Integer due) {

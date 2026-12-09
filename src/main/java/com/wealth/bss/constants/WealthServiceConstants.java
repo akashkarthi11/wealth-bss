@@ -178,6 +178,8 @@ public final class WealthServiceConstants {
 	public static final String ACCOUNTS_BILLING_UPDATE = "/billing/update";
 	public static final int BILLING_DAY_MAX = 31;
 	public static final String ACCOUNTS_CARD_UPDATE = "/card/update";
+	public static final String ACCOUNTS_CLOSE = "/close";
+	public static final String ACCOUNTS_REOPEN = "/reopen";
 	public static final String SUBTYPE_CREDIT_CARD = "credit_card";
 	public static final long CARD_AMOUNT_MAX = 10_000_000_000L;
 	public static final String VALUATION_BALANCE = "balance";

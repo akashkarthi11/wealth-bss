@@ -120,11 +120,16 @@ class DatabaseCopyServiceImpleTest {
 		columns.put("id", "uuid");
 		columns.put("status", "text");
 		columns.put("updated_at", "timestamp with time zone");
+		columns.put("updt_by", "integer");
 		String[] table = { "wealth_stock_advisor_runs", "created_at", "updated_at" };
 
-		assertEquals("INSERT INTO \"wealth_stock_advisor_runs\" (\"id\", \"status\", \"updated_at\") VALUES (?::uuid, ?::text, ?::timestamp with time zone) ON CONFLICT (id) DO UPDATE SET "
-				+ "\"status\" = EXCLUDED.\"status\", \"updated_at\" = EXCLUDED.\"updated_at\" WHERE \"wealth_stock_advisor_runs\".\"updated_at\" IS NULL OR \"wealth_stock_advisor_runs\".\"updated_at\" < EXCLUDED.\"updated_at\"",
+		// a row that differs only in the audit columns is left alone: the main's trigger stamps every offered row with now(), so the time test alone never stops a rewrite
+		assertEquals("INSERT INTO \"wealth_stock_advisor_runs\" (\"id\", \"status\", \"updated_at\", \"updt_by\") VALUES (?::uuid, ?::text, ?::timestamp with time zone, ?::integer) ON CONFLICT (id) DO UPDATE SET "
+				+ "\"status\" = EXCLUDED.\"status\", \"updated_at\" = EXCLUDED.\"updated_at\", \"updt_by\" = EXCLUDED.\"updt_by\" "
+				+ "WHERE (\"wealth_stock_advisor_runs\".\"updated_at\" IS NULL OR \"wealth_stock_advisor_runs\".\"updated_at\" < EXCLUDED.\"updated_at\") "
+				+ "AND (\"wealth_stock_advisor_runs\".\"status\"::text IS DISTINCT FROM EXCLUDED.\"status\"::text)",
 				DatabaseCopyServiceImple.upsertSql(table, columns));
+		columns.remove("updt_by");
 		assertEquals("SELECT \"id\"::text, \"status\"::text, \"updated_at\"::text FROM \"wealth_stock_advisor_runs\" WHERE \"created_at\" > now() - make_interval(mins => ?) OR \"updated_at\" > now() - make_interval(mins => ?)",
 				DatabaseCopyServiceImple.pullSelect(table, java.util.List.copyOf(columns.keySet())));
 	}

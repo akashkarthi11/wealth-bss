@@ -43,6 +43,12 @@ public interface IfAccountsServiceContract {
 	@PostMapping(WealthServiceConstants.ACCOUNTS_FD_TERMS_UPDATE)
 	ResponseEntity<ApiResponse<AccountDto, Void>> updateFdTerms(@RequestBody FdTermsRequestDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.ACCOUNTS_CLOSE)
+	ResponseEntity<ApiResponse<AccountDto, Void>> closeAccount(@RequestBody AccountIdRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ACCOUNTS_REOPEN)
+	ResponseEntity<ApiResponse<AccountDto, Void>> reopenAccount(@RequestBody AccountIdRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.ACCOUNTS_BILLING_UPDATE)
 	ResponseEntity<ApiResponse<AccountDto, Void>> updateBilling(@RequestBody AccountBillingRequestDto request) throws KarthiException;
 
