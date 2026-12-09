@@ -211,6 +211,10 @@ public final class WealthServiceConstants {
 	public static final String TRANSACTIONS_REFRESH = "/refresh";
 	public static final String TRANSACTIONS_CREATE = "/create";
 	public static final String TRANSACTIONS_DELETE = "/delete";
+	public static final String TRANSACTIONS_CATEGORY_SIMILAR = "/category/similar";
+	public static final String TRANSACTIONS_CATEGORY_SET = "/category/set";
+	public static final String TRANSACTIONS_CATEGORY_RULES = "/category/rules";
+	public static final String TRANSACTIONS_CATEGORY_RULE_DELETE = "/category/rule/delete";
 	public static final String TRANSACTIONS_WORKFLOW_LIST = "/workflow/list";
 	public static final String TRANSACTIONS_WORKFLOW_DECIDE = "/workflow/decide";
 	public static final String TRANSACTIONS_WORKFLOW_JUDGE = "/workflow/judge";
@@ -963,4 +967,6 @@ public final class WealthServiceConstants {
 	public static final int LIFE_PLAN_STEPS_MAX = 6;
 	public static final int LIFE_PLAN_TEXT_MAX_LENGTH = 400;
 	public static final int LIFE_PLAN_SUMMARY_MAX_LENGTH = 700;
+	public static final int LIFE_PLAN_TITLE_MAX_LENGTH = 120;
+	public static final int LIFE_INSIGHTS_MAX = 6;
 }

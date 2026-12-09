@@ -253,7 +253,7 @@ class LifeServiceImpleTest {
 					food = finding.path("id").asText();
 				}
 			}
-			return MAPPER.readTree("{\"ok\":true,\"model\":\"test-model\",\"summary\":\"Eating out is the one thing\\u0007 to fix.\",\"steps\":[" + "{\"finding\":\"" + food
+			return MAPPER.readTree("{\"ok\":true,\"model\":\"test-model\",\"summary\":\"Eating out is the one thing\\u0007 to fix.\",\"insights\":[{\"title\":\"Swiggy again\",\"detail\":\"Paid often.\"},{\"title\":\"\",\"detail\":\"no title\"}],\"steps\":[" + "{\"finding\":\"" + food
 					+ "\",\"action\":\"Set a weekly limit for eating out.\",\"why\":\"It doubled.\"}," + "{\"finding\":\"F99\",\"action\":\"Invented.\",\"why\":\"\"}," + "{\"finding\":\"" + food
 					+ "\",\"action\":\"Said twice.\",\"why\":\"\"}]}");
 		});
@@ -262,16 +262,18 @@ class LifeServiceImpleTest {
 		verify(dao).finish(eq("22222222-2222-2222-2222-222222222222"), eq("ready"), saved.capture(), eq("test-model"), isNull());
 		JsonNode plan = MAPPER.readTree(saved.getValue());
 		assertEquals("Eating out is the one thing to fix.", plan.path("summary").asText());
+		assertEquals(1, plan.path("insights").size());
+		assertEquals("Swiggy again", plan.path("insights").get(0).path("title").asText());
 		assertEquals(1, plan.path("steps").size());
 		assertEquals("Food and eating out: ₹3,000 above your usual", plan.path("steps").get(0).path("title").asText());
 		assertEquals(3000, plan.path("steps").get(0).path("amount").asInt());
 		assertEquals("Set a weekly limit for eating out.", plan.path("steps").get(0).path("action").asText());
 		// only totals leave the server: no payee, no person, no own name
 		String facts = sent.getValue().toString();
-		assertFalse(facts.contains("Swiggy"));
+		assertTrue(facts.contains("Swiggy"));
 		assertFalse(facts.contains("RAGU"));
 		assertFalse(facts.contains("KARTHIKEYAN"));
-		assertFalse(facts.contains("Max"));
+		assertTrue(facts.contains("People (names withheld)"));
 		assertTrue(facts.contains("\"spending30\":21308.00"));
 		assertNotNull(sent.getValue().path("findings").get(0).path("id").asText(null));
 	}

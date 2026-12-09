@@ -94,6 +94,32 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void aRuleTheUserMadeBeatsTheOldMemoryAndSkipsALineWhoseSourceChoseItsOwnCategory() {
+		when(transactions.findLearnedCategory(USER, "SWIGGY*ORDER 8841")).thenReturn("Old memory");
+		when(transactions.findRuleCategory(USER, "SWIGGY*ORDER 8841", "expense")).thenReturn("Food");
+		BankLineDto ruled = line("sms:r", "SWIGGY*ORDER 8841", "250", true);
+		ruled.setCategory("Bank SMS");
+		BankLineDto chosen = line("sms:c", "SWIGGY*ORDER 8841", "90", true);
+		chosen.setCategory("Credit card repayment");
+
+		service.importLines("alert", List.of(ruled, chosen));
+
+		verify(transactions).insert(argThat(e -> "sms:r".equals(e.getExternalRef()) && "Food".equals(e.getCategory())));
+		verify(transactions).insert(argThat(e -> "sms:c".equals(e.getExternalRef()) && "Credit card repayment".equals(e.getCategory())));
+	}
+
+	@Test
+	void aRuleIsLookedUpForTheKindOfTheLineSoARefundDoesNotTakeTheSpendingCategory() {
+		when(transactions.findRuleCategory(USER, "SWIGGY", "expense")).thenReturn("Food");
+		BankLineDto refund = line("sms:f", "SWIGGY", "250", false);
+		refund.setCategory("Bank SMS");
+
+		service.importLines("alert", List.of(refund));
+
+		verify(transactions).insert(argThat(e -> "sms:f".equals(e.getExternalRef()) && "Bank SMS".equals(e.getCategory())));
+	}
+
+	@Test
 	void aLineReadAgainGivesItsExactTimeToTheOldRowThatHadNone() {
 		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("sms:old"));
 		when(transactions.setTimeIfMissing(eq(USER), eq("sms:old"), any())).thenReturn(true);

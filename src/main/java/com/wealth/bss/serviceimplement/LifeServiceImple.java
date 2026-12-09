@@ -49,6 +49,7 @@ import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
 import com.wealth.common.model.dto.life.LifeFindingDto;
 import com.wealth.common.model.dto.life.LifeGroupDto;
+import com.wealth.common.model.dto.life.LifeInsightDto;
 import com.wealth.common.model.dto.life.LifePlanDto;
 import com.wealth.common.model.dto.life.LifeStepDto;
 import com.wealth.common.model.dto.life.LifeViewDto;
@@ -110,7 +111,7 @@ public class LifeServiceImple implements IfLifeService {
 		String methodName = "view";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = RequestHeaderUtil.getUserId();
-		LifeViewDto view = figures(userId);
+		LifeViewDto view = figures(userId, null);
 		view.setAgentReady(agentConnection() != null);
 		view.setPlan(planOf(latest(userId)));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + view.getRowsRead() + " findings=" + view.getFindings().size());
@@ -122,7 +123,8 @@ public class LifeServiceImple implements IfLifeService {
 		String methodName = "plan";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = RequestHeaderUtil.getUserId();
-		LifeViewDto view = figures(userId);
+		List<LifeEngine.Ledger> ledger = new ArrayList<>();
+		LifeViewDto view = figures(userId, ledger);
 		WealthConnectionEntity connection = agentConnection();
 		view.setAgentReady(connection != null);
 		if (connection == null) {
@@ -131,7 +133,7 @@ public class LifeServiceImple implements IfLifeService {
 			view.setPlan(plan);
 			return view;
 		}
-		ObjectNode facts = facts(view);
+		ObjectNode facts = facts(view, ledger);
 		List<LifeFindingDto> findings = new ArrayList<>(view.getFindings());
 		latest(userId);
 		String id = lifeDao.start(userId, facts.toString());
@@ -161,7 +163,7 @@ public class LifeServiceImple implements IfLifeService {
 				&& !blank(row.getBaseUrl())).findFirst().orElse(null);
 	}
 
-	private LifeViewDto figures(String userId) {
+	private LifeViewDto figures(String userId, List<LifeEngine.Ledger> ledger) {
 		LocalDate today = LocalDate.now(clock);
 		List<LifeEngine.Row> rows = new ArrayList<>();
 		for (WealthTransactionEntity row : lifeDao.findRows(userId, Date.valueOf(today.minusDays(LifeEngine.READ_DAYS)), WealthServiceConstants.LIFE_ROWS_MAX)) {
@@ -172,7 +174,11 @@ public class LifeServiceImple implements IfLifeService {
 					sourceOf(row.getExternalRef()), "pending".equals(row.getReviewStatus())));
 		}
 		PeopleOverviewDto people = peopleService.list();
-		LifeViewDto view = LifeEngine.figures(rows, today, new LifeEngine.Names(ownNames(userId), personTest(people)));
+		LifeEngine.Names names = new LifeEngine.Names(ownNames(userId), personTest(people));
+		if (ledger != null) {
+			ledger.addAll(LifeEngine.ledger(rows, today, names));
+		}
+		LifeViewDto view = LifeEngine.figures(rows, today, names);
 		view.setAsOf(Timestamp.from(clock.instant()));
 		position(view, accountsService.overview(), investmentsService.list(), people);
 		LifeEngine.conclude(view);
@@ -273,8 +279,8 @@ public class LifeServiceImple implements IfLifeService {
 		}
 	}
 
-	// What the agent is sent and what is kept with the plan: totals, group totals and the findings. No name, account, payee or holding list.
-	static ObjectNode facts(LifeViewDto view) {
+	// What the agent is sent and what is kept with the plan: totals, group totals, the findings and the spending by payee of the last 90 days. No account, holding, own name or person's name (people are one line).
+	static ObjectNode facts(LifeViewDto view, List<LifeEngine.Ledger> ledger) {
 		ObjectNode facts = MAPPER.createObjectNode();
 		facts.put("windowDays", LifeEngine.WINDOW_DAYS);
 		facts.put("historyDays", view.getHistoryDays());
@@ -308,6 +314,16 @@ public class LifeServiceImple implements IfLifeService {
 			put(item, "usual", group.getUsual());
 			put(item, "sharePercent", group.getShare());
 			item.put("aboveUsual", group.isHigh());
+		}
+		ArrayNode payees = facts.putArray("payees");
+		for (LifeEngine.Ledger line : ledger) {
+			ObjectNode item = payees.addObject();
+			item.put("payee", line.payee());
+			item.put("group", line.group());
+			item.put("count", line.count());
+			put(item, "last30", line.last30());
+			put(item, "last90", line.last90());
+			item.put("lastDay", line.lastDay());
 		}
 		ArrayNode findings = facts.putArray("findings");
 		for (LifeFindingDto finding : view.getFindings()) {
@@ -377,6 +393,16 @@ public class LifeServiceImple implements IfLifeService {
 			item.put("action", action);
 			item.put("why", clean(step.path("why").asText(""), WealthServiceConstants.LIFE_PLAN_TEXT_MAX_LENGTH));
 		}
+		ArrayNode insights = plan.putArray("insights");
+		for (JsonNode insight : answer.path("insights")) {
+			String title = clean(insight.path("title").asText(""), WealthServiceConstants.LIFE_PLAN_TITLE_MAX_LENGTH);
+			String detail = clean(insight.path("detail").asText(""), WealthServiceConstants.LIFE_PLAN_TEXT_MAX_LENGTH);
+			if (!title.isEmpty() && !detail.isEmpty() && insights.size() < WealthServiceConstants.LIFE_INSIGHTS_MAX) {
+				ObjectNode item = insights.addObject();
+				item.put("title", title);
+				item.put("detail", detail);
+			}
+		}
 		return plan.toString();
 	}
 
@@ -405,6 +431,12 @@ public class LifeServiceImple implements IfLifeService {
 				dto.setWhy(step.path("why").asText(""));
 				dto.setAmount(step.path("amount").isNumber() ? step.path("amount").decimalValue() : null);
 				plan.getSteps().add(dto);
+			}
+			for (JsonNode insight : stored.path("insights")) {
+				LifeInsightDto dto = new LifeInsightDto();
+				dto.setTitle(insight.path("title").asText(""));
+				dto.setDetail(insight.path("detail").asText(""));
+				plan.getInsights().add(dto);
 			}
 		} catch (JsonProcessingException e) {
 			plan.setStatus(WealthServiceConstants.LIFE_STATUS_FAILED);

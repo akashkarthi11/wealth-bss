@@ -659,6 +659,60 @@ public final class LifeEngine {
 		return view;
 	}
 
+	// One payee as the AI sees it: what was paid over the last 90 days (30 days apart), how many times, and the last day. People are one line with no names.
+	public record Ledger(String payee, String group, int count, BigDecimal last30, BigDecimal last90, String lastDay) {
+	}
+
+	private static final class Acc {
+		final String payee;
+		final String group;
+		int count;
+		BigDecimal last30 = BigDecimal.ZERO;
+		BigDecimal last90 = BigDecimal.ZERO;
+		LocalDate last;
+
+		Acc(String payee, String group, LocalDate day) {
+			this.payee = payee;
+			this.group = group;
+			this.last = day;
+		}
+	}
+
+	public static final int LEDGER_DAYS = 90;
+	public static final int LEDGER_MAX = 60;
+	private static final String PEOPLE_LABEL = "People (names withheld)";
+
+	// The spending of the last 90 days by payee, biggest first, for the AI to read. Own transfers, investing, card payments and repeated copies are left out; long numbers in a payee are hidden.
+	public static List<Ledger> ledger(List<Row> rows, LocalDate today, Names names) {
+		Map<String, String> learned = learn(rows);
+		boolean[] copy = copies(rows);
+		Map<String, Acc> acc = new LinkedHashMap<>();
+		for (int i = 0; i < rows.size(); i++) {
+			Row row = rows.get(i);
+			if (copy[i] || row.amount() == null || row.day() == null || row.day().isAfter(today)) {
+				continue;
+			}
+			long days = ChronoUnit.DAYS.between(row.day(), today);
+			Placed placed = place(row, names, learned);
+			if (days >= LEDGER_DAYS || placed.bucket() != Bucket.SPEND) {
+				continue;
+			}
+			String shown = GROUP_PEOPLE.equals(placed.group()) ? PEOPLE_LABEL : payee(row).replaceAll("\\d{5,}", "#").trim();
+			String name = shown.isEmpty() ? "(no payee)" : shown;
+			Acc item = acc.computeIfAbsent(placed.group() + "|" + name.toLowerCase(Locale.ROOT), key -> new Acc(name, placed.group(), row.day()));
+			item.count++;
+			item.last90 = item.last90.add(row.amount());
+			if (days < WINDOW_DAYS) {
+				item.last30 = item.last30.add(row.amount());
+			}
+			if (row.day().isAfter(item.last)) {
+				item.last = row.day();
+			}
+		}
+		return acc.values().stream().sorted(Comparator.comparing((Acc item) -> item.last90).reversed().thenComparing(item -> item.payee)).limit(LEDGER_MAX)
+				.map(item -> new Ledger(item.payee, item.group, item.count, money(item.last30), money(item.last90), item.last.toString())).toList();
+	}
+
 	private static LifeFindingDto finding(String kind, String level, String title, String detail, BigDecimal amount, String group) {
 		LifeFindingDto dto = new LifeFindingDto();
 		dto.setKind(kind);

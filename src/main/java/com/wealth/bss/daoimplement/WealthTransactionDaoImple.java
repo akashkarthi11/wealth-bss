@@ -10,7 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.wealth.bss.common.model.dao.IfWealthTransactionDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
+import com.wealth.bss.config.PayeeKey;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.query.CategoryQueryConstants;
 import com.wealth.bss.query.QueryConstants;
 import com.wealth.common.logger.KarthiLogger;
 
@@ -133,6 +135,16 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	@Override
 	public String findLearnedCategory(String userId, String description) {
 		List<String> rows = jdbcTemplate.queryForList(QueryConstants.FIND_LEARNED_CATEGORY, String.class, userId, description);
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	public String findRuleCategory(String userId, String description, String kind) {
+		String payee = PayeeKey.of(description);
+		if (payee == null || kind == null) {
+			return null;
+		}
+		List<String> rows = jdbcTemplate.queryForList(CategoryQueryConstants.FIND_RULE_CATEGORY, String.class, userId, payee, kind);
 		return rows.isEmpty() ? null : rows.get(0);
 	}
 

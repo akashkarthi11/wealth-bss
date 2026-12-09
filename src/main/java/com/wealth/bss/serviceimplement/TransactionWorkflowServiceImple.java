@@ -182,7 +182,10 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			}
 			// A payee the user has categorised before keeps that category (payee memory); an import default is replaced, a category the source chose is kept.
 			if ((blank(line.getCategory()) || WealthServiceConstants.IMPORT_CATEGORIES.contains(line.getCategory())) && !blank(line.getDescription())) {
-				String learned = transactionDao.findLearnedCategory(userId, line.getDescription().trim());
+				// A rule the user made for this payee comes first, then the category of an earlier transaction with the same description.
+				String ruled = transactionDao.findRuleCategory(userId, line.getDescription().trim(), blank(line.getKind()) ? kindOf(line.isDebit() ? WealthServiceConstants.DIRECTION_DEBIT
+						: WealthServiceConstants.DIRECTION_CREDIT) : line.getKind().trim());
+				String learned = blank(ruled) ? transactionDao.findLearnedCategory(userId, line.getDescription().trim()) : ruled;
 				if (!blank(learned)) {
 					line.setCategory(learned);
 				}
@@ -513,7 +516,8 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			WealthTransactionEntity entity = new WealthTransactionEntity();
 			entity.setUserId(userId);
 			entity.setKind(kindOf(row.getDirection()));
-			entity.setCategory(WealthServiceConstants.WORKFLOW_SOURCE_ALERT.equals(row.getSource()) ? WealthServiceConstants.GMAIL_CATEGORY
+			String accepted = transactionDao.findRuleCategory(userId, row.getDescription(), entity.getKind());
+			entity.setCategory(!blank(accepted) ? accepted : WealthServiceConstants.WORKFLOW_SOURCE_ALERT.equals(row.getSource()) ? WealthServiceConstants.GMAIL_CATEGORY
 					: WealthServiceConstants.WORKFLOW_SOURCE_BALANCE.equals(row.getSource()) ? WealthServiceConstants.SMS_CATEGORY : WealthServiceConstants.STATEMENT_CATEGORY);
 			entity.setDescription(cut(row.getDescription(), WealthServiceConstants.TRANSACTION_DESCRIPTION_MAX_LENGTH));
 			entity.setAmount(row.getAmount());

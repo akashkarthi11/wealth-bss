@@ -51,6 +51,9 @@ public interface IfWealthTransactionDao {
 	// The category the user last gave a transaction with that description (not an import default); null when there is none.
 	String findLearnedCategory(String userId, String description);
 
+	// The category the user's rule gives the payee named in this description in this kind; null when there is none.
+	String findRuleCategory(String userId, String description, String kind);
+
 	// The ids of the caller's active accounts that carry those last digits (one, when the statement can be placed).
 	List<String> findAccountIdsByDigits(String userId, String digits);
 
