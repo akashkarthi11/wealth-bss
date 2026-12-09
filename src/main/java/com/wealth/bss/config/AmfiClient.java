@@ -36,6 +36,10 @@ public class AmfiClient {
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final IfApiUsageService usage;
 	private final String url;
+	// The parsed list is reused for 30 minutes (AMFI publishes once a day), so back-to-back uploads do not each download the file.
+	private static final long CACHE_MILLIS = 1_800_000L;
+	private Map<String, Nav> cached;
+	private long cachedAt;
 
 	@Autowired
 	public AmfiClient(IfApiUsageService usage) {
@@ -48,7 +52,10 @@ public class AmfiClient {
 	}
 
 	// The NAV of every fund by ISIN (a fund's two ISINs both point at its NAV). An IllegalStateException with a short message when the list cannot be fetched.
-	public Map<String, Nav> navs() {
+	public synchronized Map<String, Nav> navs() {
+		if (cached != null && System.currentTimeMillis() - cachedAt < CACHE_MILLIS) {
+			return cached;
+		}
 		long started = System.nanoTime();
 		boolean worked = false;
 		try {
@@ -61,6 +68,8 @@ public class AmfiClient {
 				throw new IllegalStateException("AMFI returned no NAV");
 			}
 			worked = true;
+			cached = result;
+			cachedAt = System.currentTimeMillis();
 			return result;
 		} catch (IOException e) {
 			throw new IllegalStateException("AMFI could not be reached");

@@ -238,7 +238,10 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 		limitAuthPerIp();
 		throwOnPasswordProblem(newPassword);
 		// A role that was given this screen can reset any password except an admin's: that stays with an admin, or the screen would be a way to take over the admin account.
-		if (wealthUserDao.findAll().stream().anyMatch(account -> email.equalsIgnoreCase(account.getEmail()) && WealthServiceConstants.ROLE_ADMIN.equals(account.getRole()))) {
+		PaginationDto byEmail = new PaginationDto();
+		byEmail.setSearchText(email);
+		WealthUserCredentialEntity target = wealthUserDao.findCredentialByEmail(byEmail);
+		if (target != null && WealthServiceConstants.ROLE_ADMIN.equals(target.getRole())) {
 			requestContextService.requireAdmin();
 		}
 		WealthUserEntity updated = wealthUserDao.updatePassword(credentialFor(email, newPassword));

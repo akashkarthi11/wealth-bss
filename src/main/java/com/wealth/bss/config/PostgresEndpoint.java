@@ -27,6 +27,12 @@ public class PostgresEndpoint {
 	private static final Pattern URL = Pattern.compile("^jdbc:postgresql://([^/:?]+)(?::(\\d+))?/([^?]*)(?:\\?(.*))?$");
 	private static final int DEFAULT_PORT = 5432;
 	private static final long CHECK_MILLIS = 10_000;
+	// Pool health: probe idle links, retire them before the tunnel cuts them, report a connection held over 30 s, cut a hung socket after 2 min.
+	private static final long POOL_KEEPALIVE_MILLIS = 120_000;
+	private static final long POOL_MAX_LIFETIME_MILLIS = 1_500_000;
+	private static final long POOL_LEAK_MILLIS = 30_000;
+	private static final int SOCKET_TIMEOUT_SECONDS = 120;
+	private static final int CONNECT_TIMEOUT_SECONDS = 10;
 
 	private final SwitchableDataSource dataSource;
 	private final String database;
@@ -218,9 +224,16 @@ public class PostgresEndpoint {
 			config.setPassword(pass);
 		}
 		config.setMaximumPoolSize(size);
-		config.setMinimumIdle(0);
+		config.setMinimumIdle(size > 1 ? 2 : 0);
 		config.setConnectionTimeout(timeoutMs);
 		config.setInitializationFailTimeout(-1);
+		config.setKeepaliveTime(POOL_KEEPALIVE_MILLIS);
+		config.setMaxLifetime(POOL_MAX_LIFETIME_MILLIS);
+		if (size > 1) {
+			config.setLeakDetectionThreshold(POOL_LEAK_MILLIS);
+		}
+		config.addDataSourceProperty("socketTimeout", String.valueOf(SOCKET_TIMEOUT_SECONDS));
+		config.addDataSourceProperty("connectTimeout", String.valueOf(CONNECT_TIMEOUT_SECONDS));
 		config.setPoolName("wealth-bss-postgres");
 		return new HikariDataSource(config);
 	}

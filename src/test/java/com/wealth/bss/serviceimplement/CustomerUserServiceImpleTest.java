@@ -230,15 +230,15 @@ class CustomerUserServiceImpleTest {
 	@Test
 	void aRoleThatHoldsTheResetScreenCanResetAnyPasswordExceptAnAdminsWhichStaysWithAnAdmin() {
 		callerIs("co-admin");
-		WealthUserEntity admin = new WealthUserEntity();
+		WealthUserCredentialEntity admin = new WealthUserCredentialEntity();
 		admin.setId("admin-id");
 		admin.setEmail("boss@b.co");
 		admin.setRole("admin");
-		WealthUserEntity plain = new WealthUserEntity();
+		WealthUserCredentialEntity plain = new WealthUserCredentialEntity();
 		plain.setId("plain-id");
 		plain.setEmail("a@b.co");
 		plain.setRole("user");
-		when(dao.findAll()).thenReturn(java.util.List.of(admin, plain));
+		when(dao.findCredentialByEmail(any())).thenAnswer(call -> "boss@b.co".equals(call.<com.wealth.bss.common.model.dto.PaginationDto>getArgument(0).getSearchText()) ? admin : plain);
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(contextService).requireAdmin();
 		WealthUserEntity updated = new WealthUserEntity();
 		updated.setId("plain-id");

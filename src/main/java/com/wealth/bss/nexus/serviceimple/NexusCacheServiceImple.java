@@ -91,7 +91,7 @@ public class NexusCacheServiceImple implements IfNexusCacheService {
 		if (useRedis()) {
 			try {
 				Long n = redis.opsForValue().increment(key);
-				if (n != null && n == 1L) {
+				if (n != null && (n == 1L || Long.valueOf(-1L).equals(redis.getExpire(key)))) {
 					redis.expire(key, window);
 				}
 				recovered();
