@@ -352,6 +352,21 @@ class UpstoxServiceImpleTest {
 	}
 
 	@Test
+	void aPressedFetchSignsInFirstWithTheSavedDetailsEvenAfterARefusalAndLeavesAFailureInTheNote() {
+		totpStatus = 400;
+		service(NOW).save(auto("mykey123", "123456", SECRET));
+		assertEquals(1, totpCalls.get());
+		UpstoxStatusDto failed = service(NOW).fetch();
+		assertEquals(2, totpCalls.get(), "tried again because the user pressed it");
+		assertEquals("failed", failed.getStatus());
+		assertTrue(failed.getFetchNote().startsWith("Failed: Upstox refused the automatic sign-in"));
+		totpStatus = 200;
+		UpstoxStatusDto worked = service(NOW).fetch();
+		assertTrue(worked.isSignedIn());
+		assertEquals(3, totpCalls.get());
+	}
+
+	@Test
 	void aWrongShapePinOrSecretIsRefusedBeforeAnythingIsSaved() {
 		assertEquals(BaseError.PROVIDER_INVALID, code(() -> service(NOW).save(auto("mykey123", "12ab", SECRET))));
 		assertEquals(BaseError.PROVIDER_INVALID, code(() -> service(NOW).save(auto("mykey123", "123456", "not base32 !!"))));

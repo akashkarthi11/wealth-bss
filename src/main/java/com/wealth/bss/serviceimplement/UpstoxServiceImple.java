@@ -215,7 +215,17 @@ public class UpstoxServiceImple implements IfUpstoxService {
 	public UpstoxStatusDto fetch() {
 		String methodName = "fetch";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
-		fetchFor(currentUser(), WealthServiceConstants.ACTOR_OWNER);
+		String userId = currentUser();
+		Map<String, String> values = valuesOf(userDao.find(userId, WealthServiceConstants.UPSTOX));
+		WealthConnectionEntity provider = providerRow();
+		// A press by the user: with the automatic sign-in saved and no sign-in for today, it signs in first (even after a refusal); a failure is left in the note for the screen.
+		if (!signedIn(values) && autoReady(values) && usable(provider)) {
+			values.remove(KEY_AUTO_OFF);
+			if (!autoSignIn(userId, provider, values)) {
+				return status();
+			}
+		}
+		fetchFor(userId, WealthServiceConstants.ACTOR_OWNER);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return status();
 	}
