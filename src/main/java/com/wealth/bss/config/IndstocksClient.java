@@ -10,6 +10,9 @@ import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
@@ -22,6 +25,7 @@ public class IndstocksClient {
 	private static final KarthiLogger LOGGER = new KarthiLogger(IndstocksClient.class);
 	private static final String PROVIDER = "indstocks";
 	private static final int SECONDS = 15;
+	private static final ObjectMapper JSON = new ObjectMapper();
 
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NEVER).build();
 	private final IfApiUsageService usage;
@@ -65,6 +69,69 @@ public class IndstocksClient {
 			if (usage != null) {
 				usage.recordExternal(PROVIDER, "holdings-check", worked, (System.nanoTime() - started) / 1_000_000L);
 			}
+		}
+	}
+
+	// The automatic sign-in: the Client ID, the MPIN and the 6-digit code made from the saved TOTP secret. INDstocks answers with the token in "token" (good until 7 in the morning, IST, the next day) and cancels the previous one.
+	// A 4xx is a refusal (UpstoxClient.Failure with refused), a network failure or a server error is not. Nothing secret is logged.
+	public String generateToken(String baseUrl, String clientId, String mpin, String totpSecret, long nowMillis) {
+		String root = baseUrl == null ? "" : baseUrl.trim();
+		while (root.endsWith("/")) {
+			root = root.substring(0, root.length() - 1);
+		}
+		if (WealthServiceConstants.INDSTOCKS_API_HOST.equals(root)) {
+			root = WealthServiceConstants.INDSTOCKS_TOKEN_HOST;
+		}
+		if (!(root.startsWith("https://") || root.startsWith("http://127.0.0.1") || root.startsWith("http://localhost"))) {
+			throw new IllegalStateException("The INDstocks address is not usable");
+		}
+		ObjectNode body = JSON.createObjectNode();
+		body.put("mpin", mpin);
+		body.put("totp", UpstoxClient.totpCode(totpSecret, nowMillis));
+		HttpRequest request = HttpRequest.newBuilder(URI.create(root + WealthServiceConstants.INDSTOCKS_TOKEN_PATH)).timeout(Duration.ofSeconds(SECONDS)).header("Content-Type", "application/json")
+				.header("Accept", "application/json").header("x-api-key", clientId).POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			int status = response.statusCode();
+			if (status >= 400 && status < 500 && status != 429) {
+				logRefusal(status, response.body());
+				throw new UpstoxClient.Failure("INDstocks refused the sign-in (HTTP " + status + ")", true);
+			}
+			if (status < 200 || status >= 300) {
+				throw new UpstoxClient.Failure("INDstocks answered HTTP " + status, false);
+			}
+			JsonNode answer = JSON.readTree(response.body());
+			String token = answer.path("token").asText("");
+			if (token.isBlank()) {
+				token = answer.path("data").path("token").asText("");
+			}
+			if (token.isBlank()) {
+				throw new UpstoxClient.Failure("INDstocks did not return a token", false);
+			}
+			worked = true;
+			return token;
+		} catch (IOException e) {
+			throw new UpstoxClient.Failure("INDstocks could not be reached", false);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new UpstoxClient.Failure("The INDstocks call was interrupted", false);
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, "token", worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
+	}
+
+	// Only INDstocks's own error text, never the request.
+	private static void logRefusal(int status, String body) {
+		try {
+			JsonNode answer = JSON.readTree(body);
+			String text = answer.path("code").asText("") + " " + answer.path("message").asText(answer.path("error").asText(""));
+			LOGGER.warn("INDstocks token call answered HTTP " + status + ": " + (text.length() > 160 ? text.substring(0, 160) : text.trim()));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("INDstocks token call answered HTTP " + status);
 		}
 	}
 }

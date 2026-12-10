@@ -509,6 +509,11 @@ public final class WealthServiceConstants {
 	public static final String INDSTOCKS_BASE = "/wealth-service/api/v1/indstocks";
 	public static final String INDSTOCKS_PROBE_PATH = "/portfolio/holdings";
 	public static final int INDSTOCKS_TOKEN_MAX = 500;
+	public static final String INDSTOCKS_TOKEN_PATH = "/generate/token";
+	public static final String INDSTOCKS_TOKEN_HOST = "https://api.indmoney.com";
+	public static final String INDSTOCKS_API_HOST = "https://api.indstocks.com";
+	public static final long INDSTOCKS_AUTO_RETRY_MILLIS = 30 * 60_000L;
+	public static final int INDSTOCKS_TOKEN_END_HOUR = 7;
 
 	// Rewards: the signed-in user's credited and expected cashback, read in India time.
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";

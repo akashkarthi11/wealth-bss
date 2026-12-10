@@ -57,6 +57,7 @@ import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfThirdPartyService;
+import com.wealth.bss.serviceinterface.IfIndstocksService;
 import com.wealth.bss.serviceinterface.IfUpstoxService;
 import com.wealth.bss.serviceinterface.IfStockListService;
 import com.wealth.bss.serviceinterface.IfZerodhaService;
@@ -98,6 +99,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private final JobSettings jobs;
 	private final IfZerodhaService zerodha;
 	private final IfUpstoxService upstox;
+	private final IfIndstocksService indstocks;
 	private final IfStockListService stockList;
 	// Per user, the holdings last seen by the timed fetch (for the holiday guard). In memory: a restart starts the count again.
 	private final Map<String, Run> runs = new ConcurrentHashMap<>();
@@ -143,8 +145,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	public BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
 			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, YahooClient yahoo, IfThirdPartyService thirdPartyService,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
-			IfZerodhaService zerodha, IfUpstoxService upstox, IfStockListService stockList, JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, yahoo, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao, zerodha, upstox, stockList, jobs,
+			IfZerodhaService zerodha, IfUpstoxService upstox, IfIndstocksService indstocks, IfStockListService stockList, JobSettings jobs, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(requestContextService, connectionDao, accountDao, investmentDao, cipher, angelOne, yahoo, thirdPartyService, nexusCache, usage, nexusReadService, balanceDao, userDao, zerodha, upstox, indstocks, stockList, jobs,
 				Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), WealthServiceConstants.BROKER_HISTORY_PAUSE_MILLIS, WealthServiceConstants.BROKER_HISTORY_RETRY_PAUSES_MILLIS,
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "angel-one-history");
@@ -156,10 +158,11 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	BrokerSyncServiceImple(IfRequestContextService requestContextService, IfWealthConnectionDao connectionDao, IfWealthAccountDao accountDao,
 			IfWealthInvestmentDao investmentDao, SettingsCipher cipher, AngelOneClient angelOne, YahooClient yahoo, IfThirdPartyService thirdPartyService,
 			IfNexusCacheService nexusCache, IfApiUsageService usage, IfNexusReadService nexusReadService, IfWealthAccountBalanceDao balanceDao, IfWealthUserConnectionDao userDao,
-			IfZerodhaService zerodha, IfUpstoxService upstox, IfStockListService stockList, JobSettings jobs, Clock clock, long historyPauseMillis, long[] historyRetryPausesMillis, Executor historyWorker, String serviceKey) {
+			IfZerodhaService zerodha, IfUpstoxService upstox, IfIndstocksService indstocks, IfStockListService stockList, JobSettings jobs, Clock clock, long historyPauseMillis, long[] historyRetryPausesMillis, Executor historyWorker, String serviceKey) {
 		this.jobs = jobs;
 		this.zerodha = zerodha;
 		this.upstox = upstox;
+		this.indstocks = indstocks;
 		this.stockList = stockList;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.historyWorker = historyWorker;
@@ -296,6 +299,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		tasks.addAll(zerodha.dueTasks(jobs.current().defaultMinutes()));
 		tasks.addAll(upstox.dueTasks(jobs.current().defaultMinutes()));
+		tasks.addAll(indstocks.dueTasks());
 		tasks.addAll(stockList.dueTasks());
 		return tasks;
 	}

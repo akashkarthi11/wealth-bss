@@ -96,7 +96,7 @@ class IndstocksServiceImpleTest {
 		IndstocksStatusDto saved = service.save(token("  Bearer abc.def-123456  "));
 		assertTrue(saved.isTokenSet());
 		WealthUserConnectionEntity row = store.get(USER + "|indstocks");
-		assertEquals("abc.def-123456", cipher.decrypt(row.getCredentialEnc()), "trimmed and without a pasted Bearer prefix");
+		assertTrue(cipher.decrypt(row.getCredentialEnc()).contains("\"token\":\"abc.def-123456\""), "trimmed and without a pasted Bearer prefix");
 		assertFalse(row.getCredentialEnc().contains("abc.def"), "stored encrypted");
 		assertEquals("3456", row.getKeyHint());
 
@@ -152,5 +152,77 @@ class IndstocksServiceImpleTest {
 		assertTrue(service.remove());
 		assertNull(store.get(USER + "|indstocks"));
 		assertFalse(service.status().isTokenSet());
+	}
+
+	private static final String SECRET = "JBSWY3DPEHPK3PXP";
+
+	private IndstocksSaveRequestDto auto() {
+		IndstocksSaveRequestDto request = new IndstocksSaveRequestDto();
+		request.setClientId("client-1234");
+		request.setMpin("123456");
+		request.setTotpSecret("jbsw y3dp-ehpk 3pxp");
+		return request;
+	}
+
+	private void clockAt(String istTime) {
+		service = new IndstocksServiceImple(connections, users, cipher, client, java.time.Clock.fixed(java.time.ZonedDateTime.parse(istTime + "+05:30[Asia/Kolkata]").toInstant(), java.time.ZoneId.of("Asia/Kolkata")));
+	}
+
+	@Test
+	void savingTheThreeDetailsSignsInAtOnceAndKeepsThemEncrypted() {
+		clockAt("2026-12-10T10:00:00");
+		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn("made-token");
+		IndstocksStatusDto saved = service.save(auto());
+		assertTrue(saved.isAutoSignIn());
+		assertTrue(saved.isTokenSet());
+		assertEquals("ok", saved.getStatus());
+		verify(client).generateToken(any(), org.mockito.ArgumentMatchers.eq("client-1234"), org.mockito.ArgumentMatchers.eq("123456"), org.mockito.ArgumentMatchers.eq(SECRET), org.mockito.ArgumentMatchers.anyLong());
+		String stored = store.get(USER + "|indstocks").getCredentialEnc();
+		assertFalse(stored.contains("123456") || stored.contains(SECRET) || stored.contains("made-token"));
+	}
+
+	@Test
+	void aRefusedSignInStopsTheTriesUntilTheDetailsAreSavedAgain() {
+		clockAt("2026-12-10T10:00:00");
+		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks refused the sign-in (HTTP 401)", true));
+		assertEquals("failed", service.save(auto()).getStatus());
+		when(users.findByProvider("indstocks")).thenReturn(List.of(store.get(USER + "|indstocks")));
+		assertTrue(service.dueTasks().isEmpty(), "no tries after a refusal");
+		org.mockito.Mockito.doReturn("made-token").when(client).generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong());
+		service.save(newClientId());
+		assertEquals("ok", service.status().getStatus());
+	}
+
+	@Test
+	void aDueTaskSignsInOnlyWhenTheTokenIsFromBeforeTheLast7AmAndNotWithin30MinutesOfATry() {
+		clockAt("2026-12-10T10:00:00");
+		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn("made-token");
+		service.save(auto());
+		when(users.findByProvider("indstocks")).thenAnswer(i -> List.of(store.get(USER + "|indstocks")));
+		assertTrue(service.dueTasks().isEmpty(), "a token made today is still good");
+		clockAt("2026-12-11T09:20:00");
+		List<java.util.function.BooleanSupplier> tasks = service.dueTasks();
+		assertEquals(1, tasks.size());
+		assertTrue(tasks.get(0).getAsBoolean());
+		assertTrue(service.dueTasks().isEmpty(), "signed in again");
+	}
+
+	private IndstocksSaveRequestDto newClientId() {
+		IndstocksSaveRequestDto request = auto();
+		request.setClientId("client-5678");
+		return request;
+	}
+
+	@Test
+	void aSavedTokenFromBeforeStillWorksAsTheBareToken() {
+		WealthUserConnectionEntity old = new WealthUserConnectionEntity();
+		old.setUserId(USER);
+		old.setProvider("indstocks");
+		old.setCredentialEnc(cipher.encrypt("plain-token-1"));
+		store.put(USER + "|indstocks", old);
+		when(client.probe("https://api.indstocks.com", "plain-token-1")).thenReturn(200);
+		assertTrue(service.status().isTokenSet());
+		assertFalse(service.status().isAutoSignIn());
+		assertEquals("ok", service.test().getStatus());
 	}
 }
