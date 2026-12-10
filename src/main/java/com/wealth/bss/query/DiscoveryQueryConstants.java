@@ -13,6 +13,7 @@ public final class DiscoveryQueryConstants {
 	// the parameter is the comma-separated symbols of the list just read: a share that left the index is no longer picked
 	public static final String MARK_LEFT_INDEX = "UPDATE WEALTH_DISCOVERY_UNIVERSE SET IN_INDEX = FALSE WHERE IN_INDEX AND NOT (SYMBOL = ANY (STRING_TO_ARRAY(?, ',')))";
 	public static final String FIND_LAST_SCREENED_AT = "SELECT MAX(SCREENED_AT) FROM WEALTH_DISCOVERY_UNIVERSE";
+	public static final String FIND_INDEX_UNIVERSE = "SELECT SYMBOL, NAME, INDUSTRY FROM WEALTH_DISCOVERY_UNIVERSE WHERE IN_INDEX ORDER BY SYMBOL";
 
 	// UPDT_DT is set by each change of where a share stands (this database has no trigger that does it), so it tells how long a share has been in its state; the daily ranking leaves it alone.
 	private static final String STOCK_COLUMNS = "U.SYMBOL, U.NAME, U.INDUSTRY, U.ISIN, U.SCORE, U.STATUS, CAST(U.RUN_ID AS TEXT) AS RUN_ID, U.EXAMINED_AT, U.RESULT, U.UPDT_DT AS CHANGED_AT";

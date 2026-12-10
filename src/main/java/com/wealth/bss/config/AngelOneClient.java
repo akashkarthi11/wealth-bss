@@ -201,6 +201,45 @@ public class AngelOneClient {
 		}
 	}
 
+	// One candle with open, high, low, close and volume; time is Angel One's own text (Indian time).
+	public record Bar(String time, BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close, long volume) {
+	}
+
+	// The candles of one share for an interval (ONE_DAY, FIFTEEN_MINUTE ...), oldest first. Same refusals as dailyCloses; rows that are not four positive prices are left out.
+	public List<Bar> bars(String baseUrl, Credentials credentials, String token, String exchange, String symbolToken, String interval, String from, String to) {
+		try {
+			String body = mapper.writeValueAsString(Map.of("exchange", exchange, "symboltoken", symbolToken, "interval", interval, "fromdate", from, "todate", to));
+			JsonNode answer = send("candles", request(baseUrl + CANDLES, credentials).header("Authorization", "Bearer " + token).POST(HttpRequest.BodyPublishers.ofString(body)).build());
+			JsonNode rows = answer.path("data");
+			List<Bar> result = new ArrayList<>();
+			if (!rows.isArray()) {
+				return result;
+			}
+			for (JsonNode row : rows) {
+				if (!row.isArray() || row.size() < 6) {
+					continue;
+				}
+				try {
+					BigDecimal open = new BigDecimal(row.get(1).asText("").trim());
+					BigDecimal high = new BigDecimal(row.get(2).asText("").trim());
+					BigDecimal low = new BigDecimal(row.get(3).asText("").trim());
+					BigDecimal close = new BigDecimal(row.get(4).asText("").trim());
+					if (open.signum() > 0 && high.signum() > 0 && low.signum() > 0 && close.signum() > 0) {
+						result.add(new Bar(row.get(0).asText(""), open, high, low, close, row.get(5).asLong(0)));
+					}
+				} catch (RuntimeException e) {
+					// not numbers: leave the row out
+				}
+			}
+			return result;
+		} catch (IOException e) {
+			throw new IllegalStateException("Angel One could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Angel One call was interrupted");
+		}
+	}
+
 	// The Angel One token of a share, from Angel One's search (the exchange and the share's symbol): the cash-segment line (RELIANCE-EQ) first, else the line named exactly like the symbol. null when
 	// Angel One lists none. It is for a share that is not in the signed-in login's own holdings, which give their tokens directly.
 	public String shareToken(String baseUrl, Credentials credentials, String accessToken, String exchange, String symbol) {

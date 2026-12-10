@@ -1,0 +1,334 @@
+package com.wealth.bss.serviceimplement;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
+import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
+import com.wealth.bss.common.model.dao.IfWealthStockListDao;
+import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity;
+import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.config.AngelOneClient;
+import com.wealth.bss.config.AngelOneClient.Bar;
+import com.wealth.bss.config.AngelOneClient.Credentials;
+import com.wealth.bss.config.SettingsCipher;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.serviceinterface.IfOrderBlockJobService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.invest.OrderBlockBarDto;
+import com.wealth.common.model.dto.invest.OrderBlockResultDto;
+import com.wealth.common.model.dto.invest.OrderBlockZoneDto;
+import com.wealth.common.model.dto.invest.StockDto;
+
+@Service
+public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(OrderBlockJobServiceImple.class);
+	private static final String DAILY = "ONE_DAY";
+	private static final String INTRADAY = "FIFTEEN_MINUTE";
+	private static final DateTimeFormatter ASK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+	// Scans run from 09:30 to 16:15 India time on weekdays (the market is open to 15:30; the last scan sees the closing candles).
+	static final int FIRST_MINUTE = 9 * 60 + 30;
+	static final int LAST_MINUTE = 16 * 60 + 15;
+	static final int SLOT_MINUTES = 15;
+	private static final int SLOT_LOCK_MINUTES = 14;
+	private static final int FIRST_LOCK_HOURS = 20;
+	private static final int DAILY_DAYS = 200;
+	private static final int INTRADAY_DAYS = 10;
+	// After this many shares in a row that Angel One refuses, the scan stops: a throttled Angel One stays shut for a while and more calls only prolong it.
+	private static final int STOP_AFTER_FAILURES = 3;
+	// The score: up to 40 for the two directions agreeing, up to 20 for the block's state, up to 40 for how close the price is to it (none beyond FAR_PCT).
+	static final int AGREE_BOTH = 40;
+	static final int AGREE_ONE = 20;
+	static final int STATE_FRESH = 20;
+	static final int STATE_MITIGATED = 10;
+	static final int NEAR_POINTS = 40;
+	static final double FAR_PCT = 4.0;
+
+	private final IfWealthConnectionDao connectionDao;
+	private final SettingsCipher cipher;
+	private final AngelOneClient angelOne;
+	private final IfWealthDiscoveryDao discoveryDao;
+	private final IfWealthStockListDao stockListDao;
+	private final IfWealthOrderBlockDao scanDao;
+	private final IfNexusCacheService nexusCache;
+	private final String serviceKey;
+	private final Clock clock;
+	private final Executor worker;
+	private final AtomicBoolean running = new AtomicBoolean(false);
+	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
+	private final Map<String, String> tokens = new ConcurrentHashMap<>();
+	private final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
+
+	private record DailyKept(LocalDate day, List<Bar> bars) {
+	}
+
+	@Autowired
+	public OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
+			IfWealthOrderBlockDao scanDao, IfNexusCacheService nexusCache, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(connectionDao, cipher, angelOne, discoveryDao, stockListDao, scanDao, nexusCache, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+				Executors.newSingleThreadExecutor(runnable -> {
+					Thread thread = new Thread(runnable, "order-block-scan");
+					thread.setDaemon(true);
+					return thread;
+				}));
+	}
+
+	OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
+			IfWealthOrderBlockDao scanDao, IfNexusCacheService nexusCache, String serviceKey, Clock clock, Executor worker) {
+		this.connectionDao = connectionDao;
+		this.cipher = cipher;
+		this.angelOne = angelOne;
+		this.discoveryDao = discoveryDao;
+		this.stockListDao = stockListDao;
+		this.scanDao = scanDao;
+		this.nexusCache = nexusCache;
+		this.serviceKey = serviceKey == null ? "" : serviceKey;
+		this.clock = clock;
+		this.worker = worker;
+	}
+
+	@Override
+	public int runDue(String presentedKey) {
+		if (serviceKey.isEmpty() || presentedKey == null
+				|| !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
+			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
+		}
+		ZonedDateTime time = ZonedDateTime.now(clock);
+		int minute = time.getHour() * 60 + time.getMinute();
+		boolean weekday = time.getDayOfWeek() != DayOfWeek.SATURDAY && time.getDayOfWeek() != DayOfWeek.SUNDAY;
+		// One scan per 15-minute slot: the lock of the slot is taken once, so a restart or a second instance does not scan it again.
+		if (weekday && minute >= FIRST_MINUTE && minute <= LAST_MINUTE
+				&& nexusCache.tryLock(WealthServiceConstants.ORDER_BLOCK_LOCK_PREFIX + time.toLocalDate() + "-" + minute / SLOT_MINUTES, Duration.ofMinutes(SLOT_LOCK_MINUTES))) {
+			worker.execute(this::runOnce);
+			return 1;
+		}
+		// Nothing stored yet (first start, a weekend): one scan of the last session so the page is not empty.
+		if (scanDao.count() == 0 && nexusCache.tryLock(WealthServiceConstants.ORDER_BLOCK_LOCK_PREFIX + time.toLocalDate() + "-first", Duration.ofHours(FIRST_LOCK_HOURS))) {
+			worker.execute(this::runOnce);
+			return 1;
+		}
+		return 0;
+	}
+
+	void runOnce() {
+		if (!running.compareAndSet(false, true)) {
+			LOGGER.info("Order block scan skipped, the previous one is still running");
+			return;
+		}
+		try {
+			scanAll();
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block scan stopped (" + e.getClass().getSimpleName() + ")");
+		} finally {
+			running.set(false);
+		}
+	}
+
+	// One sign-in with the Angel One login saved in Settings > Connections, then for each share of the list: its daily candles (once a day) and its 15-minute candles. Each share is on its own.
+	private void scanAll() {
+		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())).findFirst().orElse(null);
+		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank() || row.getCredentialEnc() == null) {
+			LOGGER.warn("Order block scan not started: Angel One is not set up");
+			return;
+		}
+		Credentials login = angelOne.credentials(cipher.decrypt(row.getCredentialEnc()), angelOne.readExtra(cipher.decrypt(row.getCredentialExtraEnc())));
+		if (!login.complete()) {
+			LOGGER.warn("Order block scan not started: the Angel One login is incomplete");
+			return;
+		}
+		String baseUrl = row.getBaseUrl();
+		String token;
+		try {
+			OrderBlockServiceImple.pace();
+			token = angelOne.login(baseUrl, login);
+		} catch (IllegalStateException e) {
+			LOGGER.warn("Order block scan not started: " + e.getMessage());
+			return;
+		}
+		List<WealthDiscoveryStockEntity> universe = discoveryDao.findIndexUniverse();
+		ZonedDateTime now = ZonedDateTime.now(clock);
+		int stored = 0;
+		int failed = 0;
+		int skipped = 0;
+		int inARow = 0;
+		for (WealthDiscoveryStockEntity stock : universe) {
+			try {
+				String symbolToken = tokenOf(baseUrl, login, token, stock.getSymbol());
+				if (symbolToken == null) {
+					skipped++;
+					continue;
+				}
+				List<Bar> days = dailyBars(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
+				OrderBlockServiceImple.pace();
+				List<Bar> quarters = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, INTRADAY, now.minusDays(INTRADAY_DAYS).withHour(9).withMinute(15).format(ASK),
+						now.format(ASK));
+				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, days),
+						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters));
+				inARow = 0;
+				if (scan == null) {
+					skipped++;
+					continue;
+				}
+				scan.setActor(WealthServiceConstants.ACTOR_CRON);
+				scanDao.upsert(scan);
+				stored++;
+			} catch (IllegalStateException e) {
+				failed++;
+				inARow++;
+				if (inARow >= STOP_AFTER_FAILURES) {
+					LOGGER.warn("Order block scan stopped after " + inARow + " refusals in a row: " + e.getMessage());
+					break;
+				}
+			}
+		}
+		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
+	}
+
+	// The token of a NSE share from the stock list (Angel One's instrument master); Angel One's own search when the list has none.
+	private String tokenOf(String baseUrl, Credentials login, String accessToken, String symbol) {
+		String kept = tokens.get(symbol);
+		if (kept != null) {
+			return kept;
+		}
+		for (StockDto stock : stockListDao.search(WealthServiceConstants.EXCHANGE_NSE, symbol + "%", "% " + symbol + "%", symbol, 5)) {
+			String listed = stock.getSymbol() == null ? "" : stock.getSymbol().toUpperCase();
+			if (stock.getToken() != null && !stock.getToken().isBlank() && (listed.equals(symbol) || listed.equals(symbol + "-EQ"))) {
+				tokens.put(symbol, stock.getToken());
+				return stock.getToken();
+			}
+		}
+		OrderBlockServiceImple.pace();
+		String found = angelOne.shareToken(baseUrl, login, accessToken, WealthServiceConstants.EXCHANGE_NSE, symbol);
+		if (found != null) {
+			tokens.put(symbol, found);
+		}
+		return found;
+	}
+
+	private List<Bar> dailyBars(String baseUrl, Credentials login, String token, String symbol, String symbolToken, ZonedDateTime now) {
+		DailyKept kept = daily.get(symbol);
+		if (kept != null && kept.day().equals(now.toLocalDate())) {
+			return kept.bars();
+		}
+		OrderBlockServiceImple.pace();
+		List<Bar> bars = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, DAILY, now.minusDays(DAILY_DAYS).withHour(9).withMinute(15).format(ASK),
+				now.format(ASK));
+		daily.put(symbol, new DailyKept(now.toLocalDate(), bars));
+		return bars;
+	}
+
+	// The board row of one share from its daily and 15-minute results; null when neither has candles.
+	// Label: both directions the same = that direction; one direction only = that direction; opposite or none = choppy. The nearest block is the closest unspent block of the label's
+	// direction on the near side of the price. Support is the closest bullish block at or under the price, resistance the closest bearish block at or over it. Choppy rows score 0.
+	static WealthOrderBlockScanEntity summarise(String symbol, String name, String industry, OrderBlockResultDto day, OrderBlockResultDto quarter) {
+		List<OrderBlockBarDto> dayBars = day.getBars();
+		List<OrderBlockBarDto> quarterBars = quarter.getBars();
+		if (dayBars.isEmpty() && quarterBars.isEmpty()) {
+			return null;
+		}
+		boolean useQuarter = !quarterBars.isEmpty();
+		double price = useQuarter ? quarter.getLastPrice() : day.getLastPrice();
+		String priceDay = (useQuarter ? quarterBars.get(quarterBars.size() - 1) : dayBars.get(dayBars.size() - 1)).getTime();
+		priceDay = priceDay.length() >= 10 ? priceDay.substring(0, 10) : priceDay;
+		Double previous = null;
+		for (int i = dayBars.size() - 1; i >= 0; i--) {
+			String barDay = dayBars.get(i).getTime();
+			if (barDay.length() >= 10 && barDay.substring(0, 10).compareTo(priceDay) < 0) {
+				previous = dayBars.get(i).getClose();
+				break;
+			}
+		}
+		WealthOrderBlockScanEntity scan = new WealthOrderBlockScanEntity();
+		scan.setSymbol(symbol);
+		scan.setName(name == null ? "" : name);
+		scan.setIndustry(industry == null ? "" : industry);
+		scan.setLastPrice(money(price));
+		scan.setChangePct(previous == null || previous <= 0 ? null : money((price - previous) / previous * 100));
+		String biasDay = day.getBias();
+		String biasQuarter = quarter.getBias();
+		boolean dayHas = !"none".equals(biasDay);
+		boolean quarterHas = !"none".equals(biasQuarter);
+		String label = "choppy";
+		int points = 0;
+		if (dayHas && quarterHas && biasDay.equals(biasQuarter)) {
+			label = biasDay;
+			points = AGREE_BOTH;
+		} else if (dayHas && !quarterHas) {
+			label = biasDay;
+			points = AGREE_ONE;
+		} else if (!dayHas && quarterHas) {
+			label = biasQuarter;
+			points = AGREE_ONE;
+		}
+		scan.setBiasDay(biasDay);
+		scan.setBias15m(biasQuarter);
+		scan.setLabel(label);
+		List<OrderBlockZoneDto> zones = new java.util.ArrayList<>(day.getZones());
+		zones.addAll(quarter.getZones());
+		OrderBlockZoneDto support = null;
+		double supportGap = Double.MAX_VALUE;
+		OrderBlockZoneDto resistance = null;
+		double resistanceGap = Double.MAX_VALUE;
+		for (OrderBlockZoneDto zone : zones) {
+			if ("bullish".equals(zone.getType()) && zone.getLow() <= price && Math.max(0, price - zone.getHigh()) < supportGap) {
+				support = zone;
+				supportGap = Math.max(0, price - zone.getHigh());
+			}
+			if ("bearish".equals(zone.getType()) && zone.getHigh() >= price && Math.max(0, zone.getLow() - price) < resistanceGap) {
+				resistance = zone;
+				resistanceGap = Math.max(0, zone.getLow() - price);
+			}
+		}
+		if (support != null) {
+			scan.setSupportLow(money(support.getLow()));
+			scan.setSupportHigh(money(support.getHigh()));
+		}
+		if (resistance != null) {
+			scan.setResistanceLow(money(resistance.getLow()));
+			scan.setResistanceHigh(money(resistance.getHigh()));
+		}
+		OrderBlockZoneDto nearest = "bullish".equals(label) ? support : "bearish".equals(label) ? resistance : null;
+		if (nearest != null) {
+			double gap = "bullish".equals(label) ? supportGap : resistanceGap;
+			double distance = price > 0 ? gap / price * 100 : 0;
+			scan.setZoneType(nearest.getType());
+			scan.setZoneState(nearest.getState());
+			scan.setZoneLow(money(nearest.getLow()));
+			scan.setZoneHigh(money(nearest.getHigh()));
+			scan.setZoneDistancePct(money(distance));
+			points += "fresh".equals(nearest.getState()) ? STATE_FRESH : STATE_MITIGATED;
+			points += (int) Math.round(Math.max(0, NEAR_POINTS * (1 - distance / FAR_PCT)));
+		}
+		scan.setScore("choppy".equals(label) ? 0 : Math.min(100, points));
+		return scan;
+	}
+
+	private static BigDecimal money(double value) {
+		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
+	}
+}

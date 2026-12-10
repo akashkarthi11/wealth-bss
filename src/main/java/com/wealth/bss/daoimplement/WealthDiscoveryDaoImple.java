@@ -42,6 +42,11 @@ public class WealthDiscoveryDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public List<WealthDiscoveryStockEntity> findIndexUniverse() {
+		return jdbcTemplate.query(DiscoveryQueryConstants.FIND_INDEX_UNIVERSE, new BeanPropertyRowMapper<>(WealthDiscoveryStockEntity.class));
+	}
+
+	@Override
 	public Timestamp findLastScreenedAt() {
 		return jdbcTemplate.queryForObject(DiscoveryQueryConstants.FIND_LAST_SCREENED_AT, Timestamp.class);
 	}

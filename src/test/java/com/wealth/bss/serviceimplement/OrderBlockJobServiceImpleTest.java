@@ -1,0 +1,152 @@
+package com.wealth.bss.serviceimplement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
+import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
+import com.wealth.bss.common.model.dao.IfWealthStockListDao;
+import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.invest.OrderBlockBarDto;
+import com.wealth.common.model.dto.invest.OrderBlockResultDto;
+import com.wealth.common.model.dto.invest.OrderBlockZoneDto;
+
+class OrderBlockJobServiceImpleTest {
+
+	private static OrderBlockBarDto bar(String time, double close) {
+		OrderBlockBarDto bar = new OrderBlockBarDto();
+		bar.setTime(time);
+		bar.setClose(close);
+		return bar;
+	}
+
+	private static OrderBlockZoneDto zone(String type, String state, double low, double high) {
+		OrderBlockZoneDto zone = new OrderBlockZoneDto();
+		zone.setType(type);
+		zone.setState(state);
+		zone.setLow(low);
+		zone.setHigh(high);
+		return zone;
+	}
+
+	private static OrderBlockResultDto result(String interval, String bias, double price, List<OrderBlockBarDto> bars, OrderBlockZoneDto... zones) {
+		OrderBlockResultDto result = new OrderBlockResultDto();
+		result.setInterval(interval);
+		result.setBias(bias);
+		result.setLastPrice(price);
+		result.setBars(bars);
+		result.setZones(new ArrayList<>(List.of(zones)));
+		return result;
+	}
+
+	private static List<OrderBlockBarDto> days() {
+		return new ArrayList<>(List.of(bar("2026-12-09T00:00:00+05:30", 100), bar("2026-12-10T00:00:00+05:30", 105)));
+	}
+
+	private static List<OrderBlockBarDto> quarter() {
+		return new ArrayList<>(List.of(bar("2026-12-10T10:00:00+05:30", 102)));
+	}
+
+	@Test
+	void bothDirectionsAgreeingWithAFreshBlockNearThePriceScoresHigh() {
+		OrderBlockResultDto day = result("ONE_DAY", "bullish", 105, days(), zone("bullish", "fresh", 99, 101));
+		OrderBlockResultDto quarter = result("FIFTEEN_MINUTE", "bullish", 102, quarter());
+		WealthOrderBlockScanEntity scan = OrderBlockJobServiceImple.summarise("RELIANCE", "Reliance", "Energy", day, quarter);
+		assertEquals("bullish", scan.getLabel());
+		// 40 for agreeing + 20 fresh + 30 for being 0.98% above the block (40 x (1 - 0.98 / 4))
+		assertEquals(90, scan.getScore());
+		assertEquals(new BigDecimal("99.00"), scan.getZoneLow());
+		assertEquals(new BigDecimal("0.98"), scan.getZoneDistancePct());
+		assertEquals(new BigDecimal("99.00"), scan.getSupportLow());
+		assertEquals(new BigDecimal("102.00"), scan.getLastPrice());
+		assertEquals(new BigDecimal("2.00"), scan.getChangePct());
+	}
+
+	@Test
+	void oppositeDirectionsAreChoppyAndScoreNothing() {
+		OrderBlockResultDto day = result("ONE_DAY", "bullish", 105, days(), zone("bullish", "fresh", 99, 101), zone("bearish", "fresh", 108, 110));
+		OrderBlockResultDto quarter = result("FIFTEEN_MINUTE", "bearish", 102, quarter());
+		WealthOrderBlockScanEntity scan = OrderBlockJobServiceImple.summarise("X", "X", "", day, quarter);
+		assertEquals("choppy", scan.getLabel());
+		assertEquals(0, scan.getScore());
+		assertNull(scan.getZoneType());
+		assertNotNull(scan.getSupportLow());
+		assertEquals(new BigDecimal("108.00"), scan.getResistanceLow());
+	}
+
+	@Test
+	void oneDirectionOnlyCountsLessAndATouchedBlockCountsLessThanAFreshOne() {
+		OrderBlockResultDto day = result("ONE_DAY", "bearish", 105, days(), zone("bearish", "mitigated", 103, 104));
+		OrderBlockResultDto quarter = result("FIFTEEN_MINUTE", "none", 102, quarter());
+		WealthOrderBlockScanEntity scan = OrderBlockJobServiceImple.summarise("X", "X", "", day, quarter);
+		assertEquals("bearish", scan.getLabel());
+		// 20 for one direction + 10 touched + 30 for being 0.98% under the block
+		assertEquals(60, scan.getScore());
+		assertEquals("mitigated", scan.getZoneState());
+	}
+
+	@Test
+	void aShareWithNoCandlesGivesNoRow() {
+		assertNull(OrderBlockJobServiceImple.summarise("X", "X", "", result("ONE_DAY", "none", 0, new ArrayList<>()), result("FIFTEEN_MINUTE", "none", 0, new ArrayList<>())));
+	}
+
+	private static OrderBlockJobServiceImple job(String at, long stored, boolean lockFree, IfWealthConnectionDao connections) {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.count()).thenReturn(stored);
+		IfNexusCacheService cache = mock(IfNexusCacheService.class);
+		when(cache.tryLock(any(), any(Duration.class))).thenReturn(lockFree);
+		Clock clock = Clock.fixed(Instant.parse(at), ZoneId.of("Asia/Kolkata"));
+		return new OrderBlockJobServiceImple(connections, null, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans, cache, "key", clock, Runnable::run);
+	}
+
+	@Test
+	void aWrongKeyIsRefused() {
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		OrderBlockJobServiceImple job = job("2026-12-10T04:30:00Z", 5, true, connections);
+		assertEquals(BaseError.SERVICE_KEY_REJECTED, assertThrows(KarthiException.class, () -> job.runDue("wrong")).getMessage());
+		assertThrows(KarthiException.class, () -> job.runDue(null));
+	}
+
+	@Test
+	void aWeekdayInMarketHoursStartsAScanOncePerSlot() {
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		// 2026-12-10 is a Thursday; 04:30Z is 10:00 India time
+		assertEquals(1, job("2026-12-10T04:30:00Z", 5, true, connections).runDue("key"));
+		verify(connections).findAll();
+		IfWealthConnectionDao taken = mock(IfWealthConnectionDao.class);
+		assertEquals(0, job("2026-12-10T04:30:00Z", 5, false, taken).runDue("key"));
+		verify(taken, never()).findAll();
+	}
+
+	@Test
+	void outsideMarketHoursNothingRunsExceptTheFirstScanWhenNothingIsStored() {
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		// 17:00 India time on a Thursday, and a Saturday at 10:00
+		assertEquals(0, job("2026-12-10T11:30:00Z", 5, true, connections).runDue("key"));
+		assertEquals(0, job("2026-12-12T04:30:00Z", 5, true, connections).runDue("key"));
+		verify(connections, never()).findAll();
+		assertEquals(1, job("2026-12-12T04:30:00Z", 0, true, connections).runDue("key"));
+		verify(connections).findAll();
+	}
+}

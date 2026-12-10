@@ -838,6 +838,12 @@ public final class WealthServiceConstants {
 	public static final String JVM_BASE = "/wealth-service/api/v1/system/jvm";
 	public static final String JVM_STATUS = "/status";
 	public static final String JVM_COMPACT = "/compact";
+	public static final String ORDER_BLOCK_BASE = "/wealth-service/api/v1/investments/order-blocks";
+	public static final String ORDER_BLOCK_SCAN = "/scan";
+	public static final String ORDER_BLOCK_BOARD = "/board";
+	public static final String INTERNAL_ORDER_BLOCK_BASE = "/wealth-service/api/v1/internal/order-blocks";
+	public static final String INTERNAL_ORDER_BLOCK_RUN_DUE = "/run-due";
+	public static final String ORDER_BLOCK_LOCK_PREFIX = "wealth:order-blocks:";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
 	public static final String USAGE_BSS = "bss";
 	public static final String USAGE_BFF = "bff";
@@ -895,6 +901,7 @@ public final class WealthServiceConstants {
 	public static final String MENU_SETTINGS_ENVIRONMENT = "settings-environment";
 	public static final String MENU_SETTINGS_CLAUDE_WORK = "settings-claude-work";
 	public static final String MENU_SETTINGS_JVM = "settings-jvm";
+	public static final String MENU_ORDER_BLOCKS = "order-blocks";
 	public static final String SESSION_VERSION_CLAIM = "sv";
 
 	// Interest: the screen's routes, the nightly job's tick, the references of the income entries and the accrual's schedule.

@@ -13,6 +13,9 @@ public interface IfWealthDiscoveryDao {
 	// Saves the index list with its ranking figures (symbol, name, industry, isin, closePrice, high52w, low52w, score) and marks every other share as no longer in the index. Returns how many were saved.
 	int saveUniverse(List<WealthDiscoveryStockEntity> stocks);
 
+	// The shares in the index list now (symbol, name, industry), by symbol.
+	List<WealthDiscoveryStockEntity> findIndexUniverse();
+
 	// When the list was last ranked; null when never.
 	Timestamp findLastScreenedAt();
 
