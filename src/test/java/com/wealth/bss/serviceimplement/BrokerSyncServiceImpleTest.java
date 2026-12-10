@@ -209,7 +209,7 @@ class BrokerSyncServiceImpleTest {
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
 		var status = service.userSave(login("my-api-key", "A1", "", "", "", true));
 		assertFalse(status.isSaved(), "the login is not complete yet");
-		assertTrue(status.isApiKeySet() && status.isClientCodeSet() && !status.isPinSet() && !status.isTotpSet() && status.isAutoFetch() && status.isProviderOn());
+		assertTrue(status.isApiKeySet() && status.isClientCodeSet() && !status.isPinSet() && !status.isTotpSet() && !status.isAutoFetch() && status.isProviderOn());
 
 		status = service.userSave(login("", "", "1234", "JBSWY3DP", "00:11", true));
 		assertTrue(status.isSaved() && status.isApiKeySet() && status.isMacSet(), "a blank value keeps the saved one");
@@ -269,12 +269,12 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void theTickFetchesEveryUserWhoSwitchedItOnAndNotesTheFailureOnThatUserOnly() {
+	void theTickFetchesEveryUserWithACompleteLoginAndNotesTheFailureOnThatUserOnly() {
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("22222222-2222-2222-2222-222222222222");
 		service.userSave(login("k2", "B2", "1234", "JBSWY3DP", "00:11", true));
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
-		service.userSave(login("k1", "A1", "1234", "JBSWY3DP", "00:11", false));
+		service.userSave(login("k1", "A1", "", "", "", false));
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("33333333-3333-3333-3333-333333333333");
 		service.userSave(login("k3", "C3", "1234", "JBSWY3DP", "00:11", true));
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
@@ -288,7 +288,7 @@ class BrokerSyncServiceImpleTest {
 		String noteOne = cipher.decrypt(store.get("22222222-2222-2222-2222-222222222222|angel-one").getCredentialEnc());
 		String noteTwo = cipher.decrypt(store.get("33333333-3333-3333-3333-333333333333|angel-one").getCredentialEnc());
 		assertTrue((noteOne.contains("holdings") && noteTwo.contains("Failed")) || (noteOne.contains("Failed") && noteTwo.contains("holdings")), "one user's failure does not stop the next");
-		assertFalse(cipher.decrypt(store.get(OWNER + "|angel-one").getCredentialEnc()).contains("fetchNote"), "a user with the daily fetch off is not fetched");
+		assertFalse(cipher.decrypt(store.get(OWNER + "|angel-one").getCredentialEnc()).contains("fetchNote"), "a user whose login is incomplete is not fetched");
 	}
 
 	@Test
@@ -506,9 +506,10 @@ class BrokerSyncServiceImpleTest {
 
 	private void oneUserWithAutoFetch(int intervalMinutes) {
 		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
-		var save = login("k1", "A1", "1234", "JBSWY3DP", "00:11", true);
-		save.setIntervalMinutes(intervalMinutes);
-		service.userSave(save);
+		if (intervalMinutes != 0) {
+			jobs.set(job(true, intervalMinutes, List.of(1, 5, 10, 15, 30, 60), 3, 30));
+		}
+		service.userSave(login("k1", "A1", "1234", "JBSWY3DP", "00:11", true));
 		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
 	}
 
@@ -572,9 +573,7 @@ class BrokerSyncServiceImpleTest {
 		brokerShows("101");
 		assertEquals(1, service.syncDue(SERVICE_KEY));
 
-		var save = login("", "", "", "", "", true);
-		save.setIntervalMinutes(1);
-		service.userSave(save);
+		jobs.set(job(true, 1, List.of(1, 5, 10, 15, 30, 60), 3, 30));
 		assertEquals(1, service.userStatus().getIntervalMinutes());
 		moving.plusMinutes(1);
 		brokerShows("102");
@@ -585,22 +584,15 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void onlyTheListedIntervalsAreAcceptedAndZeroKeepsTheSavedOne() {
+	void anIntervalSentWithTheLoginIsIgnoredBecauseTheAdminsJobSettingDecides() {
 		oneUserWithAutoFetch(15);
 		assertEquals(15, service.userStatus().getIntervalMinutes());
-		for (int bad : new int[] { -5, 2, 7, 61, 120 }) {
-			var save = login("", "", "", "", "", true);
-			save.setIntervalMinutes(bad);
-			assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.userSave(save)), "interval " + bad);
+		for (int sent : new int[] { -5, 1, 7, 61 }) {
+			var save = login("", "", "", "", "", false);
+			save.setIntervalMinutes(sent);
+			assertEquals(15, service.userSave(save).getIntervalMinutes(), "interval " + sent);
 		}
-		assertEquals(15, service.userStatus().getIntervalMinutes(), "a refused value changes nothing");
-		service.userSave(login("", "", "", "", "", true));
-		assertEquals(15, service.userStatus().getIntervalMinutes(), "0 keeps the saved interval");
-		for (int good : new int[] { 1, 5, 10, 15, 30, 60 }) {
-			var save = login("", "", "", "", "", true);
-			save.setIntervalMinutes(good);
-			assertEquals(good, service.userSave(save).getIntervalMinutes());
-		}
+		assertTrue(service.userStatus().isAutoFetch(), "a complete login is fetched whatever the old switch said");
 	}
 
 	@Test
@@ -711,22 +703,15 @@ class BrokerSyncServiceImpleTest {
 	}
 
 	@Test
-	void theDefaultIntervalAndTheIntervalsAUserMayPickComeFromTheAdminSettings() {
+	void theIntervalComesFromTheAdminSettingsAndFollowsAChangeAtOnce() {
 		jobs.set(job(true, 15, List.of(5, 15), 3, 30));
 		oneUserWithAutoFetch(0);
 		var status = service.userStatus();
-		assertEquals(15, status.getIntervalMinutes(), "no interval saved: the admin's default");
+		assertEquals(15, status.getIntervalMinutes(), "the admin's default");
 		assertEquals(List.of(5, 15), status.getIntervalOptions());
 
-		var refused = login("", "", "", "", "", true);
-		refused.setIntervalMinutes(30);
-		assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.userSave(refused)), "30 is not allowed now");
-		var picked = login("", "", "", "", "", true);
-		picked.setIntervalMinutes(5);
-		assertEquals(5, service.userSave(picked).getIntervalMinutes());
-
-		jobs.set(job(true, 15, List.of(10, 15), 3, 30));
-		assertEquals(15, service.userStatus().getIntervalMinutes(), "the saved 5 is no longer allowed: back to the default");
+		jobs.set(job(true, 5, List.of(5, 15), 3, 30));
+		assertEquals(5, service.userStatus().getIntervalMinutes());
 	}
 
 	@Test

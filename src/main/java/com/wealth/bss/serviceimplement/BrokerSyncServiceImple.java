@@ -269,7 +269,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			String baseUrl = provider.getBaseUrl();
 			for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {
 				Map<String, String> values = angelOne.readExtra(cipher.decrypt(row.getCredentialEnc()));
-				if ("true".equals(values.get(KEY_AUTO)) && isDue(row.getUserId(), parseMillis(values.get(KEY_AT)), intervalOf(values), now) && !backingOff(row.getUserId())) {
+				if (angelOne.credentials(values.get(KEY_API), values).complete() && isDue(row.getUserId(), parseMillis(values.get(KEY_AT)), jobs.current().defaultMinutes(), now) && !backingOff(row.getUserId())) {
 					if (handedToKafka(row.getUserId())) {
 						queued[0]++;
 					} else {
@@ -397,15 +397,6 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		return now.toInstant().toEpochMilli() - lastFetchMillis >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS;
 	}
 
-	// The user's saved interval while an admin still allows it, otherwise the admin's default.
-	private int intervalOf(Map<String, String> values) {
-		try {
-			return jobs.intervalOr(Integer.parseInt(values.getOrDefault(KEY_INTERVAL, "")));
-		} catch (NumberFormatException e) {
-			return jobs.current().defaultMinutes();
-		}
-	}
-
 	private static long parseMillis(String value) {
 		try {
 			return filled(value) ? Long.parseLong(value) : 0L;
@@ -511,7 +502,6 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 
 	private static final String KEY_API = "apiKey";
 	private static final String KEY_AUTO = "autoFetch";
-	private static final String KEY_INTERVAL = "intervalMinutes";
 	private static final String KEY_NOTE = "fetchNote";
 	private static final String KEY_AT = "fetchAt";
 
@@ -609,8 +599,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		dto.setTotpSet(filled(values.get("totpSecret")));
 		dto.setMacSet(filled(values.get("macAddress")));
 		dto.setSaved(angelOne.credentials(values.get(KEY_API), values).complete());
-		dto.setAutoFetch("true".equals(values.get(KEY_AUTO)));
-		dto.setIntervalMinutes(intervalOf(values));
+		dto.setAutoFetch(dto.isSaved());
+		dto.setIntervalMinutes(jobs.current().defaultMinutes());
 		dto.setIntervalOptions(jobs.current().minutes());
 		dto.setJobOn(jobs.current().enabled());
 		dto.setStatus(row == null ? null : row.getLastStatus());
@@ -630,9 +620,6 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		if (request == null || providerRow() == null) {
 			throw new KarthiException(request == null ? BaseError.PROVIDER_INVALID : BaseError.PROVIDER_NOT_FOUND);
 		}
-		if (request.getIntervalMinutes() != 0 && !jobs.allowed(request.getIntervalMinutes())) {
-			throw new KarthiException(BaseError.PROVIDER_INVALID);
-		}
 		Map<String, String> values = userValues(userId);
 		Map<String, String> entered = new LinkedHashMap<>();
 		entered.put(KEY_API, request.getApiKey());
@@ -648,10 +635,6 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			if (!value.isEmpty()) {
 				values.put(item.getKey(), value);
 			}
-		}
-		values.put(KEY_AUTO, String.valueOf(request.isAutoFetch()));
-		if (request.getIntervalMinutes() != 0) {
-			values.put(KEY_INTERVAL, String.valueOf(request.getIntervalMinutes()));
 		}
 		writeValues(userId, values);
 		return userStatus();
