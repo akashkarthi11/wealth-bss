@@ -179,6 +179,9 @@ public class UpstoxClient {
 		try {
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 			int status = response.statusCode();
+			if (status >= 400 && status < 500) {
+				logRefusal(name, status, response.body());
+			}
 			if (status == 401 || status == 403) {
 				throw new Failure("Upstox refused the sign-in (HTTP " + status + ")", true);
 			}
@@ -203,6 +206,17 @@ public class UpstoxClient {
 			if (usage != null) {
 				usage.recordExternal(PROVIDER, name, worked, (System.nanoTime() - started) / 1_000_000L);
 			}
+		}
+	}
+
+	// Logs only Upstox's own error code and message, never the request.
+	private static void logRefusal(String name, int status, String body) {
+		try {
+			JsonNode error = JSON.readTree(body).path("errors").path(0);
+			String text = error.path("errorCode").asText("") + " " + error.path("message").asText("");
+			LOGGER.warn("Upstox " + name + " answered HTTP " + status + ": " + (text.length() > 160 ? text.substring(0, 160) : text.trim()));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("Upstox " + name + " answered HTTP " + status);
 		}
 	}
 
