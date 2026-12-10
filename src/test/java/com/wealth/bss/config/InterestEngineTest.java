@@ -18,6 +18,7 @@ import com.wealth.bss.config.InterestEngine.Balance;
 import com.wealth.bss.config.InterestEngine.Credit;
 import com.wealth.bss.config.InterestEngine.Entry;
 import com.wealth.bss.config.InterestEngine.Input;
+import com.wealth.bss.config.InterestEngine.Late;
 import com.wealth.bss.config.InterestEngine.Plan;
 import com.wealth.bss.config.InterestEngine.Rate;
 import com.wealth.bss.config.InterestEngine.Terms;
@@ -238,6 +239,15 @@ class InterestEngineTest {
 		// a move dated on or before the balance day is already inside the saved balance
 		Input before = new Input(InterestEngine.KIND_SAVINGS, List.of(verified(D1, "29825")), List.of(RATE), null, List.of(), D1, false, null, 60, Map.of(D1, new BigDecimal("-5")));
 		assertEquals(new BigDecimal("29825"), InterestEngine.plan(before).rows().get(0).principal());
+	}
+
+	@Test
+	void aMoveDatedOnTheBalanceDayButCreatedAfterItCountsInTheClosingBalance() {
+		Balance base = verified(D1, "1000");
+		Late after = new Late(D1, base.asOf().plusSeconds(60), new BigDecimal("-400"));
+		Late before = new Late(D1, base.asOf().minusSeconds(60), new BigDecimal("-50"));
+		Input in = new Input(InterestEngine.KIND_SAVINGS, List.of(base), List.of(RATE), null, List.of(), D1, false, null, 60, Map.of(), List.of(after, before));
+		assertEquals(new BigDecimal("600"), InterestEngine.plan(in).rows().get(0).principal());
 	}
 
 	@Test

@@ -15,6 +15,7 @@ public class WealthInterestDayEntity extends GenericEntity {
 	private String day;
 	private String accountId;
 	private BigDecimal amount;
+	private String createdAt;
 
 	@Override
 	public String tableName() {

@@ -80,7 +80,15 @@ public final class InterestEngine {
 	}
 
 	// moves: the net move of the account's other transactions by day (income adds, money out subtracts; interest entries left out), so the interest is worked out on the balance as it stands, not the older saved one
-	public record Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays, Map<LocalDate, BigDecimal> moves) {
+	// Same-day moves: transactions with their creation time, so one dated on the saved balance's day but created after it counts toward the closing balance.
+	public record Late(LocalDate day, Instant createdAt, BigDecimal amount) {
+	}
+
+	public record Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays, Map<LocalDate, BigDecimal> moves, List<Late> late) {
+
+		public Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays, Map<LocalDate, BigDecimal> moves) {
+			this(kind, balances, rates, terms, ledger, through, dailyCredit, credit, maxAgeDays, moves, List.of());
+		}
 
 		public Input(String kind, List<Balance> balances, List<Rate> rates, Terms terms, List<Entry> ledger, LocalDate through, boolean dailyCredit, Credit credit, int maxAgeDays) {
 			this(kind, balances, rates, terms, ledger, through, dailyCredit, credit, maxAgeDays, Map.of());
@@ -187,7 +195,7 @@ public final class InterestEngine {
 	}
 
 	// The newest base balance before the end of `day`, no older than maxAgeDays before it. Returns {principal, asOf} or {problem}.
-	private static Object[] savingsPrincipal(List<Balance> balances, LocalDate day, int maxAgeDays, Map<LocalDate, BigDecimal> moves) {
+	private static Object[] savingsPrincipal(List<Balance> balances, LocalDate day, int maxAgeDays, Map<LocalDate, BigDecimal> moves, List<Late> late) {
 		Instant end = startOfIstDay(day).plus(1, ChronoUnit.DAYS);
 		Instant oldest = startOfIstDay(day).minus(maxAgeDays, ChronoUnit.DAYS);
 		Balance base = balances.stream().filter(b -> isBase(b) && b.asOf().isBefore(end)).max(Comparator.comparing(Balance::asOf)).orElse(null);
@@ -197,12 +205,17 @@ public final class InterestEngine {
 		if (base.asOf().isBefore(oldest)) {
 			return new Object[] { null, null, "stale balance", null };
 		}
-		// the closing balance of the day: the saved balance plus what moved after its day, through this day
+		// the closing balance of the day: the saved balance plus what moved after it (later days, and its own day when created after it), through this day
 		LocalDate baseDay = istDay(base.asOf());
 		BigDecimal moved = BigDecimal.ZERO;
 		for (Map.Entry<LocalDate, BigDecimal> e : moves.entrySet()) {
 			if (e.getKey().isAfter(baseDay) && !e.getKey().isAfter(day)) {
 				moved = moved.add(e.getValue());
+			}
+		}
+		for (Late t : late) {
+			if (t.day().equals(baseDay) && t.createdAt().isAfter(base.asOf())) {
+				moved = moved.add(t.amount());
 			}
 		}
 		return new Object[] { base.balance().add(moved), base.asOf(), null, moved };
@@ -363,7 +376,7 @@ public final class InterestEngine {
 				basis = "FD " + in.terms().payout() + (in.terms().compounding() != null ? "/" + in.terms().compounding() : "") + " principal from terms";
 			}
 		} else {
-			Object[] p = savingsPrincipal(in.balances(), day, in.maxAgeDays(), in.moves());
+			Object[] p = savingsPrincipal(in.balances(), day, in.maxAgeDays(), in.moves(), in.late());
 			if (p[2] != null) {
 				return new Computed((String) p[2], null, null, 0, null, null);
 			}

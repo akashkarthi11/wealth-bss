@@ -27,4 +27,17 @@ class InterestQueryConstantsTest {
 	void anOwnPaymentReceivedAddsToTheInterestBalanceAndOneSentTakesFromIt() {
 		assertTrue(InterestQueryConstants.FIND_DAY_MOVES.contains("WHEN 'own_payment' THEN CASE T.CATEGORY WHEN 'Own payment received' THEN T.AMOUNT ELSE -T.AMOUNT END"));
 	}
+
+	@Test
+	void theBalanceMovementsCountOnlyInterestAccruedSinceTheAnchorForAnInterestMonthEntry() {
+		String sql = QueryConstants.FIND_BALANCE_MOVEMENTS_BY_USER;
+		assertTrue(sql.contains("T.EXTERNAL_REF LIKE 'interest-month:%'") && sql.contains("FROM WEALTH_INTEREST_LEDGER L"));
+		assertTrue(sql.contains("L.ACCRUAL_DATE >= CAST(N.AS_OF AT TIME ZONE 'Asia/Kolkata' AS DATE)"));
+	}
+
+	@Test
+	void theTransactionRowsCarryTheCreationTimeAndTheSameRuleAsTheDayMoves() {
+		assertTrue(InterestQueryConstants.FIND_DAY_TXNS.contains("AS CREATED_AT"));
+		assertTrue(InterestQueryConstants.FIND_DAY_TXNS.contains(bankAccountRule()));
+	}
 }

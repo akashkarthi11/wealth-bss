@@ -3,6 +3,7 @@ package com.wealth.bss.serviceimplement;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Month;
 import java.time.format.TextStyle;
@@ -115,10 +116,12 @@ public class InterestAccrualServiceImple implements IfInterestAccrualService {
 		int maxAge = l.getBalanceMaxAgeDays() != null && l.getBalanceMaxAgeDays() > 0 ? l.getBalanceMaxAgeDays() : InterestEngine.STALE_PRINCIPAL_DAYS;
 		// A bank account is worked out on its balance as it stands: the saved one plus the transactions since (interest entries are left out, the engine adds the interest itself).
 		TreeMap<LocalDate, BigDecimal> moves = new TreeMap<>();
+		List<InterestEngine.Late> late = new ArrayList<>();
 		if (!fd) {
 			interestDao.findDayMoves(userId, l.getAccountId(), through.minusDays(InterestEngine.MAX_CATCH_UP_DAYS + 5L).toString()).forEach(m -> moves.put(LocalDate.parse(m.getDay()), m.getAmount()));
+			interestDao.findDayTxns(userId, l.getAccountId(), through.minusDays(InterestEngine.MAX_CATCH_UP_DAYS + 5L).toString()).forEach(m -> late.add(new InterestEngine.Late(LocalDate.parse(m.getDay()), Instant.parse(m.getCreatedAt()), m.getAmount())));
 		}
-		Plan plan = InterestEngine.plan(new Input(kind, balances, rates, terms, ledger, through, dailyCredit, credit != null ? credit : fdCredit, maxAge, moves));
+		Plan plan = InterestEngine.plan(new Input(kind, balances, rates, terms, ledger, through, dailyCredit, credit != null ? credit : fdCredit, maxAge, moves, late));
 		long belowZero = plan.skipped().stream().filter(s -> InterestEngine.BELOW_ZERO.equals(s.reason())).count();
 		if (belowZero > 0) {
 			LOGGER.warn("Interest: " + belowZero + " day(s) skipped for one account because its balance works out below zero (a transaction is missing or wrongly recorded)");

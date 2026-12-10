@@ -81,9 +81,16 @@ public final class InterestQueryConstants {
 	// The net move of a bank account's other transactions by day from a day on (interest entries, duplicates and dismissed ones left out): the balance the interest is worked out on. Each kind
 	// moves the balance exactly as the app's own balance rule for a bank account says (QueryConstants.BALANCE_EFFECT, rules 13): income adds, money out subtracts, an own payment received adds
 	// and one sent subtracts. InterestQueryConstantsTest fails when the two rules drift apart.
-	public static final String FIND_DAY_MOVES = "SELECT TO_CHAR(T.OCCURRED_ON, " + DAY + ") AS DAY, SUM(CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT WHEN 'investment' THEN -T.AMOUNT "
-			+ "WHEN 'liability' THEN -T.AMOUNT WHEN 'own_payment' THEN CASE T.CATEGORY WHEN 'Own payment received' THEN T.AMOUNT ELSE -T.AMOUNT END ELSE 0 END) AS AMOUNT FROM " + TRANSACTIONS + " T WHERE T.USER_ID = CAST(? AS UUID) AND T.ACCOUNT_ID = CAST(? AS UUID) AND T.DUPLICATE_OF IS NULL "
-			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Interest' AND T.OCCURRED_ON >= CAST(? AS DATE) GROUP BY T.OCCURRED_ON ORDER BY T.OCCURRED_ON";
+	private static final String DAY_EFFECT = "CASE T.KIND WHEN 'income' THEN T.AMOUNT WHEN 'expense' THEN -T.AMOUNT WHEN 'investment' THEN -T.AMOUNT "
+			+ "WHEN 'liability' THEN -T.AMOUNT WHEN 'own_payment' THEN CASE T.CATEGORY WHEN 'Own payment received' THEN T.AMOUNT ELSE -T.AMOUNT END ELSE 0 END";
+	private static final String DAY_WHERE = " FROM " + TRANSACTIONS + " T WHERE T.USER_ID = CAST(? AS UUID) AND T.ACCOUNT_ID = CAST(? AS UUID) AND T.DUPLICATE_OF IS NULL "
+			+ "AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' AND T.CATEGORY <> 'Interest' AND T.OCCURRED_ON >= CAST(? AS DATE)";
+
+	public static final String FIND_DAY_MOVES = "SELECT TO_CHAR(T.OCCURRED_ON, " + DAY + ") AS DAY, SUM(" + DAY_EFFECT + ") AS AMOUNT" + DAY_WHERE + " GROUP BY T.OCCURRED_ON ORDER BY T.OCCURRED_ON";
+
+	// One row per transaction with its creation time (UTC), so a move dated on a balance's day but created after the balance counts toward that day's closing balance.
+	public static final String FIND_DAY_TXNS = "SELECT TO_CHAR(T.OCCURRED_ON, " + DAY + ") AS DAY, " + DAY_EFFECT + " AS AMOUNT, TO_CHAR(T.CREATED_AT AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS CREATED_AT"
+			+ DAY_WHERE + " ORDER BY T.OCCURRED_ON, T.CREATED_AT";
 
 	public static final String FIND_USERS_WITH_LINKS = "SELECT DISTINCT CAST(A.USER_ID AS TEXT) FROM " + LINKS + " L JOIN " + ACCOUNTS + " A ON A.ID = L.ACCOUNT_ID WHERE A.STATUS = 'active'";
 

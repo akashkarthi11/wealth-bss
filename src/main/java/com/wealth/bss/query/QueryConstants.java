@@ -103,9 +103,13 @@ public final class QueryConstants {
 			+ " WHERE REJECTED_AT IS NULL AND ENTERED_BY IS DISTINCT FROM 'transactions' GROUP BY ACCOUNT_ID) N ON N.ACCOUNT_ID = T.ACCOUNT_ID "
 			+ "WHERE S.VALUATION = 'balance' AND A.CURRENCY = 'INR' AND (S.CATEGORY <> 'LIABILITY' OR B.AS_OF IS NOT NULL) AND " + BALANCE_COUNTED + " ";
 
+	// An interest-month entry holds the whole month's interest, so only what accrued since the anchor day (from the daily ledger) counts, not the month total.
+	private static final String BALANCE_INTEREST_SINCE_ANCHOR = "COALESCE((SELECT SUM(L.INTEREST_AMOUNT) FROM WEALTH_INTEREST_LEDGER L WHERE L.USER_ID = T.USER_ID AND L.ACCOUNT_ID = T.ACCOUNT_ID "
+			+ "AND (N.AS_OF IS NULL OR L.ACCRUAL_DATE >= " + ANCHOR_DAY + ") AND L.ACCRUAL_DATE < T.OCCURRED_ON AND TO_CHAR(L.ACCRUAL_DATE, 'YYYY-MM') = RIGHT(T.EXTERNAL_REF, 7)), 0)";
+
 	// The net move of each balance account's transactions that are in neither its anchor nor its balance rows (rules 13): what the newest balance does not include yet. From zero when no balance is
 	// saved on a bank account; a card or loan with no balance has no estimate.
-	public static final String FIND_BALANCE_MOVEMENTS_BY_USER = "SELECT T.ACCOUNT_ID, SUM(CASE WHEN " + BALANCE_AFTER_ANCHOR + " AND NOT " + BALANCE_IN_CHAIN + " THEN " + BALANCE_EFFECT
+	public static final String FIND_BALANCE_MOVEMENTS_BY_USER = "SELECT T.ACCOUNT_ID, SUM(CASE WHEN T.EXTERNAL_REF LIKE 'interest-month:%' THEN CASE WHEN S.CATEGORY = 'CASA' THEN " + BALANCE_INTEREST_SINCE_ANCHOR + " ELSE 0 END WHEN " + BALANCE_AFTER_ANCHOR + " AND NOT " + BALANCE_IN_CHAIN + " THEN " + BALANCE_EFFECT
 			+ " ELSE 0 END) AS BALANCE" + BALANCE_FROM + "AND A.USER_ID = CAST(? AS UUID) GROUP BY T.ACCOUNT_ID";
 
 	// Locks the transaction's account for the rest of the database transaction, so two changes to one account write their balance rows one after the other.

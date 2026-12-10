@@ -59,6 +59,9 @@ public interface IfWealthInterestDao {
 	// The net move of the account's other transactions per day from a day (YYYY-MM-DD) on, oldest first (WealthInterestDayEntity.accountId is empty).
 	List<WealthInterestDayEntity> findDayMoves(String userId, String accountId, String fromDay);
 
+	// The same moves one row per transaction, with createdAt (UTC ISO) set; WealthInterestDayEntity.accountId is empty.
+	List<WealthInterestDayEntity> findDayTxns(String userId, String accountId, String fromDay);
+
 	List<String> findUserIdsWithLinks();
 
 	// True when the account is the user's own active savings or current account (a deposit's payout can go there).
