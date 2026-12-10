@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.common.model.dto.invest.BondLookupDto;
+import com.wealth.common.model.dto.invest.BondPartDto;
 import com.wealth.common.model.dto.invest.BondSourceDto;
 import com.wealth.common.model.dto.invest.BondTermsDto;
 
@@ -44,7 +46,8 @@ public final class BondTermsReader {
 
 	public static String summaryQuestion(String query) {
 		return "From this page only, give the terms of the bond or non-convertible debenture \"" + query + "\". Use null for anything the page does not state; do not guess. "
-				+ "couponPercent is the yearly coupon (interest) rate in percent, not the yield. Dates are YYYY-MM-DD.";
+				+ "couponPercent is the yearly coupon (interest) rate in percent, not the yield. Dates are YYYY-MM-DD. "
+				+ "If the principal is repaid in instalments before maturity (amortising), list every instalment in repaymentParts; if it is repaid once at maturity, leave repaymentParts null.";
 	}
 
 	// The shape asked of each page's summary.
@@ -61,6 +64,15 @@ public final class BondTermsReader {
 		FREQUENCIES.forEach(paid.putArray("enum")::add);
 		field(fields, "issueDate", "string", "Issue or allotment date, YYYY-MM-DD");
 		field(fields, "maturityDate", "string", "Maturity or redemption date, YYYY-MM-DD");
+		field(fields, "repayment", "string", "at_maturity when the whole principal is repaid on the maturity date, in_parts when it is repaid in instalments before or at maturity")
+				.putArray("enum").add("at_maturity").add("in_parts");
+		ObjectNode parts = field(fields, "repaymentParts", "array", "Only when the principal is repaid in instalments: every instalment, with its date and its share of the face value in percent "
+				+ "(convert a rupee amount using the face value); null otherwise");
+		ObjectNode part = parts.putObject("items");
+		part.put("type", "object");
+		ObjectNode partFields = part.putObject("properties");
+		field(partFields, "date", "string", "The date of the instalment, YYYY-MM-DD");
+		field(partFields, "percent", "number", "The share of the face value repaid that day, in percent");
 		field(fields, "secured", "boolean", "True when the bond is secured");
 		field(fields, "seniority", "string", "senior or subordinated").putArray("enum").add("senior").add("subordinated");
 		field(fields, "rating", "string", "Credit rating, for example A or AA-");
@@ -98,12 +110,14 @@ public final class BondTermsReader {
 		terms.setPayoutFrequency(frequency(text(said, "payoutFrequency", RATING_MAX)));
 		terms.setIssueDate(day(text(said, "issueDate", RATING_MAX)));
 		terms.setMaturityDate(day(text(said, "maturityDate", RATING_MAX)));
+		terms.setRepayment(oneOf(text(said, "repayment", RATING_MAX), List.of("at_maturity", "in_parts")));
+		terms.setParts(parts(said.path("repaymentParts")));
 		terms.setSecured(said.path("secured").isBoolean() ? said.path("secured").asBoolean() : null);
 		terms.setSeniority(seniority(text(said, "seniority", RATING_MAX)));
 		terms.setRating(text(said, "rating", RATING_MAX));
 		terms.setRatingAgency(text(said, "ratingAgency", AGENCY_MAX));
 		boolean any = terms.getIsin() != null || terms.getIssuer() != null || terms.getFaceValue() != null || terms.getCouponPercent() != null || terms.getPayoutFrequency() != null
-				|| terms.getIssueDate() != null || terms.getMaturityDate() != null || terms.getRating() != null;
+				|| terms.getIssueDate() != null || terms.getMaturityDate() != null || terms.getRating() != null || !terms.getParts().isEmpty();
 		page.setTerms(any ? terms : null);
 		return page;
 	}
@@ -130,6 +144,11 @@ public final class BondTermsReader {
 		agreed.setPayoutFrequency(pick("Interest paid", said, BondTermsDto::getPayoutFrequency, value -> value.replace('_', ' '), one, differ));
 		agreed.setMaturityDate(pick("Maturity date", said, BondTermsDto::getMaturityDate, value -> value, one, differ));
 		agreed.setIssueDate(pick("Issue date", said, BondTermsDto::getIssueDate, value -> value, one, differ));
+		// A list of parts stated by pages: the one most pages give. Its presence means the principal is repaid in parts.
+		List<BondPartDto> parts = pick("Principal repayment parts", said, page -> page.getParts().isEmpty() ? null : page.getParts(), BondTermsReader::partsKey, one, differ);
+		agreed.setParts(parts == null ? new ArrayList<>() : parts);
+		String repayment = pick(null, said, BondTermsDto::getRepayment, value -> value, one, differ);
+		agreed.setRepayment(parts != null ? "in_parts" : repayment);
 		// Names and ratings are written many ways: the commonest wording is kept and no difference is reported.
 		agreed.setIssuer(pick(null, said, BondTermsDto::getIssuer, BondTermsReader::letters, one, differ));
 		agreed.setCouponType(pick(null, said, BondTermsDto::getCouponType, value -> value, one, differ));
@@ -171,6 +190,33 @@ public final class BondTermsReader {
 			disagreements.add(label + ": " + String.join(", ", parts));
 		}
 		return best == null ? null : values.get(best);
+	}
+
+	// The instalments a page states, oldest first: each needs a believable date and a percent above 0 up to 100, else the whole list is dropped (a half-read list would be wrong).
+	static List<BondPartDto> parts(JsonNode node) {
+		List<BondPartDto> parts = new ArrayList<>();
+		if (!node.isArray()) {
+			return parts;
+		}
+		for (JsonNode item : node) {
+			String due = day(text(item, "date", RATING_MAX));
+			BigDecimal percent = number(item, "percent");
+			if (due == null || percent == null || percent.signum() <= 0 || percent.compareTo(HUNDRED) > 0) {
+				return new ArrayList<>();
+			}
+			BondPartDto part = new BondPartDto();
+			part.setDueOn(due);
+			part.setPercent(percent);
+			parts.add(part);
+		}
+		parts.sort(Comparator.comparing(BondPartDto::getDueOn));
+		return parts;
+	}
+
+	private static String partsKey(List<BondPartDto> parts) {
+		List<String> keys = new ArrayList<>();
+		parts.forEach(part -> keys.add(part.getDueOn() + " " + plain(part.getPercent())));
+		return String.join(", ", keys);
 	}
 
 	// The summary as JSON: Exa sends it as text holding JSON; an object is taken as it is. Null when it is neither.

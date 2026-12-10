@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.wealth.bss.common.model.dao.IfWealthBondDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.entity.WealthBondHoldingEntity;
+import com.wealth.bss.common.model.entity.WealthBondPartEntity;
 import com.wealth.bss.common.model.entity.WealthBondPayoutEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.BondSchedule;
@@ -34,6 +36,7 @@ import com.wealth.common.model.dto.invest.BondDto;
 import com.wealth.common.model.dto.invest.BondListDto;
 import com.wealth.common.model.dto.invest.BondLookupDto;
 import com.wealth.common.model.dto.invest.BondLookupRequestDto;
+import com.wealth.common.model.dto.invest.BondPartDto;
 import com.wealth.common.model.dto.invest.BondPayoutDto;
 import com.wealth.common.model.dto.invest.BondSaveRequestDto;
 import com.wealth.common.model.dto.invest.BondTermsDto;
@@ -56,6 +59,9 @@ public class BondsServiceImple implements IfBondsService {
 	private static final BigDecimal HUNDRED = new BigDecimal("100");
 	private static final BigDecimal FACE_MAX = new BigDecimal("1000000000");
 	private static final int RATE_SCALE = 6;
+	private static final int MAX_PARTS = 120;
+	private static final int MAX_PAYOUT_DAY = 31;
+	private static final BigDecimal PARTS_TOLERANCE = new BigDecimal("0.01");
 	private static final int QUERY_MIN = 3;
 	private static final int QUERY_MAX = 80;
 	private static final int PAGES = 6;
@@ -89,6 +95,13 @@ public class BondsServiceImple implements IfBondsService {
 		for (WealthBondPayoutEntity row : wealthBondDao.findPayoutsByUser(userId)) {
 			payouts.computeIfAbsent(row.getAccountId() + "/" + row.getInstrumentId(), key -> new ArrayList<>()).add(toPayout(row));
 		}
+		Map<String, List<BondPartDto>> parts = new HashMap<>();
+		for (WealthBondPartEntity row : wealthBondDao.findPartsByUser(userId)) {
+			BondPartDto part = new BondPartDto();
+			part.setDueOn(row.getDueOn().toString());
+			part.setPercent(row.getPercent().stripTrailingZeros().scale() < 0 ? row.getPercent().setScale(0) : row.getPercent().stripTrailingZeros());
+			parts.computeIfAbsent(row.getInstrumentId(), key -> new ArrayList<>()).add(part);
+		}
 		LocalDate today = LocalDate.now(InterestEngine.IST);
 		BondListDto result = new BondListDto();
 		for (WealthBondHoldingEntity row : wealthBondDao.findBondsByUser(userId)) {
@@ -100,6 +113,9 @@ public class BondsServiceImple implements IfBondsService {
 			bond.setQuantity(row.getQuantity());
 			bond.setBoughtOn(row.getBoughtOn() == null ? null : row.getBoughtOn().toString());
 			bond.setTerms(row.getMaturityDate() == null ? null : toTerms(row));
+			if (bond.getTerms() != null) {
+				bond.getTerms().setParts(parts.getOrDefault(row.getInstrumentId(), new ArrayList<>()));
+			}
 			bond.setPayouts(payouts.getOrDefault(row.getAccountId() + "/" + row.getInstrumentId(), new ArrayList<>()));
 			bond.setSaved(true);
 			setNext(bond, today);
@@ -174,6 +190,7 @@ public class BondsServiceImple implements IfBondsService {
 		} else if (issue != null && maturity != null && !issue.isBefore(maturity)) {
 			problems.add("The issue date must be before the maturity date.");
 		}
+		List<BondSchedule.Part> parts = cleanedParts(request.getTerms(), terms, issue, maturity, problems);
 		if (boughtOn == null) {
 			problems.add("The day you bought it is not a date.");
 		} else if (boughtOn.isAfter(today)) {
@@ -187,7 +204,7 @@ public class BondsServiceImple implements IfBondsService {
 		}
 		BigDecimal rate = terms.getCouponPercent().divide(HUNDRED, RATE_SCALE, RoundingMode.HALF_UP);
 		List<BondSchedule.Payout> calendar = BondSchedule.payouts(new BondSchedule.Terms(terms.getFaceValue(), rate, terms.getCouponType(), terms.getPayoutFrequency(), terms.getDayCount(),
-				issue, maturity, terms.getRepayment()), holding.getQuantity(), boughtOn);
+				issue, maturity, terms.getRepayment(), parts, terms.getPayoutDay()), holding.getQuantity(), boughtOn);
 		if (request.isPreviewOnly()) {
 			result.setName(holding.getName());
 			result.setSymbol(holding.getSymbol());
@@ -224,11 +241,18 @@ public class BondsServiceImple implements IfBondsService {
 		bond.setIssueDate(issue == null ? null : Date.valueOf(issue));
 		bond.setMaturityDate(Date.valueOf(maturity));
 		bond.setRepayment(terms.getRepayment());
+		bond.setPayoutDay(terms.getPayoutDay());
 		bond.setSecured(terms.getSecured());
 		bond.setSeniority(terms.getSeniority());
 		bond.setRating(terms.getRating());
 		bond.setRatingAgency(terms.getRatingAgency());
 		bond.setSourceUrls(terms.getSourceUrls().isEmpty() ? null : String.join("\n", terms.getSourceUrls()));
+		for (BondSchedule.Part part : parts) {
+			WealthBondPartEntity row = new WealthBondPartEntity();
+			row.setDueOn(Date.valueOf(part.dueOn()));
+			row.setPercent(part.percent());
+			bond.getParts().add(row);
+		}
 		List<WealthBondPayoutEntity> rows = new ArrayList<>();
 		for (BondSchedule.Payout payout : calendar) {
 			WealthBondPayoutEntity row = new WealthBondPayoutEntity();
@@ -275,6 +299,11 @@ public class BondsServiceImple implements IfBondsService {
 		if (terms.getPayoutFrequency() == null || !BondTermsReader.FREQUENCIES.contains(terms.getPayoutFrequency())) {
 			problems.add("Choose how often the interest is paid.");
 		}
+		terms.setPayoutDay(given.getPayoutDay());
+		if (given.getPayoutDay() != null && (given.getPayoutDay() < 1 || given.getPayoutDay() > MAX_PAYOUT_DAY || ON_MATURITY.equals(terms.getPayoutFrequency()))) {
+			terms.setPayoutDay(null);
+			problems.add(ON_MATURITY.equals(terms.getPayoutFrequency()) ? "A payout day goes with interest paid every month or longer, not at maturity." : "The payout day is a day of the month, 1 to 31.");
+		}
 		terms.setDayCount(trimmed(given.getDayCount()) == null ? BondSchedule.ACTUAL_ACTUAL : trimmed(given.getDayCount()));
 		if (!DAY_COUNTS.contains(terms.getDayCount())) {
 			problems.add("The day count must be actual_actual or actual_365.");
@@ -308,6 +337,49 @@ public class BondsServiceImple implements IfBondsService {
 		return terms;
 	}
 
+	// The parts of the principal, oldest first, when the bond repays in parts; empty otherwise. Each day must fall after the issue date (when known) and not after maturity, each
+	// percent be above 0 and at most 100, and together they must make 100.
+	private static List<BondSchedule.Part> cleanedParts(BondTermsDto given, BondTermsDto terms, LocalDate issue, LocalDate maturity, List<String> problems) {
+		List<BondSchedule.Part> parts = new ArrayList<>();
+		terms.setParts(new ArrayList<>());
+		if (!"in_parts".equals(terms.getRepayment()) || given.getParts() == null || given.getParts().isEmpty()) {
+			return parts;
+		}
+		if (given.getParts().size() > MAX_PARTS) {
+			problems.add("At most " + MAX_PARTS + " repayment parts.");
+			return parts;
+		}
+		BigDecimal total = BigDecimal.ZERO;
+		for (BondPartDto part : given.getParts()) {
+			LocalDate due = part == null ? null : day(part.getDueOn());
+			BigDecimal percent = part == null ? null : part.getPercent();
+			if (due == null || percent == null || percent.signum() <= 0 || percent.compareTo(HUNDRED) > 0) {
+				problems.add("Each repayment part needs a date and a percent above 0 and up to 100.");
+				return new ArrayList<>();
+			}
+			boolean outside = (issue != null && !due.isAfter(issue)) || (maturity != null && due.isAfter(maturity));
+			boolean twice = parts.stream().anyMatch(row -> row.dueOn().equals(due));
+			if (outside || twice) {
+				problems.add(outside ? "A repayment part on " + due + " falls outside the life of the bond." : "Two repayment parts fall on " + due + ".");
+				return new ArrayList<>();
+			}
+			parts.add(new BondSchedule.Part(due, percent.setScale(RATE_SCALE, RoundingMode.HALF_UP)));
+			total = total.add(percent);
+		}
+		if (total.subtract(HUNDRED).abs().compareTo(PARTS_TOLERANCE) > 0) {
+			problems.add("The repayment parts add up to " + total.stripTrailingZeros().toPlainString() + "%; they must make 100%.");
+			return new ArrayList<>();
+		}
+		parts.sort(Comparator.comparing(BondSchedule.Part::dueOn));
+		for (BondSchedule.Part part : parts) {
+			BondPartDto shown = new BondPartDto();
+			shown.setDueOn(part.dueOn().toString());
+			shown.setPercent(part.percent().stripTrailingZeros());
+			terms.getParts().add(shown);
+		}
+		return parts;
+	}
+
 	private BondTermsDto toTerms(WealthBondHoldingEntity row) {
 		BondTermsDto terms = new BondTermsDto();
 		terms.setIsin(row.getIsin());
@@ -321,6 +393,7 @@ public class BondsServiceImple implements IfBondsService {
 		terms.setIssueDate(row.getIssueDate() == null ? null : row.getIssueDate().toString());
 		terms.setMaturityDate(row.getMaturityDate().toString());
 		terms.setRepayment(row.getRepayment());
+		terms.setPayoutDay(row.getPayoutDay());
 		terms.setSecured(row.getSecured());
 		terms.setSeniority(row.getSeniority());
 		terms.setRating(row.getRating());

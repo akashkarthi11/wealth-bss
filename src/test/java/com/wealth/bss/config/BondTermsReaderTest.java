@@ -119,6 +119,27 @@ class BondTermsReaderTest {
 	}
 
 	@Test
+	void theInstalmentsMostPagesGiveAreKeptAndTheBondIsMarkedRepaidInParts() {
+		String three = "\"repaymentParts\":[{\"date\":\"2027-06-30\",\"percent\":\"30%\"},{\"date\":\"2026-12-30\",\"percent\":30},{\"date\":\"2028-06-30\",\"percent\":40}]";
+		String other = "\"repaymentParts\":[{\"date\":\"2026-12-30\",\"percent\":50},{\"date\":\"2028-06-30\",\"percent\":50}]";
+		BondLookupDto result = agreed(null, page("https://one.example", "{\"maturityDate\":\"2028-06-30\"," + three + "}"),
+				page("https://two.example", "{\"faceValue\":1000," + three + "}"), page("https://three.example", "{\"faceValue\":1000," + other + "}"));
+
+		BondTermsDto terms = result.getTerms();
+		assertEquals("in_parts", terms.getRepayment());
+		assertEquals(List.of("2026-12-30 30", "2027-06-30 30", "2028-06-30 40"), terms.getParts().stream().map(part -> part.getDueOn() + " " + part.getPercent().stripTrailingZeros().toPlainString()).toList());
+		assertEquals(1, result.getDisagreements().stream().filter(text -> text.startsWith("Principal repayment parts")).count());
+	}
+
+	@Test
+	void aListWithOneBadInstalmentIsDroppedWhole() {
+		BondSourceDto bad = page("https://one.example", "{\"faceValue\":1000,\"repaymentParts\":[{\"date\":\"2026-12-30\",\"percent\":50},{\"date\":\"soon\",\"percent\":50}]}");
+
+		assertTrue(bad.getTerms().getParts().isEmpty());
+		assertTrue(BondTermsReader.parts(MAPPER.createObjectNode().path("none")).isEmpty());
+	}
+
+	@Test
 	void aPageAboutAnotherIsinIsNotCountedWhenAnIsinWasLookedUp() {
 		BondSourceDto other = page("https://other.example", "{\"isin\":\"INE00XL07023\",\"couponPercent\":11,\"maturityDate\":\"2027-05-27\"}");
 		BondSourceDto ours = page("https://ours.example", "{\"isin\":\"" + ISIN + "\",\"couponPercent\":9.75,\"maturityDate\":\"2028-11-27\"}");

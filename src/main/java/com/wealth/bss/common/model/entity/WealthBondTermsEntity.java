@@ -20,6 +20,8 @@ public class WealthBondTermsEntity extends GenericEntity {
 	private BigDecimal couponRate;
 	private String couponType;
 	private String payoutFrequency;
+	// The day of the month interest is paid (1 to 31); null: counted back from the maturity date.
+	private Integer payoutDay;
 	private String dayCount;
 	private Date issueDate;
 	private Date maturityDate;

@@ -43,6 +43,8 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.invest.BondDto;
 import com.wealth.common.model.dto.invest.BondLookupDto;
 import com.wealth.common.model.dto.invest.BondLookupRequestDto;
+import com.wealth.common.model.dto.invest.BondPartDto;
+import com.wealth.common.model.dto.invest.BondPayoutDto;
 import com.wealth.common.model.dto.invest.BondSaveRequestDto;
 import com.wealth.common.model.dto.invest.BondTermsDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
@@ -198,6 +200,68 @@ class BondsServiceImpleTest {
 		assertEquals("B.N. Agritech Limited", result.getTerms().getIssuer());
 		assertEquals(List.of("https://one.example/bond", "https://two.example/bond"), result.getTerms().getSourceUrls());
 		verifyNoInteractions(investments, dao);
+	}
+
+	private static BondPartDto part(String dueOn, String percent) {
+		BondPartDto part = new BondPartDto();
+		part.setDueOn(dueOn);
+		part.setPercent(new BigDecimal(percent));
+		return part;
+	}
+
+	@Test
+	void aBondRepaidInPartsGetsEachPartAndInterestOnWhatIsStillOwed() {
+		BondSaveRequestDto request = bond(true);
+		request.getTerms().setPayoutFrequency("yearly");
+		request.getTerms().setRepayment("in_parts");
+		request.getTerms().setParts(new ArrayList<>(List.of(part("2028-11-27", "40"), part("2027-11-27", "60"))));
+
+		BondDto result = service.save(request);
+
+		assertEquals(List.of(), result.getProblems());
+		assertEquals(List.of("2027-11-27 60", "2028-11-27 40"), result.getTerms().getParts().stream().map(row -> row.getDueOn() + " " + row.getPercent().toPlainString()).toList());
+		assertEquals(List.of("interest", "principal", "interest", "principal"), result.getPayouts().stream().map(BondPayoutDto::getKind).toList());
+		assertEquals(new BigDecimal("6000.00"), result.getPayouts().get(1).getExpectedAmount());
+		assertEquals(new BigDecimal("4000.00"), result.getPayouts().get(3).getExpectedAmount());
+		assertEquals(new BigDecimal("390.00"), result.getPayouts().get(2).getExpectedAmount());
+	}
+
+	@Test
+	void aPayoutDayMovesTheInterestDatesAndMustBeADayOfTheMonthWithInterestPaidBeforeMaturity() {
+		BondSaveRequestDto request = bond(true);
+		request.getTerms().setPayoutDay(1);
+		BondDto result = service.save(request);
+		assertEquals(List.of(), result.getProblems());
+		assertEquals("2027-03-01", result.getPayouts().get(0).getDueOn());
+		assertEquals(Integer.valueOf(1), result.getTerms().getPayoutDay());
+
+		request.getTerms().setPayoutDay(32);
+		assertEquals(List.of("The payout day is a day of the month, 1 to 31."), service.save(request).getProblems());
+
+		request.getTerms().setPayoutDay(1);
+		request.getTerms().setPayoutFrequency("on_maturity");
+		assertEquals(List.of("A payout day goes with interest paid every month or longer, not at maturity."), service.save(request).getProblems());
+	}
+
+	@Test
+	void repaymentPartsThatDoNotAddUpOrFallOutsideTheBondsLifeComeBackAsProblems() {
+		BondSaveRequestDto request = bond(true);
+		request.getTerms().setRepayment("in_parts");
+		request.getTerms().setParts(new ArrayList<>(List.of(part("2027-11-27", "60"), part("2028-11-27", "30"))));
+		assertEquals(List.of("The repayment parts add up to 90%; they must make 100%."), service.save(request).getProblems());
+
+		request.getTerms().setParts(new ArrayList<>(List.of(part("2027-11-27", "60"), part("2029-01-01", "40"))));
+		assertEquals(List.of("A repayment part on 2029-01-01 falls outside the life of the bond."), service.save(request).getProblems());
+
+		request.getTerms().setParts(new ArrayList<>(List.of(part("2027-11-27", "60"), part("2027-11-27", "40"))));
+		assertEquals(List.of("Two repayment parts fall on 2027-11-27."), service.save(request).getProblems());
+
+		request.getTerms().setParts(new ArrayList<>(List.of(part("2027-11-27", "0"), part("2028-11-27", "100"))));
+		assertEquals(List.of("Each repayment part needs a date and a percent above 0 and up to 100."), service.save(request).getProblems());
+
+		request.getTerms().setRepayment("at_maturity");
+		assertEquals(List.of(), service.save(request).getProblems());
+		assertEquals(List.of(), service.save(request).getTerms().getParts());
 	}
 
 	@Test

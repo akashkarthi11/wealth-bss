@@ -2,6 +2,8 @@ package com.wealth.bss.common.model.entity;
 
 import java.math.BigDecimal;
 import java.sql.Date;
+import java.util.ArrayList;
+import java.util.List;
 
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -20,4 +22,6 @@ public class WealthBondHoldingEntity extends WealthBondTermsEntity {
 	private String isin;
 	private BigDecimal quantity;
 	private Date boughtOn;
+	// The parts of the principal, carried by a save; empty when repaid at maturity.
+	private List<WealthBondPartEntity> parts = new ArrayList<>();
 }

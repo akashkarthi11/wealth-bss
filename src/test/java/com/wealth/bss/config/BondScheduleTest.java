@@ -50,7 +50,7 @@ class BondScheduleTest {
 	void theAmountsAreForAllTheBondsHeldAndAPayoutOnThePurchaseDayIsNotExpected() {
 		List<Payout> rows = BondSchedule.payouts(quarterly("actual_actual", null), new BigDecimal("3"), LocalDate.parse("2028-08-27"));
 
-		assertEquals(List.of("2028-11-27 interest 737.26", "2028-11-27 principal 30000.00"), rows.stream().map(BondScheduleTest::line).toList());
+		assertEquals(List.of("2028-11-27 interest 737.25", "2028-11-27 principal 30000.00"), rows.stream().map(BondScheduleTest::line).toList());
 	}
 
 	@Test
@@ -87,6 +87,57 @@ class BondScheduleTest {
 
 		assertEquals(List.of("2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31", "2027-03-31"), rows.stream().map(row -> row.dueOn().toString()).toList());
 		assertEquals(new BigDecimal("920.55"), rows.get(2).amount());
+	}
+
+	private static Terms inTwoParts() {
+		return new Terms(new BigDecimal("1000"), new BigDecimal("0.10"), "fixed", "yearly", "actual_365", null, LocalDate.parse("2028-06-30"), "in_parts",
+				List.of(new BondSchedule.Part(LocalDate.parse("2027-06-30"), new BigDecimal("50")), new BondSchedule.Part(LocalDate.parse("2028-06-30"), new BigDecimal("50"))));
+	}
+
+	// Half the principal goes back on 30 Jun 2027, so the year after it earns interest on 500: 500 x 10% x 366 / 365 = 50.14.
+	@Test
+	void aBondRepaidInPartsPaysEachPartAndInterestOnWhatIsStillOwed() {
+		assertEquals(List.of("2027-06-30 interest 100.00", "2027-06-30 principal 500.00", "2028-06-30 interest 50.14", "2028-06-30 principal 500.00"),
+				BondSchedule.payouts(inTwoParts(), ONE, LocalDate.parse("2026-12-01")).stream().map(BondScheduleTest::line).toList());
+	}
+
+	@Test
+	void aPartRepaidBeforeThePurchaseIsNotExpectedAndTheUnitsMultiplyEveryAmount() {
+		assertEquals(List.of("2028-06-30 interest 100.28", "2028-06-30 principal 1000.00"),
+				BondSchedule.payouts(inTwoParts(), new BigDecimal("2"), LocalDate.parse("2027-07-01")).stream().map(BondScheduleTest::line).toList());
+	}
+
+	@Test
+	void aBondFullyRepaidEarlyStopsPayingInterest() {
+		Terms terms = new Terms(new BigDecimal("1000"), new BigDecimal("0.10"), "fixed", "yearly", "actual_365", null, LocalDate.parse("2029-06-30"), "in_parts",
+				List.of(new BondSchedule.Part(LocalDate.parse("2027-06-30"), new BigDecimal("100"))));
+
+		assertEquals(List.of("2027-06-30 interest 100.00", "2027-06-30 principal 1000.00"), BondSchedule.payouts(terms, ONE, LocalDate.parse("2026-12-01")).stream().map(BondScheduleTest::line).toList());
+	}
+
+	// The owner's broker screen: 3 bonds of 1,000 at 8.75%, interest on the 1st of every month from 1 Jan 2027, 22.29 for a 31-day month, 20.13 for February, 34 payouts.
+	@Test
+	void aBondPayingOnTheFirstOfEveryMonthMatchesTheBrokersFiguresAndRoundsPerBond() {
+		Terms terms = new Terms(new BigDecimal("1000"), new BigDecimal("0.0875"), "fixed", "monthly", "actual_365", LocalDate.parse("2026-09-24"), LocalDate.parse("2029-09-24"), "at_maturity",
+				List.of(), 1);
+
+		List<Payout> rows = BondSchedule.payouts(terms, new BigDecimal("3"), LocalDate.parse("2026-12-09"));
+
+		List<Payout> interest = rows.stream().filter(row -> BondSchedule.INTEREST.equals(row.kind())).toList();
+		assertEquals(34, interest.size());
+		assertEquals("2027-01-01 interest 22.29", line(interest.get(0)));
+		assertEquals("2027-02-01 interest 22.29", line(interest.get(1)));
+		assertEquals("2027-03-01 interest 20.13", line(interest.get(2)));
+		assertEquals("2029-10-01 interest 16.53", line(interest.get(33)));
+		assertEquals("2029-09-24 principal 3000.00", line(rows.get(rows.size() - 2)));
+	}
+
+	@Test
+	void aPayoutDayBeyondAShortMonthFallsOnItsLastDay() {
+		Terms terms = new Terms(new BigDecimal("1000"), new BigDecimal("0.12"), "fixed", "monthly", "actual_365", null, LocalDate.parse("2027-04-30"), "at_maturity", List.of(), 31);
+
+		assertEquals(List.of("2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"),
+				BondSchedule.payouts(terms, ONE, LocalDate.parse("2026-12-15")).stream().map(row -> row.dueOn().toString()).toList().subList(0, 5));
 	}
 
 	@Test
