@@ -5,7 +5,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -70,6 +73,62 @@ public class IndstocksClient {
 				usage.recordExternal(PROVIDER, "holdings-check", worked, (System.nanoTime() - started) / 1_000_000L);
 			}
 		}
+	}
+
+	// One INDstocks holding. INDstocks gives no last price, so the price job supplies it.
+	public record Holding(String symbol, String isin, BigDecimal quantity, BigDecimal averagePrice, BigDecimal t1Quantity) {
+	}
+
+	// The equity holdings. 401 or 403 is a refusal (the token is not valid); a network failure, 429 or a server error is not.
+	public List<Holding> holdings(String baseUrl, String token) {
+		String root = baseUrl == null ? "" : baseUrl.trim();
+		while (root.endsWith("/")) {
+			root = root.substring(0, root.length() - 1);
+		}
+		if (token == null || token.isBlank() || !(root.startsWith("https://") || root.startsWith("http://127.0.0.1") || root.startsWith("http://localhost"))) {
+			throw new IllegalStateException("The INDstocks address or token is not usable");
+		}
+		HttpRequest request = HttpRequest.newBuilder(URI.create(root + WealthServiceConstants.INDSTOCKS_PROBE_PATH)).timeout(Duration.ofSeconds(SECONDS)).header("Authorization", token)
+				.header("Accept", "application/json").GET().build();
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			int status = response.statusCode();
+			if (status == 401 || status == 403) {
+				throw new UpstoxClient.Failure("INDstocks refused the token (HTTP " + status + ")", true);
+			}
+			if (status < 200 || status >= 300) {
+				throw new UpstoxClient.Failure("INDstocks answered HTTP " + status, false);
+			}
+			JsonNode list = JSON.readTree(response.body()).path("data");
+			if (!list.isArray()) {
+				throw new UpstoxClient.Failure("INDstocks did not return a holdings list", false);
+			}
+			List<Holding> result = new ArrayList<>();
+			for (JsonNode item : list) {
+				String symbol = item.path("symbol").asText("").trim();
+				if (!symbol.isEmpty()) {
+					result.add(new Holding(symbol, item.path("isin").asText("").trim(), number(item, "total_qty"), number(item, "avg_price"), number(item, "t1_qty")));
+				}
+			}
+			worked = true;
+			return result;
+		} catch (IOException e) {
+			throw new UpstoxClient.Failure("INDstocks could not be reached", false);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new UpstoxClient.Failure("The INDstocks call was interrupted", false);
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, "holdings", worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
+	}
+
+	private static BigDecimal number(JsonNode item, String field) {
+		JsonNode value = item.path(field);
+		return value.isNumber() ? value.decimalValue() : value.isTextual() && !value.asText().isBlank() ? new BigDecimal(value.asText().trim()) : BigDecimal.ZERO;
 	}
 
 	// The automatic sign-in: the Client ID, the MPIN and the 6-digit code made from the saved TOTP secret. INDstocks answers with the token in "token" (good until 7 in the morning, IST, the next day) and cancels the previous one.

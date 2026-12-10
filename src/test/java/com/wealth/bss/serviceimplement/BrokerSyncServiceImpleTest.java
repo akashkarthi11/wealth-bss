@@ -95,7 +95,7 @@ class BrokerSyncServiceImpleTest {
 		when(zerodha.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
 		upstox = mock(com.wealth.bss.serviceinterface.IfUpstoxService.class);
 		indstocks = mock(com.wealth.bss.serviceinterface.IfIndstocksService.class);
-		when(indstocks.dueTasks()).thenReturn(new java.util.ArrayList<>());
+		when(indstocks.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());
 		stockList = mock(com.wealth.bss.serviceinterface.IfStockListService.class);
 		when(stockList.dueTasks()).thenReturn(new java.util.ArrayList<>());
 		when(upstox.dueTasks(org.mockito.ArgumentMatchers.anyInt())).thenReturn(new java.util.ArrayList<>());

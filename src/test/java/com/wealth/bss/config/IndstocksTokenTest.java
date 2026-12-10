@@ -66,4 +66,19 @@ class IndstocksTokenTest {
 		answer = "{}";
 		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
 	}
+
+	@Test
+	void theHoldingsAreReadFromTheDocumentedFieldsAndARefusalIsToldApart() {
+		answer = "{\"status\":\"success\",\"data\":[{\"security_id\":\"18520\",\"symbol\":\"CUPID\",\"isin\":\"INE509F01029\",\"total_qty\":2,\"avg_price\":217.3,\"t1_qty\":1},{\"symbol\":\"\"}]}";
+		java.util.List<IndstocksClient.Holding> list = new IndstocksClient().holdings(base, "tok");
+		assertEquals(1, list.size());
+		assertEquals("CUPID", list.get(0).symbol());
+		assertEquals(0, new java.math.BigDecimal("2").compareTo(list.get(0).quantity()));
+		assertEquals(0, new java.math.BigDecimal("217.3").compareTo(list.get(0).averagePrice()));
+		assertTrue(sent.get().startsWith("GET /portfolio/holdings"));
+		code = 401;
+		assertTrue(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
+		code = 500;
+		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
+	}
 }

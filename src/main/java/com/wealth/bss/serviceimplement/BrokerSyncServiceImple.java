@@ -299,7 +299,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		tasks.addAll(zerodha.dueTasks(jobs.current().defaultMinutes()));
 		tasks.addAll(upstox.dueTasks(jobs.current().defaultMinutes()));
-		tasks.addAll(indstocks.dueTasks());
+		tasks.addAll(indstocks.dueTasks(jobs.current().defaultMinutes()));
 		tasks.addAll(stockList.dueTasks());
 		return tasks;
 	}

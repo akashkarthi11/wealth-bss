@@ -1,6 +1,8 @@
 package com.wealth.bss.serviceimplement;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -17,14 +19,21 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthAccountDao;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
+import com.wealth.bss.common.model.dto.PaginationDto;
+import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthHoldingEntity;
+import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.config.IndstocksClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.UpstoxClient;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfIndstocksService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -49,24 +58,34 @@ public class IndstocksServiceImple implements IfIndstocksService {
 	private static final String KEY_TOTP = "totpSecret";
 	private static final String KEY_AUTO_AT = "autoAt";
 	private static final String KEY_AUTO_OFF = "autoOff";
+	private static final String KEY_FETCH_AT = "fetchAt";
+	private static final String KEY_NOTE = "note";
 	private static final Pattern CLIENT_ID = Pattern.compile("^[A-Za-z0-9._-]{4,200}$");
 	private static final Pattern MPIN = Pattern.compile("^[0-9]{4,8}$");
 	private static final Pattern TOTP_SECRET = Pattern.compile("^[A-Z2-7]{16,128}$");
 
 	private final IfWealthConnectionDao connectionDao;
 	private final IfWealthUserConnectionDao userDao;
+	private final IfWealthAccountDao accountDao;
+	private final IfWealthInvestmentDao investmentDao;
+	private final IfNexusReadService nexusReadService;
 	private final SettingsCipher cipher;
 	private final IndstocksClient client;
 	private final Clock clock;
 
 	@Autowired
-	public IndstocksServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, SettingsCipher cipher, IndstocksClient client) {
-		this(connectionDao, userDao, cipher, client, Clock.system(INDIA));
+	public IndstocksServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, IfWealthAccountDao accountDao, IfWealthInvestmentDao investmentDao, SettingsCipher cipher,
+			IndstocksClient client, IfNexusReadService nexusReadService) {
+		this(connectionDao, userDao, accountDao, investmentDao, cipher, client, nexusReadService, Clock.system(INDIA));
 	}
 
-	public IndstocksServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, SettingsCipher cipher, IndstocksClient client, Clock clock) {
+	IndstocksServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, IfWealthAccountDao accountDao, IfWealthInvestmentDao investmentDao, SettingsCipher cipher,
+			IndstocksClient client, IfNexusReadService nexusReadService, Clock clock) {
 		this.connectionDao = connectionDao;
 		this.userDao = userDao;
+		this.accountDao = accountDao;
+		this.investmentDao = investmentDao;
+		this.nexusReadService = nexusReadService;
 		this.cipher = cipher;
 		this.client = client;
 		this.clock = clock;
@@ -87,6 +106,8 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		dto.setAutoSignIn(autoReady(values));
 		dto.setStatus(row == null ? null : row.getLastStatus());
 		dto.setCheckedAt(row == null ? null : row.getLastCheckedAt());
+		dto.setFetchAt(millis(values.get(KEY_FETCH_AT)) > 0 ? new Timestamp(millis(values.get(KEY_FETCH_AT))) : null);
+		dto.setFetchNote(values.get(KEY_NOTE));
 		return dto;
 	}
 
@@ -150,16 +171,9 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		if (!filled(values.get(KEY_TOKEN))) {
 			throw new KarthiException(BaseError.CREDENTIALS_INCOMPLETE);
 		}
-		int code = probe(provider, values.get(KEY_TOKEN));
-		if ((code == 401 || code == 403) && autoReady(values) && !filled(values.get(KEY_AUTO_OFF)) && signIn(userId, provider, values)) {
-			code = probe(provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)).get(KEY_TOKEN));
-		}
-		if (code >= 200 && code < 300) {
-			userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "ok");
-		} else if (code == 401 || code == 403) {
-			userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "failed");
-		} else {
-			throw new KarthiException(BaseError.BROKER_FETCH_FAILED);
+		boolean worked = fetchFor(userId, provider, values, WealthServiceConstants.ACTOR_OWNER);
+		if (!worked && autoReady(values) && signIn(userId, provider, values)) {
+			worked = fetchFor(userId, provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)), WealthServiceConstants.ACTOR_OWNER);
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return status();
@@ -168,7 +182,7 @@ public class IndstocksServiceImple implements IfIndstocksService {
 	// One task per user with the automatic sign-in saved and no token made since the last 7 in the morning. The tick calls this in the market window.
 	// A refusal stops the tries until the details are saved again (a wrong MPIN or code tried over and over locks the account); a call that did not get through is tried again after 30 minutes.
 	@Override
-	public List<BooleanSupplier> dueTasks() {
+	public List<BooleanSupplier> dueTasks(int intervalMinutes) {
 		List<BooleanSupplier> tasks = new ArrayList<>();
 		WealthConnectionEntity provider = providerRow();
 		if (!usable(provider)) {
@@ -181,9 +195,26 @@ public class IndstocksServiceImple implements IfIndstocksService {
 				String userId = row.getUserId();
 				tasks.add(() -> {
 					try {
-						return signIn(userId, provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)));
+						if (!signIn(userId, provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)))) {
+							return false;
+						}
+						return fetchFor(userId, provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)), WealthServiceConstants.ACTOR_CRON);
 					} catch (RuntimeException e) {
 						LOGGER.warn("INDstocks automatic sign-in failed for a user: " + e.getClass().getSimpleName());
+						return false;
+					}
+				});
+				continue;
+			}
+			if (freshToken(values) && now - millis(values.get(KEY_FETCH_AT)) >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS) {
+				String userId = row.getUserId();
+				tasks.add(() -> {
+					try {
+						return fetchFor(userId, provider, valuesOf(userDao.find(userId, WealthServiceConstants.INDSTOCKS)), WealthServiceConstants.ACTOR_CRON);
+					} catch (KarthiException e) {
+						return false;
+					} catch (RuntimeException e) {
+						LOGGER.warn("INDstocks timed fetch failed for a user: " + e.getClass().getSimpleName());
 						return false;
 					}
 				});
@@ -220,19 +251,99 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		}
 	}
 
-	private int probe(WealthConnectionEntity provider, String token) {
+	// Reads the holdings with the saved token and keeps them as the INDstocks demat account. Returns false when INDstocks refused the token (marked failed, with a note); a call that did not get through
+	// says nothing about the token and is reported as failed without changing the saved result.
+	private boolean fetchFor(String userId, WealthConnectionEntity provider, Map<String, String> values, String actor) {
+		List<IndstocksClient.Holding> fetched;
 		try {
-			return client.probe(provider.getBaseUrl(), token);
+			fetched = client.holdings(provider.getBaseUrl(), values.get(KEY_TOKEN));
+		} catch (UpstoxClient.Failure e) {
+			LOGGER.warn("INDstocks fetch failed: " + e.getMessage());
+			if (e.refused()) {
+				values.remove(KEY_TOKEN);
+				values.remove(KEY_TOKEN_AT);
+				note(values, "Failed: INDstocks refused the token. Save a new token or the details for the automatic sign-in");
+				write(userId, values);
+				userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "failed");
+				return false;
+			}
+			throw new KarthiException(BaseError.BROKER_FETCH_FAILED);
 		} catch (IllegalStateException e) {
-			LOGGER.warn("INDstocks test could not run: " + e.getMessage());
+			LOGGER.warn("INDstocks fetch could not run: " + e.getMessage());
 			throw new KarthiException(BaseError.BROKER_FETCH_FAILED);
 		}
+		String accountId = demat(userId);
+		Timestamp now = new Timestamp(clock.millis());
+		List<WealthHoldingEntity> holdings = new ArrayList<>();
+		for (IndstocksClient.Holding item : fetched) {
+			if (item.quantity().signum() > 0) {
+				holdings.add(holding(item, now));
+			}
+		}
+		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.INDSTOCKS, holdings);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
+		values.put(KEY_FETCH_AT, String.valueOf(clock.millis()));
+		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
+		write(userId, values);
+		userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "ok");
+		LOGGER.info("INDstocks fetch done | holdings=" + result[0]);
+		return true;
+	}
+
+	private void note(Map<String, String> values, String text) {
+		values.put(KEY_NOTE, text.length() > WealthServiceConstants.FETCH_NOTE_MAX_LENGTH ? text.substring(0, WealthServiceConstants.FETCH_NOTE_MAX_LENGTH) : text);
+	}
+
+	// The owner's INDstocks demat account, created on the first fetch.
+	private String demat(String userId) {
+		PaginationDto lookup = new PaginationDto();
+		lookup.setUserId(userId);
+		return accountDao.findByUser(lookup).stream().filter(a -> WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY.equals(a.getAccountKey())).findFirst().map(WealthAccountEntity::getId)
+				.orElseGet(() -> {
+					WealthAccountEntity entity = new WealthAccountEntity();
+					entity.setActor(WealthServiceConstants.ACTOR_OWNER);
+					entity.setUserId(userId);
+					entity.setAccountKey(WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY);
+					entity.setBankName(WealthServiceConstants.INDSTOCKS_BANK_NAME);
+					entity.setAccountName(WealthServiceConstants.BROKER_ACCOUNT_NAME);
+					entity.setSubtypeCode(WealthServiceConstants.BROKER_SUBTYPE);
+					entity.setCurrency(WealthServiceConstants.CURRENCY_INR);
+					WealthAccountEntity created = accountDao.insert(entity);
+					return created == null ? accountDao.findByUser(lookup).stream().filter(a -> WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY.equals(a.getAccountKey())).findFirst()
+							.orElseThrow(() -> new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND)).getId() : created.getId();
+				});
+	}
+
+	// NSE symbols carry the Yahoo form (LT.NS) so the price job can pick them up, as for the other brokers; INDstocks does not say the exchange, so NSE is used. An existing instrument is never changed.
+	private static WealthHoldingEntity holding(IndstocksClient.Holding item, Timestamp now) {
+		String upper = item.symbol().toUpperCase(Locale.ROOT);
+		String symbol = upper.endsWith(WealthServiceConstants.BROKER_EQUITY_SUFFIX) ? upper.substring(0, upper.length() - WealthServiceConstants.BROKER_EQUITY_SUFFIX.length()) : upper;
+		WealthInstrumentEntity share = new WealthInstrumentEntity();
+		share.setAssetClass(WealthServiceConstants.INSTRUMENT_CLASS_INDIAN_EQUITY);
+		share.setSymbol(symbol);
+		share.setName(symbol);
+		share.setCurrency(WealthServiceConstants.CURRENCY_INR);
+		share.setUnit(WealthServiceConstants.INSTRUMENT_UNIT_SHARE);
+		share.setPriceSource(WealthServiceConstants.PRICE_SOURCE_YAHOO);
+		share.setPriceSourceSymbol(symbol + WealthServiceConstants.YAHOO_SUFFIX_NSE);
+		share.setIsin(item.isin().isEmpty() ? null : item.isin());
+		WealthHoldingEntity holding = new WealthHoldingEntity();
+		holding.setInstrument(share);
+		holding.setQuantity(item.quantity());
+		holding.setInvestedValue(item.quantity().multiply(item.averagePrice()).max(BigDecimal.ZERO));
+		holding.setAsOf(now);
+		holding.setT1Quantity(item.t1Quantity().signum() < 0 ? BigDecimal.ZERO : item.t1Quantity());
+		return holding;
 	}
 
 	// A token made after the last 7 in the morning (India time) is still good.
 	private boolean freshToken(Map<String, String> values) {
 		long madeAt = millis(values.get(KEY_TOKEN_AT));
-		if (!filled(values.get(KEY_TOKEN)) || madeAt <= 0) {
+		if (filled(values.get(KEY_TOKEN)) && madeAt <= 0) {
+			return true;
+		}
+		if (!filled(values.get(KEY_TOKEN))) {
 			return false;
 		}
 		ZonedDateTime now = ZonedDateTime.now(clock.withZone(INDIA));

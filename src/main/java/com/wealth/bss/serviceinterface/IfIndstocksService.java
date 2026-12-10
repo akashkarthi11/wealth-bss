@@ -17,6 +17,6 @@ public interface IfIndstocksService {
 
 	boolean remove();
 
-	// One task per user whose automatic sign-in is saved and whose token is from before the last 7 in the morning.
-	List<BooleanSupplier> dueTasks();
+	// One task per user: sign in again when the token is from before the last 7 in the morning (automatic sign-in saved), or fetch the holdings when the last fetch is older than the interval.
+	List<BooleanSupplier> dueTasks(int intervalMinutes);
 }

@@ -514,6 +514,8 @@ public final class WealthServiceConstants {
 	public static final String INDSTOCKS_API_HOST = "https://api.indstocks.com";
 	public static final long INDSTOCKS_AUTO_RETRY_MILLIS = 30 * 60_000L;
 	public static final int INDSTOCKS_TOKEN_END_HOUR = 7;
+	public static final String INDSTOCKS_ACCOUNT_KEY = "indstocks-demat";
+	public static final String INDSTOCKS_BANK_NAME = "INDstocks";
 
 	// Rewards: the signed-in user's credited and expected cashback, read in India time.
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";

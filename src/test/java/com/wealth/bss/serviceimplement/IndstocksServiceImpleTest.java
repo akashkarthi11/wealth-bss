@@ -42,6 +42,9 @@ class IndstocksServiceImpleTest {
 	private IfWealthUserConnectionDao users;
 	private SettingsCipher cipher;
 	private IndstocksClient client;
+	private com.wealth.bss.common.model.dao.IfWealthAccountDao accounts;
+	private com.wealth.bss.common.model.dao.IfWealthInvestmentDao investments;
+	private com.wealth.bss.nexus.service.IfNexusReadService nexus;
 	private IndstocksServiceImple service;
 	private final Map<String, WealthUserConnectionEntity> store = new HashMap<>();
 	private WealthConnectionEntity provider;
@@ -51,6 +54,14 @@ class IndstocksServiceImpleTest {
 		connections = mock(IfWealthConnectionDao.class);
 		users = mock(IfWealthUserConnectionDao.class);
 		client = mock(IndstocksClient.class);
+		accounts = mock(com.wealth.bss.common.model.dao.IfWealthAccountDao.class);
+		investments = mock(com.wealth.bss.common.model.dao.IfWealthInvestmentDao.class);
+		nexus = mock(com.wealth.bss.nexus.service.IfNexusReadService.class);
+		com.wealth.bss.common.model.entity.WealthAccountEntity demat = new com.wealth.bss.common.model.entity.WealthAccountEntity();
+		demat.setId("acc-1");
+		demat.setAccountKey("indstocks-demat");
+		when(accounts.findByUser(any())).thenReturn(List.of(demat));
+		when(investments.saveBrokerHoldings(any(), any(), any(), any())).thenReturn(new int[] { 1, 0 });
 		cipher = new SettingsCipher(KEY);
 		provider = new WealthConnectionEntity();
 		provider.setProvider("indstocks");
@@ -74,7 +85,7 @@ class IndstocksServiceImpleTest {
 		});
 		when(users.delete(any(), any())).thenAnswer(i -> store.remove(i.getArgument(0) + "|" + i.getArgument(1)) != null);
 		RequestHeaderUtil.setUserId(USER);
-		service = new IndstocksServiceImple(connections, users, cipher, client);
+		service = new IndstocksServiceImple(connections, users, accounts, investments, cipher, client, nexus);
 	}
 
 	private IndstocksSaveRequestDto token(String value) {
@@ -120,18 +131,22 @@ class IndstocksServiceImpleTest {
 		assertEquals(BaseError.CREDENTIALS_INCOMPLETE, codeOf(() -> service.test()));
 		service.save(token("tok-1234"));
 
-		when(client.probe("https://api.indstocks.com", "tok-1234")).thenReturn(200);
-		assertEquals("ok", service.test().getStatus());
-		when(client.probe(any(), any())).thenReturn(401);
+		org.mockito.Mockito.doReturn(List.of(new IndstocksClient.Holding("CUPID", "INE509F01029", java.math.BigDecimal.ONE, new java.math.BigDecimal("217.3"), java.math.BigDecimal.ONE)))
+				.when(client).holdings("https://api.indstocks.com", "tok-1234");
+		IndstocksStatusDto worked = service.test();
+		assertEquals("ok", worked.getStatus());
+		assertEquals("1 holding, 0 closed", worked.getFetchNote());
+		verify(investments).saveBrokerHoldings(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq("acc-1"), org.mockito.ArgumentMatchers.eq("indstocks"), any());
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks refused the token (HTTP 401)", true)).when(client).holdings(any(), any());
 		assertEquals("failed", service.test().getStatus());
-		when(client.probe(any(), any())).thenReturn(200);
-		assertEquals("ok", service.test().getStatus());
+		assertFalse(service.status().isTokenSet(), "a refused token is dropped");
+		service.save(token("tok-1234"));
 
-		when(client.probe(any(), any())).thenReturn(429);
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks answered HTTP 429", false)).when(client).holdings(any(), any());
 		assertEquals(BaseError.BROKER_FETCH_FAILED, codeOf(() -> service.test()));
-		when(client.probe(any(), any())).thenThrow(new IllegalStateException("INDstocks could not be reached"));
+		org.mockito.Mockito.doThrow(new IllegalStateException("INDstocks could not be reached")).when(client).holdings(any(), any());
 		assertEquals(BaseError.BROKER_FETCH_FAILED, codeOf(() -> service.test()));
-		assertEquals("ok", service.status().getStatus(), "a 429 or a network failure says nothing about the token");
+		assertTrue(service.status().isTokenSet(), "a 429 or a network failure says nothing about the token");
 	}
 
 	@Test
@@ -139,7 +154,7 @@ class IndstocksServiceImpleTest {
 		service.save(token("tok-1234"));
 		provider.setEnabled(false);
 		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(() -> service.test()));
-		verify(client, never()).probe(any(), any());
+		verify(client, never()).holdings(any(), any());
 		assertFalse(service.status().isProviderOn());
 	}
 
@@ -165,7 +180,7 @@ class IndstocksServiceImpleTest {
 	}
 
 	private void clockAt(String istTime) {
-		service = new IndstocksServiceImple(connections, users, cipher, client, java.time.Clock.fixed(java.time.ZonedDateTime.parse(istTime + "+05:30[Asia/Kolkata]").toInstant(), java.time.ZoneId.of("Asia/Kolkata")));
+		service = new IndstocksServiceImple(connections, users, accounts, investments, cipher, client, nexus, java.time.Clock.fixed(java.time.ZonedDateTime.parse(istTime + "+05:30[Asia/Kolkata]").toInstant(), java.time.ZoneId.of("Asia/Kolkata")));
 	}
 
 	@Test
@@ -187,7 +202,7 @@ class IndstocksServiceImpleTest {
 		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks refused the sign-in (HTTP 401)", true));
 		assertEquals("failed", service.save(auto()).getStatus());
 		when(users.findByProvider("indstocks")).thenReturn(List.of(store.get(USER + "|indstocks")));
-		assertTrue(service.dueTasks().isEmpty(), "no tries after a refusal");
+		assertTrue(service.dueTasks(15).isEmpty(), "no tries after a refusal");
 		org.mockito.Mockito.doReturn("made-token").when(client).generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong());
 		service.save(newClientId());
 		assertEquals("ok", service.status().getStatus());
@@ -199,12 +214,14 @@ class IndstocksServiceImpleTest {
 		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn("made-token");
 		service.save(auto());
 		when(users.findByProvider("indstocks")).thenAnswer(i -> List.of(store.get(USER + "|indstocks")));
-		assertTrue(service.dueTasks().isEmpty(), "a token made today is still good");
+		assertEquals(1, service.dueTasks(15).size(), "a token made today is still good; only the first holdings fetch is due");
+		assertTrue(service.dueTasks(15).get(0).getAsBoolean());
+		assertTrue(service.dueTasks(15).isEmpty(), "fetched just now");
 		clockAt("2026-12-11T09:20:00");
-		List<java.util.function.BooleanSupplier> tasks = service.dueTasks();
+		List<java.util.function.BooleanSupplier> tasks = service.dueTasks(15);
 		assertEquals(1, tasks.size());
 		assertTrue(tasks.get(0).getAsBoolean());
-		assertTrue(service.dueTasks().isEmpty(), "signed in again");
+		assertTrue(service.dueTasks(15).isEmpty(), "signed in again");
 	}
 
 	private IndstocksSaveRequestDto newClientId() {
@@ -220,7 +237,7 @@ class IndstocksServiceImpleTest {
 		old.setProvider("indstocks");
 		old.setCredentialEnc(cipher.encrypt("plain-token-1"));
 		store.put(USER + "|indstocks", old);
-		when(client.probe("https://api.indstocks.com", "plain-token-1")).thenReturn(200);
+		when(client.holdings("https://api.indstocks.com", "plain-token-1")).thenReturn(List.of());
 		assertTrue(service.status().isTokenSet());
 		assertFalse(service.status().isAutoSignIn());
 		assertEquals("ok", service.test().getStatus());
