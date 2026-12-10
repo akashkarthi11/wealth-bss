@@ -216,6 +216,7 @@ public final class WealthServiceConstants {
 	public static final String TRANSACTIONS_CATEGORY_SET = "/category/set";
 	public static final String TRANSACTIONS_CATEGORY_RULES = "/category/rules";
 	public static final String TRANSACTIONS_CATEGORY_RULE_DELETE = "/category/rule/delete";
+	public static final String TRANSACTIONS_CATEGORY_RENAME = "/category/rename";
 	public static final String TRANSACTIONS_WORKFLOW_LIST = "/workflow/list";
 	public static final String TRANSACTIONS_WORKFLOW_DECIDE = "/workflow/decide";
 	public static final String TRANSACTIONS_WORKFLOW_JUDGE = "/workflow/judge";

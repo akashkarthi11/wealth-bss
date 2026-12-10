@@ -167,6 +167,43 @@ class CategoryRulesServiceImpleTest {
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.similar(null)).getMessage());
 	}
 
+	private static com.wealth.common.model.dto.transaction.CategoryRenameRequestDto rename(String kind, String from, String to) {
+		com.wealth.common.model.dto.transaction.CategoryRenameRequestDto request = new com.wealth.common.model.dto.transaction.CategoryRenameRequestDto();
+		request.setKind(kind);
+		request.setFrom(from);
+		request.setTo(to);
+		return request;
+	}
+
+	@Test
+	void renameChangesTheCategoryOfTheCallersTransactionsAndRulesAndClearsTheCache() {
+		when(dao.renameCategory(anyString(), eq(USER), eq("expense"), eq("FOOD"), eq("food"))).thenReturn(6);
+
+		CategorySetResultDto result = service.rename(rename(" expense ", " FOOD ", " food "));
+
+		assertEquals(6, result.getChanged());
+		assertEquals("food", result.getCategory());
+		verify(dao).renameCategory(anyString(), eq(USER), eq("expense"), eq("FOOD"), eq("food"));
+		verify(nexus).evict(anyString(), eq(USER));
+	}
+
+	@Test
+	void aBlankLongLockedOrControlNameIsNeverRenamed() {
+		for (var bad : List.of(rename("expense", "FOOD", " "), rename("expense", "", "food"), rename("", "FOOD", "food"), rename("expense", "FOOD", "x".repeat(61)), rename("expense", "FOOD", "Fo\u0007od"),
+				rename("expense", "FOOD", "cashback"), rename("expense", "Interest", "food"), rename("income", "Credit card repayment", "Loans"))) {
+			assertEquals(BaseError.TRANSACTION_INVALID, assertThrows(KarthiException.class, () -> service.rename(bad)).getMessage());
+		}
+		assertEquals(BaseError.TRANSACTION_INVALID, assertThrows(KarthiException.class, () -> service.rename(null)).getMessage());
+		verify(dao, never()).renameCategory(anyString(), anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void renamingToTheSameNameIsAllowedToUnifyTheSpelling() {
+		when(dao.renameCategory(anyString(), eq(USER), eq("expense"), eq("food"), eq("food"))).thenReturn(2);
+
+		assertEquals(2, service.rename(rename("expense", "food", "food")).getChanged());
+	}
+
 	@Test
 	void rulesAreListedAndARuleIsDeletedByTheCaller() {
 		WealthCategoryRuleEntity rule = new WealthCategoryRuleEntity();

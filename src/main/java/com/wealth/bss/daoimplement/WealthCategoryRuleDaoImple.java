@@ -70,6 +70,18 @@ public class WealthCategoryRuleDaoImple extends WealthBaseDaoImple implements If
 
 	@Override
 	@Transactional
+	public int renameCategory(String actor, String userId, String kind, String from, String to) {
+		String methodName = "renameCategory";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(actor);
+		int changed = jdbcTemplate.update(CategoryQueryConstants.RENAME_TRANSACTIONS, to, userId, kind, from, to);
+		jdbcTemplate.update(CategoryQueryConstants.RENAME_RULES, to, userId, kind, from, to);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
+		return changed;
+	}
+
+	@Override
+	@Transactional
 	public boolean deleteRule(String actor, String userId, String id) {
 		setActor(actor);
 		return jdbcTemplate.update(CategoryQueryConstants.DELETE_RULE, id, userId) > 0;

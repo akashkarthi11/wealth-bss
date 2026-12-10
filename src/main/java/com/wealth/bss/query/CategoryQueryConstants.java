@@ -21,5 +21,10 @@ public final class CategoryQueryConstants {
 	public static final String FIND_TRANSACTIONS_OF_KIND = "SELECT CAST(ID AS TEXT) AS ID, DESCRIPTION, CATEGORY, KIND FROM WEALTH_TRANSACTIONS "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND KIND = ? AND DUPLICATE_OF IS NULL";
 
+	// Rename or merge: every row of the kind whose category matches ignoring case and outer spaces and is not already the new spelling.
+	public static final String RENAME_TRANSACTIONS = "UPDATE WEALTH_TRANSACTIONS SET CATEGORY = ? WHERE USER_ID = CAST(? AS UUID) AND KIND = ? AND LOWER(TRIM(CATEGORY)) = LOWER(TRIM(?)) AND CATEGORY <> ?";
+
+	public static final String RENAME_RULES = "UPDATE WEALTH_CATEGORY_RULES SET CATEGORY = ? WHERE USER_ID = CAST(? AS UUID) AND KIND = ? AND LOWER(TRIM(CATEGORY)) = LOWER(TRIM(?)) AND CATEGORY <> ?";
+
 	public static final String SET_CATEGORY = "UPDATE WEALTH_TRANSACTIONS SET CATEGORY = ? WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID)";
 }

@@ -24,6 +24,7 @@ import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
 import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
 import com.wealth.bss.common.model.dao.IfWealthStockListDao;
+import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
 import com.wealth.common.generic.BaseError;
@@ -117,7 +118,7 @@ class OrderBlockJobServiceImpleTest {
 		IfNexusCacheService cache = mock(IfNexusCacheService.class);
 		when(cache.tryLock(any(), any(Duration.class))).thenReturn(lockFree);
 		Clock clock = Clock.fixed(Instant.parse(at), ZoneId.of("Asia/Kolkata"));
-		return new OrderBlockJobServiceImple(connections, null, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans, cache, "key", clock, Runnable::run);
+		return new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), null, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans, cache, "key", clock, Runnable::run);
 	}
 
 	@Test
@@ -148,5 +149,27 @@ class OrderBlockJobServiceImpleTest {
 		verify(connections, never()).findAll();
 		assertEquals(1, job("2026-12-12T04:30:00Z", 0, true, connections).runDue("key"));
 		verify(connections).findAll();
+	}
+
+	@Test
+	void withNoUsableUserLoginNothingIsScanned() {
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		com.wealth.bss.common.model.entity.WealthConnectionEntity provider = new com.wealth.bss.common.model.entity.WealthConnectionEntity();
+		provider.setProvider("angel-one");
+		provider.setEnabled(true);
+		provider.setBaseUrl("https://example.test");
+		when(connections.findAll()).thenReturn(List.of(provider));
+		IfWealthUserConnectionDao users = mock(IfWealthUserConnectionDao.class);
+		when(users.findByProvider("angel-one")).thenReturn(new ArrayList<>());
+		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		IfNexusCacheService cache = mock(IfNexusCacheService.class);
+		when(cache.tryLock(any(), any(Duration.class))).thenReturn(true);
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, users, null, null, discovery, mock(IfWealthStockListDao.class), scans, cache, "key", clock, Runnable::run);
+		assertEquals(1, job.runDue("key"));
+		verify(users).findByProvider("angel-one");
+		verify(discovery, never()).findIndexUniverse();
+		verify(scans, never()).upsert(any());
 	}
 }

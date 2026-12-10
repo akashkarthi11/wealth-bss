@@ -127,12 +127,12 @@ public class TransactionsServiceImple implements IfTransactionsService {
 			List<com.wealth.common.model.dto.transaction.TransactionSummaryItemDto> cells) {
 		java.util.Map<String, java.math.BigDecimal> by = new java.util.HashMap<>();
 		for (com.wealth.common.model.dto.transaction.TransactionSummaryItemDto cell : cells) {
-			by.put(cell.getLabel() + "\u001f" + cell.getKind() + "\u001f" + cell.getPeriod(), "income".equals(cell.getKind()) ? cell.getIncoming() : cell.getOutgoing());
+			by.put(cell.getLabel().trim().toLowerCase() + "\u001f" + cell.getKind() + "\u001f" + cell.getPeriod(), "income".equals(cell.getKind()) ? cell.getIncoming() : cell.getOutgoing());
 		}
 		for (com.wealth.common.model.dto.transaction.TransactionSummaryItemDto category : categories) {
 			List<java.math.BigDecimal> trend = new java.util.ArrayList<>();
 			for (com.wealth.common.model.dto.transaction.TransactionSummaryItemDto month : months) {
-				trend.add(by.getOrDefault(category.getLabel() + "\u001f" + category.getKind() + "\u001f" + month.getLabel(), java.math.BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
+				trend.add(by.getOrDefault(category.getLabel().trim().toLowerCase() + "\u001f" + category.getKind() + "\u001f" + month.getLabel(), java.math.BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
 			}
 			category.setTrend(trend);
 		}

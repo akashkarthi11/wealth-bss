@@ -26,9 +26,11 @@ import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
 import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
 import com.wealth.bss.common.model.dao.IfWealthStockListDao;
+import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity;
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.config.AngelOneClient.Credentials;
@@ -50,6 +52,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(OrderBlockJobServiceImple.class);
 	private static final String DAILY = "ONE_DAY";
 	private static final String INTRADAY = "FIFTEEN_MINUTE";
+	private static final String KEY_API = "apiKey";
 	private static final DateTimeFormatter ASK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 	// Scans run from 09:30 to 16:15 India time on weekdays (the market is open to 15:30; the last scan sees the closing candles).
 	static final int FIRST_MINUTE = 9 * 60 + 30;
@@ -70,6 +73,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	static final double FAR_PCT = 4.0;
 
 	private final IfWealthConnectionDao connectionDao;
+	private final IfWealthUserConnectionDao userDao;
 	private final SettingsCipher cipher;
 	private final AngelOneClient angelOne;
 	private final IfWealthDiscoveryDao discoveryDao;
@@ -88,9 +92,9 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 	@Autowired
-	public OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
+	public OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
 			IfWealthOrderBlockDao scanDao, IfNexusCacheService nexusCache, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(connectionDao, cipher, angelOne, discoveryDao, stockListDao, scanDao, nexusCache, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+		this(connectionDao, userDao, cipher, angelOne, discoveryDao, stockListDao, scanDao, nexusCache, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
 				Executors.newSingleThreadExecutor(runnable -> {
 					Thread thread = new Thread(runnable, "order-block-scan");
 					thread.setDaemon(true);
@@ -98,9 +102,10 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				}));
 	}
 
-	OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
+	OrderBlockJobServiceImple(IfWealthConnectionDao connectionDao, IfWealthUserConnectionDao userDao, SettingsCipher cipher, AngelOneClient angelOne, IfWealthDiscoveryDao discoveryDao, IfWealthStockListDao stockListDao,
 			IfWealthOrderBlockDao scanDao, IfNexusCacheService nexusCache, String serviceKey, Clock clock, Executor worker) {
 		this.connectionDao = connectionDao;
+		this.userDao = userDao;
 		this.cipher = cipher;
 		this.angelOne = angelOne;
 		this.discoveryDao = discoveryDao;
@@ -149,16 +154,16 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 	}
 
-	// One sign-in with the Angel One login saved in Settings > Connections, then for each share of the list: its daily candles (once a day) and its 15-minute candles. Each share is on its own.
+	// One sign-in with the first enabled user login for Angel One (the provider row must be on and have its address), then for each share of the list: its daily candles (once a day) and its 15-minute candles. Each share is on its own.
 	private void scanAll() {
 		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())).findFirst().orElse(null);
-		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank() || row.getCredentialEnc() == null) {
+		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank()) {
 			LOGGER.warn("Order block scan not started: Angel One is not set up");
 			return;
 		}
-		Credentials login = angelOne.credentials(cipher.decrypt(row.getCredentialEnc()), angelOne.readExtra(cipher.decrypt(row.getCredentialExtraEnc())));
-		if (!login.complete()) {
-			LOGGER.warn("Order block scan not started: the Angel One login is incomplete");
+		Credentials login = firstLogin();
+		if (login == null) {
+			LOGGER.warn("Order block scan not started: no user has a complete Angel One login");
 			return;
 		}
 		String baseUrl = row.getBaseUrl();
@@ -207,6 +212,25 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
+	}
+
+	// The first enabled user connection whose saved login is complete; null when none.
+	private Credentials firstLogin() {
+		for (WealthUserConnectionEntity own : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {
+			if (own.getCredentialEnc() == null) {
+				continue;
+			}
+			try {
+				Map<String, String> values = angelOne.readExtra(cipher.decrypt(own.getCredentialEnc()));
+				Credentials login = angelOne.credentials(values.get(KEY_API), values);
+				if (login.complete()) {
+					return login;
+				}
+			} catch (RuntimeException e) {
+				// this user's saved login cannot be read: try the next one
+			}
+		}
+		return null;
 	}
 
 	// The token of a NSE share from the stock list (Angel One's instrument master); Angel One's own search when the list has none.

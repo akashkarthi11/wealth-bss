@@ -23,4 +23,7 @@ public interface IfWealthCategoryRuleDao {
 	void saveCategory(String actor, String userId, String category, List<String> ids, String payee, String kind);
 
 	boolean deleteRule(String actor, String userId, String id);
+
+	// In one transaction: the user's transactions and rules of this kind whose category is `from` (ignoring case and outer spaces) get the category `to`. Returns how many transactions changed.
+	int renameCategory(String actor, String userId, String kind, String from, String to);
 }

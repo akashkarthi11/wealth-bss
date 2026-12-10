@@ -2,6 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.transaction.CategoryRenameRequestDto;
 import com.wealth.common.model.dto.transaction.CategoryRuleListDto;
 import com.wealth.common.model.dto.transaction.CategorySetRequestDto;
 import com.wealth.common.model.dto.transaction.CategorySetResultDto;
@@ -15,6 +16,9 @@ public interface IfCategoryRulesService {
 
 	// Sets the category of one transaction; with makeRule also the rule, with alsoPast also the earlier ones. TRANSACTION_INVALID for an unknown id, a blank or locked category.
 	CategorySetResultDto set(CategorySetRequestDto request) throws KarthiException;
+
+	// Renames a category of one kind everywhere (transactions and rules); an existing new name makes it a merge. TRANSACTION_INVALID for a blank, too long or locked name. The same name in another spelling (case) unifies the spelling.
+	CategorySetResultDto rename(CategoryRenameRequestDto request) throws KarthiException;
 
 	CategoryRuleListDto rules() throws KarthiException;
 

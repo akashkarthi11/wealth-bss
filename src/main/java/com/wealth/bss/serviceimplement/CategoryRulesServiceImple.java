@@ -17,6 +17,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.transaction.CategoryRenameRequestDto;
 import com.wealth.common.model.dto.transaction.CategoryRuleDto;
 import com.wealth.common.model.dto.transaction.CategoryRuleListDto;
 import com.wealth.common.model.dto.transaction.CategorySetRequestDto;
@@ -87,6 +88,31 @@ public class CategoryRulesServiceImple implements IfCategoryRulesService {
 		result.setChanged(ids.size() - 1);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + ids.size() + " rule=" + rule);
 		return result;
+	}
+
+	@Override
+	public CategorySetResultDto rename(CategoryRenameRequestDto request) {
+		String methodName = "rename";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		String userId = RequestHeaderUtil.getUserId();
+		String kind = request == null || request.getKind() == null ? "" : request.getKind().trim();
+		String from = request == null || request.getFrom() == null ? "" : request.getFrom().trim();
+		String to = request == null || request.getTo() == null ? "" : request.getTo().trim();
+		if (kind.isEmpty() || from.isEmpty() || to.isEmpty() || to.length() > WealthServiceConstants.TRANSACTION_CATEGORY_MAX_LENGTH || CONTROL.matcher(to).find()
+				|| lockedName(from) || lockedName(to)) {
+			throw new KarthiException(BaseError.TRANSACTION_INVALID);
+		}
+		int changed = ruleDao.renameCategory(WealthServiceConstants.ACTOR_OWNER, userId, kind, from, to);
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
+		CategorySetResultDto result = new CategorySetResultDto();
+		result.setCategory(to);
+		result.setChanged(changed);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
+		return result;
+	}
+
+	private static boolean lockedName(String name) {
+		return LOCKED.stream().anyMatch(locked -> locked.equalsIgnoreCase(name));
 	}
 
 	@Override
