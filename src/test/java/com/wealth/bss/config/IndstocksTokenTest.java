@@ -81,4 +81,16 @@ class IndstocksTokenTest {
 		code = 500;
 		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
 	}
+
+	@Test
+	void usStocksAreReadPageByPageFromTheGlobalPortfolioAndSoldOutRowsAreLeftOut() {
+		answer = "{\"status\":\"success\",\"data\":{\"holdings\":[{\"symbol\":\"VTI\",\"quantity\":0.0265,\"avg_price\":374.89,\"is_active\":true},{\"symbol\":\"OLD\",\"quantity\":0,\"avg_price\":1,\"is_active\":false}],\"has_more\":false}}";
+		java.util.List<IndstocksClient.Holding> list = new IndstocksClient().usHoldings(base, "tok");
+		assertEquals(1, list.size());
+		assertEquals("VTI", list.get(0).symbol());
+		assertEquals(0, new java.math.BigDecimal("0.0265").compareTo(list.get(0).quantity()));
+		assertTrue(sent.get().startsWith("GET /global/v1/portfolio"));
+		code = 403;
+		assertTrue(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().usHoldings(base, "tok")).refused());
+	}
 }

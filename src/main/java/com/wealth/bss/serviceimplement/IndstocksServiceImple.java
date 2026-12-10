@@ -272,7 +272,7 @@ public class IndstocksServiceImple implements IfIndstocksService {
 			LOGGER.warn("INDstocks fetch could not run: " + e.getMessage());
 			throw new KarthiException(BaseError.BROKER_FETCH_FAILED);
 		}
-		String accountId = demat(userId);
+		String accountId = demat(userId, WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY, WealthServiceConstants.BROKER_ACCOUNT_NAME, WealthServiceConstants.BROKER_SUBTYPE, WealthServiceConstants.CURRENCY_INR);
 		Timestamp now = new Timestamp(clock.millis());
 		List<WealthHoldingEntity> holdings = new ArrayList<>();
 		for (IndstocksClient.Holding item : fetched) {
@@ -281,14 +281,58 @@ public class IndstocksServiceImple implements IfIndstocksService {
 			}
 		}
 		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.INDSTOCKS, holdings);
+		String usNote = saveUs(userId, provider, values.get(KEY_TOKEN), actor, now);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
 		values.put(KEY_FETCH_AT, String.valueOf(clock.millis()));
-		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
+		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed" + usNote);
 		write(userId, values);
 		userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "ok");
 		LOGGER.info("INDstocks fetch done | holdings=" + result[0]);
 		return true;
+	}
+
+	// The US stocks of the same account, in their own USD account. Never fails the fetch: a US stocks account that cannot be read is only said in the note. Returns the text added to the note.
+	private String saveUs(String userId, WealthConnectionEntity provider, String token, String actor, Timestamp now) {
+		try {
+			List<IndstocksClient.Holding> us = client.usHoldings(provider.getBaseUrl(), token);
+			List<WealthHoldingEntity> holdings = new ArrayList<>();
+			for (IndstocksClient.Holding item : us) {
+				if (item.quantity().signum() > 0) {
+					holdings.add(usHolding(item, now));
+				}
+			}
+			PaginationDto lookup = new PaginationDto();
+			lookup.setUserId(userId);
+			if (holdings.isEmpty() && accountDao.findByUser(lookup).stream().noneMatch(a -> WealthServiceConstants.INDSTOCKS_US_ACCOUNT_KEY.equals(a.getAccountKey()))) {
+				return "";
+			}
+			String accountId = demat(userId, WealthServiceConstants.INDSTOCKS_US_ACCOUNT_KEY, WealthServiceConstants.INDSTOCKS_US_ACCOUNT_NAME, WealthServiceConstants.SUBTYPE_US_BROKERAGE, WealthServiceConstants.CURRENCY_USD);
+			int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.INDSTOCKS, holdings);
+			return "; " + result[0] + " US " + (result[0] == 1 ? "stock" : "stocks") + ", " + result[1] + " closed";
+		} catch (RuntimeException e) {
+			LOGGER.warn("INDstocks US stocks were not read (" + e.getClass().getSimpleName() + ")");
+			return "; US stocks not read";
+		}
+	}
+
+	// A US share: priced in USD from Yahoo under its own ticker; an existing instrument is never changed.
+	private static WealthHoldingEntity usHolding(IndstocksClient.Holding item, Timestamp now) {
+		String symbol = item.symbol().toUpperCase(Locale.ROOT);
+		WealthInstrumentEntity share = new WealthInstrumentEntity();
+		share.setAssetClass(WealthServiceConstants.INSTRUMENT_CLASS_US_EQUITY);
+		share.setSymbol(symbol);
+		share.setName(symbol);
+		share.setCurrency(WealthServiceConstants.CURRENCY_USD);
+		share.setUnit(WealthServiceConstants.INSTRUMENT_UNIT_SHARE);
+		share.setPriceSource(WealthServiceConstants.PRICE_SOURCE_YAHOO);
+		share.setPriceSourceSymbol(symbol);
+		WealthHoldingEntity holding = new WealthHoldingEntity();
+		holding.setInstrument(share);
+		holding.setQuantity(item.quantity());
+		holding.setInvestedValue(item.quantity().multiply(item.averagePrice()).max(BigDecimal.ZERO));
+		holding.setAsOf(now);
+		return holding;
 	}
 
 	private void note(Map<String, String> values, String text) {
@@ -296,21 +340,21 @@ public class IndstocksServiceImple implements IfIndstocksService {
 	}
 
 	// The owner's INDstocks demat account, created on the first fetch.
-	private String demat(String userId) {
+	private String demat(String userId, String key, String name, String subtype, String currency) {
 		PaginationDto lookup = new PaginationDto();
 		lookup.setUserId(userId);
-		return accountDao.findByUser(lookup).stream().filter(a -> WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY.equals(a.getAccountKey())).findFirst().map(WealthAccountEntity::getId)
+		return accountDao.findByUser(lookup).stream().filter(a -> key.equals(a.getAccountKey())).findFirst().map(WealthAccountEntity::getId)
 				.orElseGet(() -> {
 					WealthAccountEntity entity = new WealthAccountEntity();
 					entity.setActor(WealthServiceConstants.ACTOR_OWNER);
 					entity.setUserId(userId);
-					entity.setAccountKey(WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY);
+					entity.setAccountKey(key);
 					entity.setBankName(WealthServiceConstants.INDSTOCKS_BANK_NAME);
-					entity.setAccountName(WealthServiceConstants.BROKER_ACCOUNT_NAME);
-					entity.setSubtypeCode(WealthServiceConstants.BROKER_SUBTYPE);
-					entity.setCurrency(WealthServiceConstants.CURRENCY_INR);
+					entity.setAccountName(name);
+					entity.setSubtypeCode(subtype);
+					entity.setCurrency(currency);
 					WealthAccountEntity created = accountDao.insert(entity);
-					return created == null ? accountDao.findByUser(lookup).stream().filter(a -> WealthServiceConstants.INDSTOCKS_ACCOUNT_KEY.equals(a.getAccountKey())).findFirst()
+					return created == null ? accountDao.findByUser(lookup).stream().filter(a -> key.equals(a.getAccountKey())).findFirst()
 							.orElseThrow(() -> new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND)).getId() : created.getId();
 				});
 	}

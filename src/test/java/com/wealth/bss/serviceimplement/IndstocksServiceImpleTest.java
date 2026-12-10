@@ -242,4 +242,27 @@ class IndstocksServiceImpleTest {
 		assertFalse(service.status().isAutoSignIn());
 		assertEquals("ok", service.test().getStatus());
 	}
+
+	@Test
+	void usStocksAreKeptInTheirOwnUsdAccountAndNeverFailTheFetch() {
+		service.save(token("tok-1234"));
+		com.wealth.bss.common.model.entity.WealthAccountEntity created = new com.wealth.bss.common.model.entity.WealthAccountEntity();
+		created.setId("acc-us");
+		when(accounts.insert(any())).thenReturn(created);
+		org.mockito.Mockito.doReturn(List.of(new IndstocksClient.Holding("CUPID", "INE509F01029", java.math.BigDecimal.ONE, new java.math.BigDecimal("217.3"), java.math.BigDecimal.ONE)))
+				.when(client).holdings(any(), any());
+		org.mockito.Mockito.doReturn(List.of(new IndstocksClient.Holding("vti", "", new java.math.BigDecimal("0.0265"), new java.math.BigDecimal("374.89"), java.math.BigDecimal.ZERO)))
+				.when(client).usHoldings(any(), any());
+		assertEquals("1 holding, 0 closed; 1 US stock, 0 closed", service.test().getFetchNote());
+		verify(investments).saveBrokerHoldings(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq("acc-1"), org.mockito.ArgumentMatchers.eq("indstocks"), any());
+		org.mockito.ArgumentCaptor<List<com.wealth.bss.common.model.entity.WealthHoldingEntity>> us = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(investments).saveBrokerHoldings(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq("acc-us"), org.mockito.ArgumentMatchers.eq("indstocks"), us.capture());
+		assertEquals("us_equity", us.getValue().get(0).getInstrument().getAssetClass());
+		assertEquals("USD", us.getValue().get(0).getInstrument().getCurrency());
+		assertEquals("VTI", us.getValue().get(0).getInstrument().getPriceSourceSymbol());
+
+		org.mockito.Mockito.doThrow(new IllegalStateException("down")).when(client).usHoldings(any(), any());
+		assertEquals("ok", service.test().getStatus());
+		assertEquals("1 holding, 0 closed; US stocks not read", service.status().getFetchNote(), "US stocks failing never fails the fetch");
+	}
 }

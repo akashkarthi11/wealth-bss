@@ -516,6 +516,10 @@ public final class WealthServiceConstants {
 	public static final int INDSTOCKS_TOKEN_END_HOUR = 7;
 	public static final String INDSTOCKS_ACCOUNT_KEY = "indstocks-demat";
 	public static final String INDSTOCKS_BANK_NAME = "INDstocks";
+	public static final String INDSTOCKS_US_ACCOUNT_KEY = "indstocks-us";
+	public static final String INDSTOCKS_US_ACCOUNT_NAME = "US stocks";
+	public static final String INDSTOCKS_US_PORTFOLIO_PATH = "/global/v1/portfolio?is_active=true&limit=10&offset=";
+	public static final int INDSTOCKS_US_MAX_PAGES = 20;
 
 	// Rewards: the signed-in user's credited and expected cashback, read in India time.
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";

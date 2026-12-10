@@ -126,9 +126,74 @@ public class IndstocksClient {
 		}
 	}
 
+	// The US stocks (INDmoney global): the same token, at the INDmoney host. Pages of 10, at most 20 pages. Quantities and prices are in USD; sold-out rows are left out.
+	public List<Holding> usHoldings(String baseUrl, String token) {
+		String root = baseUrl == null ? "" : baseUrl.trim();
+		while (root.endsWith("/")) {
+			root = root.substring(0, root.length() - 1);
+		}
+		if (WealthServiceConstants.INDSTOCKS_API_HOST.equals(root)) {
+			root = WealthServiceConstants.INDSTOCKS_TOKEN_HOST;
+		}
+		if (token == null || token.isBlank() || !(root.startsWith("https://") || root.startsWith("http://127.0.0.1") || root.startsWith("http://localhost"))) {
+			throw new IllegalStateException("The INDstocks address or token is not usable");
+		}
+		List<Holding> result = new ArrayList<>();
+		int offset = 0;
+		for (int page = 0; page < WealthServiceConstants.INDSTOCKS_US_MAX_PAGES; page++) {
+			HttpRequest request = HttpRequest.newBuilder(URI.create(root + WealthServiceConstants.INDSTOCKS_US_PORTFOLIO_PATH + offset)).timeout(Duration.ofSeconds(SECONDS))
+					.header("Authorization", token).header("Accept", "application/json").GET().build();
+			long started = System.nanoTime();
+			boolean worked = false;
+			try {
+				HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+				int status = response.statusCode();
+				if (status == 401 || status == 403) {
+					throw new UpstoxClient.Failure("INDstocks refused the token for US stocks (HTTP " + status + ")", true);
+				}
+				if (status < 200 || status >= 300) {
+					throw new UpstoxClient.Failure("INDstocks US stocks answered HTTP " + status, false);
+				}
+				JsonNode data = JSON.readTree(response.body()).path("data");
+				JsonNode list = data.path("holdings");
+				if (!list.isArray()) {
+					throw new UpstoxClient.Failure("INDstocks did not return a US holdings list", false);
+				}
+				for (JsonNode item : list) {
+					String symbol = item.path("symbol").asText("").trim();
+					if (!symbol.isEmpty() && item.path("is_active").asBoolean(true)) {
+						result.add(new Holding(symbol, "", number(item, "quantity"), number(item, "avg_price"), BigDecimal.ZERO));
+					}
+				}
+				worked = true;
+				if (!data.path("has_more").asBoolean(false)) {
+					return result;
+				}
+				offset = data.path("next_offset").asInt(offset + list.size());
+			} catch (IOException e) {
+				throw new UpstoxClient.Failure("INDstocks could not be reached", false);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new UpstoxClient.Failure("The INDstocks call was interrupted", false);
+			} finally {
+				if (usage != null) {
+					usage.recordExternal(PROVIDER, "us-holdings", worked, (System.nanoTime() - started) / 1_000_000L);
+				}
+			}
+		}
+		return result;
+	}
+
 	private static BigDecimal number(JsonNode item, String field) {
 		JsonNode value = item.path(field);
-		return value.isNumber() ? value.decimalValue() : value.isTextual() && !value.asText().isBlank() ? new BigDecimal(value.asText().trim()) : BigDecimal.ZERO;
+		if (value.isNumber()) {
+			return value.decimalValue();
+		}
+		try {
+			return value.isTextual() ? new BigDecimal(value.asText().trim()) : BigDecimal.ZERO;
+		} catch (NumberFormatException e) {
+			return BigDecimal.ZERO;
+		}
 	}
 
 	// The automatic sign-in: the Client ID, the MPIN and the 6-digit code made from the saved TOTP secret. INDstocks answers with the token in "token" (good until 7 in the morning, IST, the next day) and cancels the previous one.
