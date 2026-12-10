@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.Base64;
 import java.util.List;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -52,6 +53,11 @@ class ThirdPartyServiceImpleTest {
 		angel = org.mockito.Mockito.spy(new AngelOneClient());
 		service = new ThirdPartyServiceImple(context, dao, cipher, tester, angel);
 		when(dao.upsert(any())).thenAnswer(i -> i.getArgument(0));
+	}
+
+	@AfterEach
+	void tearDown() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
 	}
 
 	private ThirdPartySaveRequestDto save(String provider, String label, String url, String apiKey, boolean enabled, int priority) {

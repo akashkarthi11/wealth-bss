@@ -36,6 +36,7 @@ import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthLifeDao;
 import com.wealth.bss.common.model.dao.IfWealthUserDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthLifeAnswersEntity;
 import com.wealth.bss.common.model.entity.WealthLifePlanEntity;
 import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.common.model.entity.WealthUserEntity;
@@ -51,6 +52,9 @@ import com.wealth.common.model.dto.account.AccountsOverviewDto;
 import com.wealth.common.model.dto.account.BankDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
+import com.wealth.common.model.dto.life.LifePlannerAnswersDto;
+import com.wealth.common.model.dto.life.LifePlannerDto;
+import com.wealth.common.model.dto.life.LifePlannerResultDto;
 import com.wealth.common.model.dto.life.LifeViewDto;
 import com.wealth.common.model.dto.people.PeopleOverviewDto;
 import com.wealth.common.model.dto.people.PeopleTotalsDto;
@@ -314,5 +318,64 @@ class LifeServiceImpleTest {
 		assertEquals(1, view.getPlan().getSteps().size());
 		assertEquals(new BigDecimal("1200.5"), view.getPlan().getSteps().get(0).getAmount());
 		assertNull(view.getPlan().getNote());
+	}
+
+	private static LifePlannerAnswersDto planner() {
+		LifePlannerAnswersDto a = new LifePlannerAnswersDto();
+		a.setAge(32);
+		a.setRetireAge(60);
+		a.setIncome(100000);
+		a.setLowIncome(100000);
+		a.setSpend(60000);
+		a.setBank(50000);
+		a.setGoal("home");
+		a.setTarget(2000000);
+		a.setMonths(96);
+		a.setGrowth(6);
+		a.setInflation(5);
+		a.setMultiple(30);
+		a.setBankFirst(true);
+		return a;
+	}
+
+	@Test
+	void plannerSaveStoresTheAnswersAgainstTheSignedInUser() throws Exception {
+		LifePlannerResultDto result = service.plannerSave(planner());
+		assertNull(result.getError());
+		ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+		verify(dao).saveAnswers(eq(USER_ID), json.capture());
+		assertEquals(32, MAPPER.readTree(json.getValue()).get("age").asInt());
+		assertEquals("home", MAPPER.readTree(json.getValue()).get("goal").asText());
+	}
+
+	@Test
+	void plannerSaveStoresNothingWhenTheAnswersAreInvalid() {
+		LifePlannerAnswersDto bad = planner();
+		bad.setAge(10);
+		assertNotNull(service.plannerSave(bad).getError());
+		verify(dao, never()).saveAnswers(anyString(), anyString());
+	}
+
+	@Test
+	void plannerViewReturnsTheSavedAnswersAndTheirResultForThatUserOnly() throws Exception {
+		WealthLifeAnswersEntity row = new WealthLifeAnswersEntity();
+		row.setUserId(USER_ID);
+		row.setAnswers(MAPPER.writeValueAsString(planner()));
+		when(dao.findAnswers(USER_ID)).thenReturn(row);
+		LifePlannerDto view = service.plannerView();
+		assertNotNull(view.getSaved());
+		assertEquals("home", view.getSaved().getGoal());
+		assertNotNull(view.getResult().getNeed());
+		assertNotNull(view.getPrefill());
+		verify(dao).findAnswers(USER_ID);
+	}
+
+	@Test
+	void plannerViewWithNothingSavedHasNoResultAndPlannerDeleteRemovesTheUsersRow() {
+		LifePlannerDto view = service.plannerView();
+		assertNull(view.getSaved());
+		assertNull(view.getResult());
+		service.plannerDelete();
+		verify(dao).deleteAnswers(USER_ID);
 	}
 }
