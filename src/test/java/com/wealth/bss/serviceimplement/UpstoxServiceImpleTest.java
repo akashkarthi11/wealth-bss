@@ -72,6 +72,10 @@ class UpstoxServiceImpleTest {
 	private final Map<String, WealthUserConnectionEntity> store = new HashMap<>();
 	private final AtomicReference<String> sessionBody = new AtomicReference<>();
 	private final AtomicReference<String> holdingsAuth = new AtomicReference<>();
+	private final AtomicReference<String> totpBody = new AtomicReference<>();
+	private final AtomicReference<String> totpApiKey = new AtomicReference<>();
+	private final java.util.concurrent.atomic.AtomicInteger totpCalls = new java.util.concurrent.atomic.AtomicInteger();
+	private volatile int totpStatus = 200;
 	private volatile int sessionCode = 200;
 	private volatile int holdingsCode = 200;
 	private volatile String holdingsAnswer = "{\"status\":\"success\",\"data\":[]}";
@@ -84,6 +88,12 @@ class UpstoxServiceImpleTest {
 			sessionBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 			reply(exchange, sessionCode, sessionCode == 200 ? "{\"email\":\"a@b.c\",\"user_id\":\"U1\",\"access_token\":\"the-access\",\"extended_token\":null}"
 					: "{\"status\":\"error\",\"errors\":[{\"errorCode\":\"UDAPI100016\",\"message\":\"Invalid Auth code\"}]}");
+		});
+		server.createContext("/v2/totp-login/authorization/token", exchange -> {
+			totpCalls.incrementAndGet();
+			totpBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			totpApiKey.set(exchange.getRequestHeaders().getFirst("x-api-key"));
+			reply(exchange, totpStatus, totpStatus == 200 ? "{\"status\":\"success\",\"data\":{\"access_token\":\"the-auto-access\"}}" : "{\"status\":\"error\"}");
 		});
 		server.createContext("/v2/portfolio/long-term-holdings", exchange -> {
 			holdingsAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -313,6 +323,73 @@ class UpstoxServiceImpleTest {
 		assertEquals(0, service(NOW.plusSeconds(3600)).dueTasks(15).size(), "no sign-in, so it is not tried again");
 		provider.setEnabled(false);
 		assertEquals(0, service(NOW).dueTasks(15).size());
+	}
+
+	private static UpstoxSaveRequestDto auto(String key, String pin, String secret) {
+		UpstoxSaveRequestDto request = new UpstoxSaveRequestDto();
+		request.setApiKey(key);
+		request.setPin(pin);
+		request.setTotpSecret(secret);
+		return request;
+	}
+
+	private static final String SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+	@Test
+	void savingTheKeyPinAndTotpSecretSignsInAtOnceWithACodeMadeFromTheSecretAndNeverReturnsThem() throws Exception {
+		UpstoxStatusDto status = service(NOW).save(auto("mykey123", "123456", "gezd gnbv-gy3t qojq gezd gnbv gy3t qojq"));
+		assertEquals(1, totpCalls.get());
+		assertEquals("mykey123", totpApiKey.get());
+		assertEquals("123456", new com.fasterxml.jackson.databind.ObjectMapper().readTree(totpBody.get()).path("pin").asText());
+		assertEquals(UpstoxClient.totpCode(SECRET, NOW.toEpochMilli()), new com.fasterxml.jackson.databind.ObjectMapper().readTree(totpBody.get()).path("totp").asText());
+		assertTrue(status.isSignedIn() && status.isAutoSignIn() && status.isPinSet() && status.isTotpSet());
+		assertEquals("Signed in automatically", status.getFetchNote());
+		String stored = new SettingsCipher(KEY).decrypt(store.get(USER + "|upstox").getCredentialEnc());
+		assertTrue(stored.contains("\"totpSecret\":\"" + SECRET + "\""), "kept normalised, inside the encrypted block");
+		assertFalse(status.toString().contains("123456"));
+		service(NOW).fetch();
+		assertEquals("Bearer the-auto-access", holdingsAuth.get());
+	}
+
+	@Test
+	void aWrongShapePinOrSecretIsRefusedBeforeAnythingIsSaved() {
+		assertEquals(BaseError.PROVIDER_INVALID, code(() -> service(NOW).save(auto("mykey123", "12ab", SECRET))));
+		assertEquals(BaseError.PROVIDER_INVALID, code(() -> service(NOW).save(auto("mykey123", "123456", "not base32 !!"))));
+		assertEquals(BaseError.PROVIDER_INVALID, code(() -> service(NOW).save(auto("mykey123", "123456", "ABC"))));
+		assertEquals(0, totpCalls.get());
+	}
+
+	@Test
+	void upstoxRefusingTheAutomaticSignInStopsFurtherTriesUntilNewDetailsAreSaved() {
+		totpStatus = 400;
+		UpstoxStatusDto status = service(NOW).save(auto("mykey123", "123456", SECRET));
+		assertFalse(status.isSignedIn() || status.isAutoSignIn());
+		assertEquals("failed", status.getStatus());
+		assertTrue(status.getFetchNote().startsWith("Failed: Upstox refused the automatic sign-in"));
+		assertEquals(0, service(NOW.plusSeconds(7200)).dueTasks(15).size(), "refused: never tried again by itself");
+		assertEquals(1, totpCalls.get());
+		totpStatus = 200;
+		assertTrue(service(NOW).save(auto("", "654321", "")).isSignedIn(), "a new PIN lifts the stop and signs in");
+		assertEquals(2, totpCalls.get());
+	}
+
+	@Test
+	void aCallThatDidNotGetThroughIsTriedAgainByTheTimedTaskAfterThirtyMinutesAndTheDayStartsWithTheAutomaticSignIn() {
+		totpStatus = 500;
+		assertFalse(service(NOW).save(auto("mykey123", "123456", SECRET)).isSignedIn());
+		assertEquals(0, service(NOW.plusSeconds(1700)).dueTasks(15).size(), "less than thirty minutes");
+		totpStatus = 200;
+		List<java.util.function.BooleanSupplier> due = service(NOW.plusSeconds(1800)).dueTasks(15);
+		assertEquals(1, due.size());
+		assertTrue(due.get(0).getAsBoolean());
+		verify(investments).saveBrokerHoldings(eq("cron"), eq(ACCOUNT), eq("upstox"), any());
+		assertTrue(service(NOW.plusSeconds(1800)).status().isSignedIn());
+		// next morning after 3:30 the day's access has ended and the automatic sign-in is due again
+		Instant nextDay = NOW.plusSeconds(24 * 3600);
+		totpCalls.set(0);
+		assertEquals(1, service(nextDay).dueTasks(15).size());
+		assertTrue(service(nextDay).dueTasks(15).get(0).getAsBoolean());
+		assertEquals(1, totpCalls.get());
 	}
 
 	@Test

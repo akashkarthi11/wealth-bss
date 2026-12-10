@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
@@ -68,7 +69,20 @@ public class UpstoxClient {
 		String form = "code=" + encode(code) + "&client_id=" + encode(apiKey) + "&client_secret=" + encode(apiSecret) + "&redirect_uri=" + encode(redirectUri) + "&grant_type=authorization_code";
 		HttpRequest request = builder(root(baseUrl) + WealthServiceConstants.UPSTOX_SESSION_PATH).header("Content-Type", "application/x-www-form-urlencoded")
 				.POST(HttpRequest.BodyPublishers.ofString(form)).build();
-		JsonNode answer = send("session", request, false);
+		return tokenOf(send("session", request, false));
+	}
+
+	// The automatic sign-in: the key, the PIN and the 6-digit code made from the saved TOTP secret for this moment. Upstox answers with the day's access token (good until its next 3:30 in the morning).
+	public String totpSession(String baseUrl, String apiKey, String totpSecret, String pin, long nowMillis) {
+		ObjectNode body = JSON.createObjectNode();
+		body.put("totp", totpCode(totpSecret, nowMillis));
+		body.put("pin", pin);
+		HttpRequest request = builder(root(baseUrl) + WealthServiceConstants.UPSTOX_TOTP_PATH).header("Content-Type", "application/json").header("x-api-key", apiKey)
+				.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
+		return tokenOf(send("totp-session", request, false));
+	}
+
+	private static String tokenOf(JsonNode answer) {
 		String token = answer.path("access_token").asText("");
 		if (token.isBlank()) {
 			token = answer.path("data").path("access_token").asText("");
@@ -77,6 +91,47 @@ public class UpstoxClient {
 			throw new Failure("Upstox did not return an access token", false);
 		}
 		return token;
+	}
+
+	// The 6-digit one-time code of the standard authenticator (RFC 6238: HMAC-SHA1, 30-second steps) for a base32 secret. An unusable secret is a refusal, not a retry.
+	public static String totpCode(String base32Secret, long nowMillis) {
+		byte[] key = base32(base32Secret);
+		long step = nowMillis / 1000L / 30L;
+		byte[] counter = java.nio.ByteBuffer.allocate(8).putLong(step).array();
+		try {
+			javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA1");
+			mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA1"));
+			byte[] hash = mac.doFinal(counter);
+			int offset = hash[hash.length - 1] & 0x0f;
+			int binary = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
+			return String.format("%06d", binary % 1_000_000);
+		} catch (java.security.GeneralSecurityException e) {
+			throw new Failure("The one-time code could not be made", true);
+		}
+	}
+
+	static byte[] base32(String text) {
+		String clean = text == null ? "" : text.replace(" ", "").replace("-", "").replace("=", "").toUpperCase(java.util.Locale.ROOT);
+		String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+		java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+		int buffer = 0;
+		int bits = 0;
+		for (char c : clean.toCharArray()) {
+			int value = alphabet.indexOf(c);
+			if (value < 0) {
+				throw new Failure("The TOTP secret is not valid", true);
+			}
+			buffer = (buffer << 5) | value;
+			bits += 5;
+			if (bits >= 8) {
+				out.write((buffer >> (bits - 8)) & 0xff);
+				bits -= 8;
+			}
+		}
+		if (out.size() == 0) {
+			throw new Failure("The TOTP secret is not valid", true);
+		}
+		return out.toByteArray();
 	}
 
 	public List<Holding> holdings(String baseUrl, String accessToken) {
@@ -126,6 +181,9 @@ public class UpstoxClient {
 			int status = response.statusCode();
 			if (status == 401 || status == 403) {
 				throw new Failure("Upstox refused the sign-in (HTTP " + status + ")", true);
+			}
+			if (status >= 400 && status < 500 && status != 429 && name.startsWith("totp")) {
+				throw new Failure("Upstox refused the automatic sign-in (HTTP " + status + ")", true);
 			}
 			if (status < 200 || status >= 300) {
 				throw new Failure("Upstox answered HTTP " + status, false);

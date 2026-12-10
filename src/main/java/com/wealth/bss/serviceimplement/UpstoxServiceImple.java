@@ -57,6 +57,12 @@ public class UpstoxServiceImple implements IfUpstoxService {
 	private static final String KEY_API = "apiKey";
 	private static final String KEY_SECRET = "apiSecret";
 	private static final String KEY_REDIRECT = "redirectUri";
+	private static final String KEY_PIN = "pin";
+	private static final String KEY_TOTP = "totpSecret";
+	private static final String KEY_AUTO_AT = "autoAt";
+	private static final String KEY_AUTO_OFF = "autoOff";
+	private static final Pattern PIN = Pattern.compile("^[0-9]{4,8}$");
+	private static final Pattern TOTP_SECRET = Pattern.compile("^[A-Z2-7]{16,128}$");
 	private static final String KEY_ACCESS = "accessToken";
 	private static final String KEY_ACCESS_AT = "accessAt";
 	private static final String KEY_NOTE = "fetchNote";
@@ -101,6 +107,9 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		dto.setProviderOn(usable(provider));
 		dto.setApiKeySet(filled(values.get(KEY_API)));
 		dto.setSecretSet(filled(values.get(KEY_SECRET)));
+		dto.setPinSet(filled(values.get(KEY_PIN)));
+		dto.setTotpSet(filled(values.get(KEY_TOTP)));
+		dto.setAutoSignIn(autoReady(values) && !filled(values.get(KEY_AUTO_OFF)));
 		dto.setSignedIn(signedIn(values));
 		dto.setRedirectUri(values.get(KEY_REDIRECT));
 		dto.setLoginUrl(filled(values.get(KEY_API)) && filled(values.get(KEY_REDIRECT))
@@ -121,7 +130,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 			throw new KarthiException(request == null ? BaseError.PROVIDER_INVALID : BaseError.PROVIDER_NOT_FOUND);
 		}
 		Map<String, String> values = valuesOf(userDao.find(userId, WealthServiceConstants.UPSTOX));
-		String before = values.get(KEY_API) + "|" + values.get(KEY_SECRET) + "|" + values.get(KEY_REDIRECT);
+		String before = values.get(KEY_API) + "|" + values.get(KEY_SECRET) + "|" + values.get(KEY_REDIRECT) + "|" + values.get(KEY_PIN) + "|" + values.get(KEY_TOTP);
 		Map<String, String> entered = new LinkedHashMap<>();
 		entered.put(KEY_API, request.getApiKey());
 		entered.put(KEY_SECRET, request.getApiSecret());
@@ -136,12 +145,33 @@ public class UpstoxServiceImple implements IfUpstoxService {
 				values.put(item.getKey(), value);
 			}
 		}
-		// the day's access belongs to the key and secret it was made with
-		if (!before.equals(values.get(KEY_API) + "|" + values.get(KEY_SECRET) + "|" + values.get(KEY_REDIRECT))) {
+		// the PIN and the TOTP secret are only checked for their shape here and kept encrypted with the rest; they are never returned or logged
+		String pin = request.getPin() == null ? "" : request.getPin().trim();
+		if (!pin.isEmpty()) {
+			if (!PIN.matcher(pin).matches()) {
+				throw new KarthiException(BaseError.PROVIDER_INVALID);
+			}
+			values.put(KEY_PIN, pin);
+		}
+		String secret = request.getTotpSecret() == null ? "" : request.getTotpSecret().replaceAll("[\\s=-]", "").toUpperCase(java.util.Locale.ROOT);
+		if (!secret.isEmpty()) {
+			if (!TOTP_SECRET.matcher(secret).matches()) {
+				throw new KarthiException(BaseError.PROVIDER_INVALID);
+			}
+			values.put(KEY_TOTP, secret);
+		}
+		// the day's access belongs to the key and secret it was made with; new details also lift an earlier refusal of the automatic sign-in
+		if (!before.equals(values.get(KEY_API) + "|" + values.get(KEY_SECRET) + "|" + values.get(KEY_REDIRECT) + "|" + values.get(KEY_PIN) + "|" + values.get(KEY_TOTP))) {
 			values.remove(KEY_ACCESS);
 			values.remove(KEY_ACCESS_AT);
+			values.remove(KEY_AUTO_OFF);
+			values.remove(KEY_AUTO_AT);
 		}
 		write(userId, values);
+		WealthConnectionEntity provider = providerRow();
+		if (autoReady(values) && !signedIn(values) && !filled(values.get(KEY_AUTO_OFF)) && usable(provider)) {
+			autoSignIn(userId, provider, values);
+		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return status();
 	}
@@ -200,6 +230,27 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		long now = clock.millis();
 		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.UPSTOX)) {
 			Map<String, String> values = valuesOf(row);
+			// No sign-in for today and the automatic one is set up: sign in by itself, then fetch. After a refusal it waits for new details; after a failed call it waits 30 minutes.
+			if (!signedIn(values) && autoReady(values) && !filled(values.get(KEY_AUTO_OFF)) && now - millis(values.get(KEY_AUTO_AT)) >= WealthServiceConstants.UPSTOX_AUTO_RETRY_MILLIS) {
+				String userId = row.getUserId();
+				WealthConnectionEntity provider = providerRow();
+				tasks.add(() -> {
+					try {
+						Map<String, String> own = valuesOf(userDao.find(userId, WealthServiceConstants.UPSTOX));
+						if (!autoSignIn(userId, provider, own)) {
+							return false;
+						}
+						fetchFor(userId, WealthServiceConstants.ACTOR_CRON);
+						return true;
+					} catch (KarthiException e) {
+						return false;
+					} catch (RuntimeException e) {
+						LOGGER.warn("Upstox automatic sign-in failed for a user: " + e.getClass().getSimpleName());
+						return false;
+					}
+				});
+				continue;
+			}
 			if (signedIn(values) && now - millis(values.get(KEY_AT)) >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS) {
 				String userId = row.getUserId();
 				tasks.add(() -> {
@@ -216,6 +267,38 @@ public class UpstoxServiceImple implements IfUpstoxService {
 			}
 		}
 		return tasks;
+	}
+
+	// The key, the PIN and the TOTP secret are all saved.
+	private static boolean autoReady(Map<String, String> values) {
+		return filled(values.get(KEY_API)) && filled(values.get(KEY_PIN)) && filled(values.get(KEY_TOTP));
+	}
+
+	// Signs in with the saved key, PIN and a fresh one-time code. Upstox refusing it stops further tries until the details are saved again (a wrong PIN tried over and over could lock the account);
+	// a call that did not get through is tried again after 30 minutes. The outcome is noted on the connection. Returns whether today's access is now saved.
+	private boolean autoSignIn(String userId, WealthConnectionEntity provider, Map<String, String> values) {
+		values.put(KEY_AUTO_AT, String.valueOf(clock.millis()));
+		try {
+			String access = client.totpSession(provider.getBaseUrl(), values.get(KEY_API), values.get(KEY_TOTP), values.get(KEY_PIN), clock.millis());
+			values.put(KEY_ACCESS, access);
+			values.put(KEY_ACCESS_AT, String.valueOf(clock.millis()));
+			values.remove(KEY_AUTO_OFF);
+			note(values, "Signed in automatically");
+			write(userId, values);
+			userDao.saveCheck(userId, WealthServiceConstants.UPSTOX, "ok");
+			return true;
+		} catch (UpstoxClient.Failure e) {
+			LOGGER.warn("Upstox automatic sign-in was not completed: " + e.getMessage());
+			if (e.refused()) {
+				values.put(KEY_AUTO_OFF, "1");
+				note(values, "Failed: Upstox refused the automatic sign-in. Check the key, PIN and TOTP secret and save them again");
+				userDao.saveCheck(userId, WealthServiceConstants.UPSTOX, "failed");
+			} else {
+				note(values, "Failed: Upstox could not be reached for the automatic sign-in; it tries again");
+			}
+			write(userId, values);
+			return false;
+		}
 	}
 
 	private void fetchFor(String userId, String actor) {
