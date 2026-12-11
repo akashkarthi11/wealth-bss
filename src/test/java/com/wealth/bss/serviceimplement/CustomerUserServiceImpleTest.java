@@ -118,6 +118,17 @@ class CustomerUserServiceImpleTest {
 	}
 
 	@Test
+	void aDeactivatedUserIsRefusedOnlyAfterTheRightPassword() {
+		WealthUserCredentialEntity off = credential("user");
+		off.setActive(Boolean.FALSE);
+		when(dao.findCredentialByEmail(any(PaginationDto.class))).thenReturn(off);
+		assertEquals(BaseError.USER_DEACTIVATED, code(() -> service.login(login("owner@example.com", GOOD))));
+		assertEquals(BaseError.PASSWORD_MISMATCH, code(() -> service.login(login("owner@example.com", "wrong-password-1"))));
+		verify(jwt, never()).generateToken(anyString(), anyMap());
+		verify(limiter, never()).reset(anyString());
+	}
+
+	@Test
 	void adminGetsEveryMenu() {
 		when(dao.findCredentialByEmail(any(PaginationDto.class))).thenReturn(credential("admin"));
 		assertNull(service.login(login("owner@example.com", GOOD)).getUser().getMenus());

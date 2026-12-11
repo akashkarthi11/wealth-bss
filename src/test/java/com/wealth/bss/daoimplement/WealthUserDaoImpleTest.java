@@ -7,6 +7,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,6 +41,20 @@ class WealthUserDaoImpleTest {
 		PaginationDto dto = new PaginationDto();
 		dto.setId("abc");
 		assertNull(new WealthUserDaoImple(jdbc).findById(dto));
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void updateActiveSendsTheFlagAndTheIdAndEndsEverySession() {
+		JdbcTemplate jdbc = mock(JdbcTemplate.class);
+		WealthUserEntity row = new WealthUserEntity();
+		row.setActive(Boolean.FALSE);
+		when(jdbc.query(eq(QueryConstants.UPDATE_USER_ACTIVE), any(RowMapper.class), eq(false), eq("abc"))).thenReturn(List.of(row));
+		WealthUserEntity change = new WealthUserEntity();
+		change.setId("abc");
+		change.setActive(Boolean.FALSE);
+		assertEquals(Boolean.FALSE, new WealthUserDaoImple(jdbc).updateActive(change).getActive());
+		assertEquals(true, QueryConstants.UPDATE_USER_ACTIVE.contains("SESSION_VERSION = SESSION_VERSION + 1"));
 	}
 
 	@Test

@@ -32,4 +32,7 @@ public interface IfWealthUserDao {
 	// entity.id and entity.role: sets the role and bumps the session version so the user is signed out and the new menus apply at once.
 	// Returns null when the id is unknown.
 	WealthUserEntity updateRole(WealthUserEntity entity);
+
+	// entity.id and entity.active: turns the sign-in off or on and bumps the session version. Returns null when the id is unknown.
+	WealthUserEntity updateActive(WealthUserEntity entity);
 }

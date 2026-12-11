@@ -96,6 +96,11 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 			LOGGER.info(WealthServiceConstants.EXITING + methodName + WealthServiceConstants.LOG_REJECTED);
 			throw new KarthiException(BaseError.PASSWORD_MISMATCH);
 		}
+		// Said only after the right password, so it tells a stranger nothing about which emails exist.
+		if (Boolean.FALSE.equals(user.getActive())) {
+			LOGGER.info(WealthServiceConstants.EXITING + methodName + WealthServiceConstants.LOG_REJECTED);
+			throw new KarthiException(BaseError.USER_DEACTIVATED);
+		}
 		rateLimiter.reset(emailKey);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + WealthServiceConstants.LOG_SIGNED_IN);
 		return signedIn(GenericAssembler.toDTO(user, UserDto.class), user.getSessionVersion());

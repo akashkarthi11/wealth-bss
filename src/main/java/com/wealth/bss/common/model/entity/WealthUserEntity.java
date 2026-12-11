@@ -14,6 +14,8 @@ public class WealthUserEntity extends GenericEntity {
 	private String email;
 	private String role;
 	private Integer sessionVersion;
+	// False when the admin deactivated the user. Null when the query did not read it: treat as active.
+	private Boolean active;
 	// Profile details (My profile); null when not set.
 	private String displayName;
 	private String mobile;

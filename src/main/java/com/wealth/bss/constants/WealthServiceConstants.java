@@ -467,6 +467,8 @@ public final class WealthServiceConstants {
 	public static final String ROLES_CREATE = "/roles/create";
 	public static final String USERS_LIST = "/users/list";
 	public static final String USERS_SET_ROLE = "/users/set-role";
+	public static final String USERS_SET_ACTIVE = "/users/set-active";
+	public static final String USERS_REMOVE = "/users/remove";
 	public static final int ROLE_LABEL_MAX_LENGTH = 40;
 	public static final int ROLE_KEY_MAX_LENGTH = 30;
 	public static final String STARTING_MENU = "overview";

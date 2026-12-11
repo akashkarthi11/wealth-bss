@@ -16,6 +16,9 @@ import com.wealth.common.model.dto.admin.RecordsRequestDto;
 import com.wealth.common.model.dto.admin.RoleCreateRequestDto;
 import com.wealth.common.model.dto.admin.RoleDto;
 import com.wealth.common.model.dto.admin.UserAccessDto;
+import com.wealth.common.model.dto.admin.UserActiveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemoveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemovedDto;
 import com.wealth.common.model.dto.admin.UserRoleRequestDto;
 import com.wealth.common.model.dto.admin.RoleMenusDto;
 import com.wealth.common.model.dto.admin.RolesOverviewDto;
@@ -68,6 +71,24 @@ public class AdminServiceController implements IfAdminServiceContract {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		return responseTemplate.apires(adminService.setUserRole(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<UserAccessDto, Void>> setUserActive(UserActiveRequestDto request) throws KarthiException {
+		LOGGER.info("Entering setUserActive");
+		if (request == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return responseTemplate.apires(adminService.setUserActive(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<UserRemovedDto, Void>> removeUser(UserRemoveRequestDto request) throws KarthiException {
+		LOGGER.info("Entering removeUser");
+		if (request == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return responseTemplate.apires(adminService.removeUser(request), BaseError.Success);
 	}
 
 	@Override

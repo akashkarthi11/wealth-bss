@@ -15,6 +15,8 @@ public class WealthUserCredentialEntity extends GenericEntity {
 	private String passwordHash;
 	private String role;
 	private Integer sessionVersion;
+	// False when the admin deactivated the user: the sign-in is refused.
+	private Boolean active;
 
 	@Override
 	public String tableName() {

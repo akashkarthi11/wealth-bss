@@ -6,6 +6,9 @@ import com.wealth.common.model.dto.admin.RecordsRequestDto;
 import com.wealth.common.model.dto.admin.RoleCreateRequestDto;
 import com.wealth.common.model.dto.admin.RoleDto;
 import com.wealth.common.model.dto.admin.UserAccessDto;
+import com.wealth.common.model.dto.admin.UserActiveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemoveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemovedDto;
 import com.wealth.common.model.dto.admin.UserRoleRequestDto;
 import com.wealth.common.model.dto.admin.RoleMenusDto;
 import com.wealth.common.model.dto.admin.RolesOverviewDto;
@@ -28,6 +31,13 @@ public interface IfAdminService {
 
 	// Gives a user another role and signs them out. Refused: your own role, the last admin, a role that does not exist.
 	UserAccessDto setUserRole(UserRoleRequestDto request);
+
+	// Admin only, never on the caller's own account. Turns a user's sign-in off or on; they are signed out and their data stays.
+	UserAccessDto setUserActive(UserActiveRequestDto request);
+
+	// Admin only, never on the caller's own account. Deletes the user and everything they recorded, after a copy to the backup tables.
+	// The request names the user's email as confirmation. USER_REMOVE_FAILED means nothing was deleted.
+	UserRemovedDto removeUser(UserRemoveRequestDto request);
 
 	// The caller's saved records, newest first, optionally filtered by name or key.
 	List<SnapshotDto> listRecords(RecordsRequestDto request);

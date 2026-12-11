@@ -17,13 +17,13 @@ public final class QueryConstants {
 	private static final String WEALTH_ACCOUNT_SPLIT_MOVES = "WEALTH_ACCOUNT_SPLIT_MOVES";
 
 	// password_hash is never selected here
-	public static final String FIND_WEALTH_USER_BY_ID = "SELECT ID, EMAIL, ROLE, SESSION_VERSION, DISPLAY_NAME, MOBILE, PREF_DATE_FORMAT, PREF_HOME, UPI_ID, CREATED_AT AS CRTD_DT FROM " + WEALTH_USERS + " WHERE ID = CAST(? AS UUID)";
+	public static final String FIND_WEALTH_USER_BY_ID = "SELECT ID, EMAIL, ROLE, SESSION_VERSION, ACTIVE, DISPLAY_NAME, MOBILE, PREF_DATE_FORMAT, PREF_HOME, UPI_ID, CREATED_AT AS CRTD_DT FROM " + WEALTH_USERS + " WHERE ID = CAST(? AS UUID)";
 
 	// the user's own profile details; a null value clears it
 	public static final String UPDATE_WEALTH_USER_PROFILE = "UPDATE " + WEALTH_USERS + " SET DISPLAY_NAME = ?, MOBILE = ?, PREF_DATE_FORMAT = ?, PREF_HOME = ?, UPI_ID = ? WHERE ID = CAST(? AS UUID) "
 			+ "RETURNING ID, EMAIL, ROLE, SESSION_VERSION, DISPLAY_NAME, MOBILE, PREF_DATE_FORMAT, PREF_HOME, UPI_ID, CREATED_AT AS CRTD_DT";
 
-	public static final String FIND_CREDENTIAL_BY_EMAIL = "SELECT ID, EMAIL, PASSWORD_HASH, ROLE, SESSION_VERSION FROM " + WEALTH_USERS + " WHERE EMAIL = ?";
+	public static final String FIND_CREDENTIAL_BY_EMAIL = "SELECT ID, EMAIL, PASSWORD_HASH, ROLE, SESSION_VERSION, ACTIVE FROM " + WEALTH_USERS + " WHERE EMAIL = ?";
 
 	public static final String INSERT_WEALTH_USER = "INSERT INTO " + WEALTH_USERS + " (EMAIL, PASSWORD_HASH) VALUES (?, ?) ON CONFLICT (EMAIL) DO NOTHING RETURNING ID, EMAIL, ROLE, SESSION_VERSION, CREATED_AT AS CRTD_DT";
 
@@ -551,7 +551,9 @@ public final class QueryConstants {
 
 	public static final String REVOKE_SMS_DEVICE = "UPDATE WEALTH_SMS_DEVICES SET REVOKED_AT = NOW() WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND REVOKED_AT IS NULL";
 
-	public static final String FIND_SMS_DEVICE_BY_TOKEN = "SELECT CAST(ID AS TEXT) AS ID, CAST(USER_ID AS TEXT) AS USER_ID FROM WEALTH_SMS_DEVICES WHERE TOKEN_HASH = ? AND REVOKED_AT IS NULL";
+	// a deactivated user's phone is refused like an unknown one
+	public static final String FIND_SMS_DEVICE_BY_TOKEN = "SELECT CAST(D.ID AS TEXT) AS ID, CAST(D.USER_ID AS TEXT) AS USER_ID FROM WEALTH_SMS_DEVICES D JOIN WEALTH_USERS U ON U.ID = D.USER_ID AND U.ACTIVE "
+			+ "WHERE D.TOKEN_HASH = ? AND D.REVOKED_AT IS NULL";
 
 	public static final String TOUCH_SMS_DEVICE = "UPDATE WEALTH_SMS_DEVICES SET LAST_SEEN_AT = NOW(), LAST_READ = ?, LAST_SAVED = ? WHERE ID = CAST(? AS UUID)";
 
@@ -728,11 +730,41 @@ public final class QueryConstants {
 
 	public static final String INSERT_ROLE = "INSERT INTO WEALTH_ROLES (ROLE, LABEL) VALUES (?, ?) ON CONFLICT (ROLE) DO NOTHING RETURNING ROLE, LABEL, LOCKED";
 
-	public static final String FIND_ALL_USERS = "SELECT ID, EMAIL, ROLE, SESSION_VERSION, CREATED_AT AS CRTD_DT FROM WEALTH_USERS ORDER BY EMAIL";
+	public static final String FIND_ALL_USERS = "SELECT ID, EMAIL, ROLE, SESSION_VERSION, ACTIVE, CREATED_AT AS CRTD_DT FROM WEALTH_USERS ORDER BY EMAIL";
 
 	// a new role bumps SESSION_VERSION, which signs the user out so the new menus apply at once
 	public static final String UPDATE_USER_ROLE = "UPDATE WEALTH_USERS SET ROLE = ?, SESSION_VERSION = SESSION_VERSION + 1 WHERE ID = CAST(? AS UUID) "
-			+ "RETURNING ID, EMAIL, ROLE, SESSION_VERSION, CREATED_AT AS CRTD_DT";
+			+ "RETURNING ID, EMAIL, ROLE, SESSION_VERSION, ACTIVE, CREATED_AT AS CRTD_DT";
+
+	// deactivating or activating bumps SESSION_VERSION too, so every token the user holds stops working
+	public static final String UPDATE_USER_ACTIVE = "UPDATE WEALTH_USERS SET ACTIVE = ?, SESSION_VERSION = SESSION_VERSION + 1 WHERE ID = CAST(? AS UUID) "
+			+ "RETURNING ID, EMAIL, ROLE, SESSION_VERSION, ACTIVE, CREATED_AT AS CRTD_DT";
+
+	// ---- removing a user for good (tables wealth_removed_users, wealth_removed_user_data) ----
+	// the row lock stops two removals of the same user running together
+	public static final String FIND_USER_FOR_REMOVAL = "SELECT ID, EMAIL, ROLE FROM WEALTH_USERS WHERE ID = CAST(? AS UUID) FOR UPDATE";
+
+	// every table that holds rows by USER_ID, read from the catalog so a new table is never missed
+	public static final String FIND_USER_OWNED_TABLES = "SELECT C.RELNAME FROM PG_CLASS C JOIN PG_ATTRIBUTE A ON A.ATTRELID = C.OID AND A.ATTNAME = 'user_id' AND NOT A.ATTISDROPPED "
+			+ "WHERE C.RELKIND = 'r' AND C.RELNAMESPACE = CAST('public' AS REGNAMESPACE) AND C.RELNAME LIKE 'wealth\\_%' ORDER BY C.RELNAME";
+
+	// every foreign key with what it does when the parent row goes (c delete, a or r block, n or d clear): child, parent, rule, columns of each side
+	public static final String FIND_DELETE_LINKS = "SELECT CH.RELNAME, PA.RELNAME, CAST(C.CONFDELTYPE AS TEXT), "
+			+ "(SELECT STRING_AGG(A.ATTNAME, ',' ORDER BY K.ORD) FROM UNNEST(C.CONKEY) WITH ORDINALITY K(ATT, ORD) JOIN PG_ATTRIBUTE A ON A.ATTRELID = C.CONRELID AND A.ATTNUM = K.ATT), "
+			+ "(SELECT STRING_AGG(A.ATTNAME, ',' ORDER BY K.ORD) FROM UNNEST(C.CONFKEY) WITH ORDINALITY K(ATT, ORD) JOIN PG_ATTRIBUTE A ON A.ATTRELID = C.CONFRELID AND A.ATTNUM = K.ATT) "
+			+ "FROM PG_CONSTRAINT C JOIN PG_CLASS CH ON CH.OID = C.CONRELID JOIN PG_CLASS PA ON PA.OID = C.CONFRELID "
+			+ "WHERE C.CONTYPE = 'f' AND C.CONNAMESPACE = CAST('public' AS REGNAMESPACE) ORDER BY CH.RELNAME, C.CONNAME";
+
+	public static final String INSERT_REMOVED_USER = "INSERT INTO WEALTH_REMOVED_USERS (REMOVED_USER, EMAIL, ROLE, REMOVED_BY) VALUES (CAST(? AS UUID), ?, ?, CAST(NULLIF(?, '') AS UUID)) RETURNING CAST(ID AS TEXT)";
+
+	// %s: the row expression, the table and the filter of the user's rows; all three are built from catalog names, never from a request
+	public static final String COPY_REMOVED_USER_ROWS = "INSERT INTO WEALTH_REMOVED_USER_DATA (REMOVAL_ID, TABLE_NAME, ROW_COUNT, DATA) "
+			+ "SELECT CAST(? AS UUID), ?, COUNT(*), JSONB_AGG(%s) FROM %s WHERE %s HAVING COUNT(*) > 0";
+
+	public static final String DELETE_REMOVED_USER_ROWS = "DELETE FROM %s WHERE %s";
+
+	public static final String UPDATE_REMOVED_USER_COUNTS = "UPDATE WEALTH_REMOVED_USERS SET TABLE_COUNT = ?, ROW_COUNT = ? WHERE ID = CAST(? AS UUID) "
+			+ "RETURNING CAST(ID AS TEXT) AS ID, CAST(REMOVED_USER AS TEXT) AS REMOVED_USER, EMAIL, ROLE, TABLE_COUNT, ROW_COUNT";
 
 	// ---- fetched investments (tables wealth_instruments, wealth_holdings, wealth_instrument_prices) ----
 	// an existing instrument keeps everything it has; only an empty ISIN or exchange is filled in (the update also makes RETURNING give its id)

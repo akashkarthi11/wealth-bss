@@ -98,6 +98,18 @@ public class WealthUserDaoImple extends WealthBaseDaoImple implements IfWealthUs
 	}
 
 	@Override
+	@Transactional
+	public WealthUserEntity updateActive(WealthUserEntity entity) {
+		String methodName = "updateActive";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		setActor(entity);
+		List<WealthUserEntity> rows = jdbcTemplate.query(QueryConstants.UPDATE_USER_ACTIVE, new BeanPropertyRowMapper<>(WealthUserEntity.class), Boolean.TRUE.equals(entity.getActive()),
+				entity.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | updated=" + rows.size());
+		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
 	public WealthUserEntity updatePassword(WealthUserCredentialEntity credential) {
 		String methodName = "updatePassword";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);

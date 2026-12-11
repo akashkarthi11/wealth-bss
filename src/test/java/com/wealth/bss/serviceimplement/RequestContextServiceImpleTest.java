@@ -98,6 +98,16 @@ class RequestContextServiceImpleTest {
 	}
 
 	@Test
+	void aDeactivatedUserHasNoContextAndNothingIsCached() {
+		WealthUserEntity off = user();
+		off.setActive(Boolean.FALSE);
+		when(cache.getCacheData(KEY)).thenReturn(null);
+		when(dao.findById(any(PaginationDto.class))).thenReturn(off);
+		assertNull(service.getRequestHeaderCache(ID));
+		verify(cache, never()).setCacheData(anyString(), anyString());
+	}
+
+	@Test
 	void evictRemovesTheKeyAndIgnoresBadIdsAndRedisErrors() {
 		service.evict(ID);
 		verify(cache).removeCacheData(KEY);

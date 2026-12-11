@@ -44,6 +44,7 @@ class AdminServiceImpleTest {
 	private IfWealthSnapshotDao snapshots;
 	private com.wealth.bss.common.model.dao.IfWealthMenuDao menuDao;
 	private com.wealth.bss.nexus.service.IfNexusReadService readCache;
+	private com.wealth.bss.common.model.dao.IfWealthUserRemovalDao removals;
 	private AdminServiceImple service;
 
 	// A small menu table: four entries a role can be given (one is a submenu of banks) and two the admin always has.
@@ -80,7 +81,8 @@ class AdminServiceImpleTest {
 				entry("settings", null, true, true, 50), entry("settings-menus", "settings", true, true, 60)));
 		when(roles.findAllRoles()).thenReturn(List.of(role("admin", "Admin", true), role("user", "User", false), role("family", "Family", false)));
 		readCache = mock(com.wealth.bss.nexus.service.IfNexusReadService.class);
-		service = new AdminServiceImple(context, users, roles, snapshots, menuDao, readCache);
+		removals = mock(com.wealth.bss.common.model.dao.IfWealthUserRemovalDao.class);
+		service = new AdminServiceImple(context, users, roles, snapshots, menuDao, readCache, removals);
 		RequestHeaderUtil.setUserId(ADMIN_ID);
 	}
 
@@ -353,6 +355,124 @@ class AdminServiceImpleTest {
 		when(users.updateRole(any())).thenReturn(user(OTHER_ID, "b@example.com", "user"));
 		service.setUserRole(roleChange(OTHER_ID, "user"));
 		verify(users).updateRole(any());
+	}
+
+	private com.wealth.common.model.dto.admin.UserActiveRequestDto activeChange(String userId, Boolean active) {
+		com.wealth.common.model.dto.admin.UserActiveRequestDto r = new com.wealth.common.model.dto.admin.UserActiveRequestDto();
+		r.setUserId(userId);
+		r.setActive(active);
+		return r;
+	}
+
+	private com.wealth.common.model.dto.admin.UserRemoveRequestDto removal(String userId, String email) {
+		com.wealth.common.model.dto.admin.UserRemoveRequestDto r = new com.wealth.common.model.dto.admin.UserRemoveRequestDto();
+		r.setUserId(userId);
+		r.setEmail(email);
+		return r;
+	}
+
+	private com.wealth.bss.common.model.entity.WealthUserEntity user(String id, String email, String role, boolean active) {
+		com.wealth.bss.common.model.entity.WealthUserEntity u = user(id, email, role);
+		u.setActive(active);
+		return u;
+	}
+
+	@Test
+	void theUsersListSaysWhoIsDeactivatedAndAUserReadWithoutTheFlagCountsAsActive() {
+		when(users.findAll()).thenReturn(List.of(user(ADMIN_ID, "a@example.com", "admin"), user(OTHER_ID, "b@example.com", "user", false)));
+		assertEquals(List.of(true, false), service.listUsers().stream().map(u -> u.isActive()).toList());
+	}
+
+	@Test
+	void anAdminDeactivatesAUserWhoIsThenSignedOutAndActivatesThemAgain() {
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		when(users.updateActive(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", false));
+
+		assertEquals(false, service.setUserActive(activeChange(OTHER_ID, false)).isActive());
+
+		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthUserEntity> change = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthUserEntity.class);
+		verify(users).updateActive(change.capture());
+		assertEquals(OTHER_ID, change.getValue().getId());
+		assertEquals(Boolean.FALSE, change.getValue().getActive());
+		verify(context).evict(OTHER_ID);
+
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", false));
+		when(users.updateActive(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		assertEquals(true, service.setUserActive(activeChange(OTHER_ID, true)).isActive());
+	}
+
+	@Test
+	void aUserAlreadyInTheAskedStateIsLeftAloneSoTheyAreNotSignedOut() {
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		assertEquals(true, service.setUserActive(activeChange(OTHER_ID, true)).isActive());
+		verify(users, never()).updateActive(any());
+		verify(context, never()).evict(any());
+	}
+
+	@Test
+	void deactivateAndRemoveAreForTheAdminAloneEvenForARoleThatHoldsTheUsersScreen() {
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.setUserActive(activeChange(OTHER_ID, false))));
+		assertEquals(BaseError.ADMIN_ONLY_ACTION, codeOf(() -> service.removeUser(removal(OTHER_ID, "b@example.com"))));
+		verify(users, never()).updateActive(any());
+		verify(removals, never()).remove(any());
+	}
+
+	@Test
+	void deactivateAndRemoveAreRefusedForYourOwnAccountBadIdsUnknownUsersAndAMissingChoice() {
+		assertEquals(BaseError.OWN_ACCOUNT, codeOf(() -> service.setUserActive(activeChange(ADMIN_ID, false))));
+		assertEquals(BaseError.OWN_ACCOUNT, codeOf(() -> service.removeUser(removal(ADMIN_ID.toUpperCase(), "a@example.com"))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.setUserActive(activeChange("not-an-id", false))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.removeUser(removal(null, "b@example.com"))));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.setUserActive(null)));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.removeUser(null)));
+
+		when(users.findById(any())).thenReturn(null);
+		assertEquals(BaseError.USER_NOT_FOUND, codeOf(() -> service.setUserActive(activeChange(OTHER_ID, false))));
+		assertEquals(BaseError.USER_NOT_FOUND, codeOf(() -> service.removeUser(removal(OTHER_ID, "b@example.com"))));
+
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.setUserActive(activeChange(OTHER_ID, null))));
+		verify(users, never()).updateActive(any());
+		verify(removals, never()).remove(any());
+	}
+
+	@Test
+	void removingNeedsThatUsersEmailTypedAndReportsWhatWasDeleted() {
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		assertEquals(BaseError.USER_REMOVE_EMAIL_MISMATCH, codeOf(() -> service.removeUser(removal(OTHER_ID, "a@example.com"))));
+		assertEquals(BaseError.USER_REMOVE_EMAIL_MISMATCH, codeOf(() -> service.removeUser(removal(OTHER_ID, null))));
+		verify(removals, never()).remove(any());
+
+		com.wealth.bss.common.model.entity.WealthRemovedUserEntity done = new com.wealth.bss.common.model.entity.WealthRemovedUserEntity();
+		done.setEmail("b@example.com");
+		done.setTableCount(7);
+		done.setRowCount(412L);
+		when(removals.remove(any())).thenReturn(done);
+
+		com.wealth.common.model.dto.admin.UserRemovedDto result = service.removeUser(removal(OTHER_ID, " B@Example.com "));
+
+		assertEquals("b@example.com", result.getEmail());
+		assertEquals(7, result.getTables());
+		assertEquals(412L, result.getRows());
+		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthRemovedUserEntity> asked = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthRemovedUserEntity.class);
+		verify(removals).remove(asked.capture());
+		assertEquals(OTHER_ID, asked.getValue().getRemovedUser());
+		assertEquals(ADMIN_ID, asked.getValue().getRemovedBy());
+		verify(context).evict(OTHER_ID);
+	}
+
+	@Test
+	void aRemovalThatFailsInTheDatabaseIsReportedAsNothingDeletedAndAUserGoneMeanwhileAsNotFound() {
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		when(removals.remove(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("blocked"));
+		assertEquals(BaseError.USER_REMOVE_FAILED, codeOf(() -> service.removeUser(removal(OTHER_ID, "b@example.com"))));
+		verify(context, never()).evict(any());
+
+		org.mockito.Mockito.reset(removals);
+		when(removals.remove(any())).thenReturn(null);
+		assertEquals(BaseError.USER_NOT_FOUND, codeOf(() -> service.removeUser(removal(OTHER_ID, "b@example.com"))));
 	}
 
 	@Test

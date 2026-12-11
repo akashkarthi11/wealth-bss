@@ -54,6 +54,11 @@ public class RequestContextServiceImple implements IfRequestContextService {
 			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | user not found");
 			return null;
 		}
+		// A deactivated user has no context, so the interceptor refuses every token of theirs.
+		if (Boolean.FALSE.equals(user.getActive())) {
+			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | user deactivated");
+			return null;
+		}
 		ThreadLocalDto dto = toDto(user);
 		writeCache(key, dto);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | loaded from database");

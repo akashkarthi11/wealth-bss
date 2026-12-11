@@ -14,6 +14,8 @@ import com.wealth.bss.common.model.entity.WealthRoleEntity;
 import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.common.model.dao.IfWealthSnapshotDao;
 import com.wealth.bss.common.model.dao.IfWealthUserDao;
+import com.wealth.bss.common.model.dao.IfWealthUserRemovalDao;
+import com.wealth.bss.common.model.entity.WealthRemovedUserEntity;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthRoleMenuEntity;
 import com.wealth.bss.common.model.entity.WealthSnapshotEntity;
@@ -30,6 +32,9 @@ import com.wealth.common.model.dto.admin.MenuDto;
 import com.wealth.common.model.dto.admin.RecordsRequestDto;
 import com.wealth.common.model.dto.admin.RoleCreateRequestDto;
 import com.wealth.common.model.dto.admin.UserAccessDto;
+import com.wealth.common.model.dto.admin.UserActiveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemoveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemovedDto;
 import com.wealth.common.model.dto.admin.UserRoleRequestDto;
 import com.wealth.common.model.dto.admin.RoleDto;
 import com.wealth.common.model.dto.admin.RoleMenusDto;
@@ -51,10 +56,12 @@ public class AdminServiceImple implements IfAdminService {
 	private final IfWealthSnapshotDao wealthSnapshotDao;
 	private final IfWealthMenuDao wealthMenuDao;
 	private final IfNexusReadService nexusReadService;
+	private final IfWealthUserRemovalDao wealthUserRemovalDao;
 
 	public AdminServiceImple(IfRequestContextService requestContextService, IfWealthUserDao wealthUserDao, IfWealthRoleDao wealthRoleDao,
-			IfWealthSnapshotDao wealthSnapshotDao, IfWealthMenuDao wealthMenuDao, IfNexusReadService nexusReadService) {
+			IfWealthSnapshotDao wealthSnapshotDao, IfWealthMenuDao wealthMenuDao, IfNexusReadService nexusReadService, IfWealthUserRemovalDao wealthUserRemovalDao) {
 		this.nexusReadService = nexusReadService;
+		this.wealthUserRemovalDao = wealthUserRemovalDao;
 		this.requestContextService = requestContextService;
 		this.wealthUserDao = wealthUserDao;
 		this.wealthRoleDao = wealthRoleDao;
@@ -241,11 +248,88 @@ public class AdminServiceImple implements IfAdminService {
 		return toAccess(saved);
 	}
 
+	@Override
+	public UserAccessDto setUserActive(UserActiveRequestDto request) {
+		String methodName = "setUserActive";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		WealthUserEntity user = otherUserForAdmin(request == null ? null : request.getUserId());
+		if (request.getActive() == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		boolean active = request.getActive();
+		// Already as asked: nothing is written, so an active user is not signed out for no reason.
+		if (active == !Boolean.FALSE.equals(user.getActive())) {
+			return toAccess(user);
+		}
+		WealthUserEntity change = new WealthUserEntity();
+		change.setId(user.getId());
+		change.setActive(active);
+		WealthUserEntity saved = wealthUserDao.updateActive(change);
+		if (saved == null) {
+			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		requestContextService.evict(saved.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | active=" + active + " by=" + RequestHeaderUtil.getUserId());
+		return toAccess(saved);
+	}
+
+	@Override
+	public UserRemovedDto removeUser(UserRemoveRequestDto request) {
+		String methodName = "removeUser";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		WealthUserEntity user = otherUserForAdmin(request == null ? null : request.getUserId());
+		// The admin types the user's email to confirm; the server checks it too, so a wrong id cannot remove someone else.
+		if (request.getEmail() == null || !request.getEmail().trim().equalsIgnoreCase(user.getEmail())) {
+			throw new KarthiException(BaseError.USER_REMOVE_EMAIL_MISMATCH);
+		}
+		WealthRemovedUserEntity removal = new WealthRemovedUserEntity();
+		removal.setRemovedUser(user.getId());
+		removal.setRemovedBy(RequestHeaderUtil.getUserId());
+		WealthRemovedUserEntity saved;
+		try {
+			saved = wealthUserRemovalDao.remove(removal);
+		} catch (RuntimeException e) {
+			// Rolled back: the user and every row are as they were. The cause is logged by its type only, never with row content.
+			LOGGER.error("User removal failed and was rolled back: " + e.getClass().getSimpleName());
+			throw new KarthiException(BaseError.USER_REMOVE_FAILED);
+		}
+		if (saved == null) {
+			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		requestContextService.evict(user.getId());
+		UserRemovedDto dto = new UserRemovedDto();
+		dto.setEmail(saved.getEmail());
+		dto.setTables(saved.getTableCount() == null ? 0 : saved.getTableCount());
+		dto.setRows(saved.getRowCount() == null ? 0 : saved.getRowCount());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | tables=" + dto.getTables() + " rows=" + dto.getRows() + " by=" + RequestHeaderUtil.getUserId());
+		return dto;
+	}
+
+	// Deactivate and remove are for the admin alone, and never on the admin's own account: so one active admin always remains.
+	private WealthUserEntity otherUserForAdmin(String userId) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_USERS);
+		requestContextService.requireAdmin();
+		if (userId == null || !USER_ID.matcher(userId).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (userId.equalsIgnoreCase(RequestHeaderUtil.getUserId())) {
+			throw new KarthiException(BaseError.OWN_ACCOUNT);
+		}
+		PaginationDto lookup = new PaginationDto();
+		lookup.setId(userId);
+		WealthUserEntity user = wealthUserDao.findById(lookup);
+		if (user == null) {
+			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		return user;
+	}
+
 	private UserAccessDto toAccess(WealthUserEntity user) {
 		UserAccessDto dto = new UserAccessDto();
 		dto.setId(user.getId());
 		dto.setEmail(user.getEmail());
 		dto.setRole(user.getRole());
+		dto.setActive(!Boolean.FALSE.equals(user.getActive()));
 		return dto;
 	}
 

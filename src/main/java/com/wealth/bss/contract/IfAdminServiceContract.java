@@ -14,6 +14,9 @@ import com.wealth.common.model.dto.admin.RecordsRequestDto;
 import com.wealth.common.model.dto.admin.RoleCreateRequestDto;
 import com.wealth.common.model.dto.admin.RoleDto;
 import com.wealth.common.model.dto.admin.UserAccessDto;
+import com.wealth.common.model.dto.admin.UserActiveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemoveRequestDto;
+import com.wealth.common.model.dto.admin.UserRemovedDto;
 import com.wealth.common.model.dto.admin.UserRoleRequestDto;
 import com.wealth.common.model.dto.admin.RoleMenusDto;
 import com.wealth.common.model.dto.admin.RolesOverviewDto;
@@ -37,6 +40,12 @@ public interface IfAdminServiceContract {
 
 	@PostMapping(WealthServiceConstants.USERS_SET_ROLE)
 	ResponseEntity<ApiResponse<UserAccessDto, Void>> setUserRole(@RequestBody UserRoleRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.USERS_SET_ACTIVE)
+	ResponseEntity<ApiResponse<UserAccessDto, Void>> setUserActive(@RequestBody UserActiveRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.USERS_REMOVE)
+	ResponseEntity<ApiResponse<UserRemovedDto, Void>> removeUser(@RequestBody UserRemoveRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.RECORDS_LIST)
 	ResponseEntity<ApiResponse<List<SnapshotDto>, Void>> recordsList(@RequestBody(required = false) RecordsRequestDto request)
