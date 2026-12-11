@@ -66,7 +66,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	private static final int LOOK_BACK_DAYS = 7;
 	private static final int MIN_LIST_ROWS = 50;
 	private static final String ARCHIVE = "https://nsearchives.nseindia.com";
-	static final String LIST_PATH = "/content/indices/ind_nifty200list.csv";
+	static final String LIST_PATH = "/content/indices/ind_niftytotalmarket_list.csv";
 	static final String HIGH_LOW_PATH = "/content/CM_52_wk_High_low_%s.csv";
 	static final String PRICES_PATH = "/products/content/sec_bhavdata_full_%s.csv";
 	static final String EVIDENCE_NOT_COMPLETE = "Evidence not complete";

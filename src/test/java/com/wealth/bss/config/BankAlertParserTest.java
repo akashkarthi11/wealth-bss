@@ -117,6 +117,14 @@ class BankAlertParserTest {
 	}
 
 	@Test
+	void anySenderUnderBankDotInIsABank() {
+		Alert alert = BankAlertParser.parse("alerts@somenewbank.bank.in", "Rs. 300.00 debited from A/c XX2468 on 09-12-2026 towards VPA shop@upi", "2026-12-09");
+		assertEquals("SOMENEWBANK", alert.bank());
+		assertEquals("2468", alert.lastDigits());
+		assertNull(BankAlertParser.parse("alerts@notbank.in", "Rs. 300.00 debited from A/c XX2468 on 09-12-2026", "2026-12-09"));
+	}
+
+	@Test
 	void theGeneralReaderSkipsOtpFailedAndBalanceOnlyMails() {
 		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Your OTP for the transaction of Rs.500.00 is 123456. Do not share.", "2026-12-01"));
 		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Rs.500.00 could not be debited from A/c XX1234: transaction failed.", "2026-12-01"));

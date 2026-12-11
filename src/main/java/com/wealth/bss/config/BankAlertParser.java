@@ -56,7 +56,10 @@ public final class BankAlertParser {
 				{ "Karur Vysya", "kvb.co.in" }, { "City Union", "cityunionbank.com" }, { "DCB", "dcbbank.com" }, { "TMB", "tmb.in" }, { "CSB", "csb.co.in" },
 				{ "J&K Bank", "jkbank.com" }, { "Paytm Bank", "paytmbank.com" }, { "Airtel Bank", "airtelbank.com" }, { "Equitas", "equitasbank.com" },
 				{ "Ujjivan", "ujjivansfb.in" }, { "Unity Bank", "unitybank.co.in", "unity.bank.in" }, { "Jupiter", "jupiter.money" }, { "Fi", "fi.money" }, { "HSBC", "hsbc.co.in" }, { "Citi", "citi.com" },
-				{ "Standard Chartered", "sc.com" }, { "Amex", "americanexpress.com" } };
+				{ "Standard Chartered", "sc.com" }, { "Amex", "americanexpress.com" }, { "Dhanlaxmi", "dhanbank.com" }, { "Nainital", "nainitalbank.co.in" },
+				{ "Suryoday", "suryodaybank.com" }, { "Utkarsh", "utkarsh.bank" }, { "Jana", "janabank.com" }, { "ESAF", "esafbank.com" }, { "Capital", "capitalbank.co.in" },
+				{ "Fincare", "fincarebank.com" }, { "Shivalik", "shivalikbank.com" }, { "India Post Payments Bank", "ippbonline.in" }, { "NSDL Payments Bank", "nsdlbank.com" },
+				{ "Jio Payments Bank", "jiopaymentsbank.com" }, { "Punjab & Sind", "psb.co.in" }, { "DBS", "dbs.com" }, { "Karnataka Bank", "ktkbank.com" }, { "Deutsche", "db.com" } };
 		Map<String, String> out = new LinkedHashMap<>();
 		for (String[] row : rows) {
 			for (int i = 1; i < row.length; i++) {
@@ -113,7 +116,9 @@ public final class BankAlertParser {
 				return bank.getValue();
 			}
 		}
-		return null;
+		// Every bank now has an address under bank.in (RBI): any such sender is a bank, named by the label before bank.in.
+		Matcher rbi = Pattern.compile("(?:^|\\.)([a-z0-9\\-]+)\\.bank\\.in$").matcher(domain);
+		return rbi.find() ? rbi.group(1).toUpperCase(Locale.ROOT) : null;
 	}
 
 	// Any other alert wording: one posted debit or credit, read by its words. Needs a rupee amount that is not a balance and a clear direction; without them it is not read.

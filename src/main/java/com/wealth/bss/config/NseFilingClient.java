@@ -148,6 +148,40 @@ public class NseFilingClient {
 				.thenComparing(f -> f.filedAt() == null ? "" : f.filedAt()));
 	}
 
+	// Every financial filing NSE lists for the symbol (up to its first 50 rows), one per reporting period (the consolidated one when both exist, else the latest revision), newest period first. Used by AI Discover 2
+	// to read the history of the filed figures. Empty for a fund; IllegalStateException when NSE cannot be reached or answers with another shape than expected.
+	public List<Filing> filings(String symbol) {
+		String query = "?index=equities&type=" + enc(FILING_TYPE) + "&page=1&size=50&period_ended=all&symbol=" + enc(symbol);
+		JsonNode rows = json(indexAddress + query).path("data");
+		if (!rows.isArray()) {
+			throw new IllegalStateException("NSE answered with another shape than expected (no data list)");
+		}
+		java.util.Map<LocalDate, Filing> byPeriod = new java.util.TreeMap<>(Comparator.reverseOrder());
+		for (JsonNode row : rows) {
+			if (!symbol.equalsIgnoreCase(row.path("symbol").asText("").trim()) || !FILING_TYPE.equals(row.path("type").asText(""))) {
+				continue;
+			}
+			String xbrl = row.path("xbrl").asText("").trim();
+			LocalDate periodEnd = quarterEnd(row.path("qe_Date").asText(""));
+			if (xbrl.isEmpty() || periodEnd == null || !allowed.test(URI.create(xbrl))) {
+				continue;
+			}
+			String company = firstNonBlank(row.path("cmName").asText(""), row.path("smName").asText(""));
+			String filed = stamp(row.path("revised_Date").asText("")) != null ? stamp(row.path("revised_Date").asText("")) : stamp(row.path("creation_Date").asText(""));
+			Filing filing = new Filing(symbol.toUpperCase(Locale.ROOT), company, periodEnd.toString().substring(0, 7), periodEnd, xbrl, filed, row.path("consolidated").asText(""), row.path("audited").asText(""),
+					row.path("seq_Id").asText(""), row.path("type_Sub").asText(""), row.path("revision_Remark").asText(""));
+			byPeriod.merge(periodEnd, filing, (old, added) -> {
+				boolean oldConsolidated = "consolidated".equalsIgnoreCase(old.consolidated());
+				boolean addedConsolidated = "consolidated".equalsIgnoreCase(added.consolidated());
+				if (oldConsolidated != addedConsolidated) {
+					return addedConsolidated ? added : old;
+				}
+				return (added.filedAt() == null ? "" : added.filedAt()).compareTo(old.filedAt() == null ? "" : old.filedAt()) > 0 ? added : old;
+			});
+		}
+		return new ArrayList<>(byPeriod.values());
+	}
+
 	// What NSE lists for the symbol between two days (both included), newest first, with only the rows that name this symbol and carry a date and an NSE-hosted document. An empty list for a fund or a
 	// quiet company; IllegalStateException when NSE cannot be reached, answers over 2 MB, or answers with another shape than a list.
 	public List<Announcement> announcements(String symbol, LocalDate from, LocalDate to) {

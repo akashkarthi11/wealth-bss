@@ -110,7 +110,7 @@ public final class WealthServiceConstants {
 	public static final String ENV_DISCOVERY_JOBS_UPDATE = "/jobs/discovery/update";
 	public static final String ENV_DISCOVERY_JOBS_RESET = "/jobs/discovery/reset";
 	public static final int DISCOVERY_JOB_MIN_DEBATES = 1;
-	public static final int DISCOVERY_JOB_MAX_DEBATES = 50;
+	public static final int DISCOVERY_JOB_MAX_DEBATES = 300;
 	public static final int DISCOVERY_JOB_DEFAULT_DEBATES = 8;
 	public static final int WEB_RESEARCH_MAX_CALLS = 5;
 	public static final String USAGE_JOB_EVIDENCE = "stock-evidence";
@@ -850,6 +850,19 @@ public final class WealthServiceConstants {
 	public static final String INTERNAL_ORDER_BLOCK_BASE = "/wealth-service/api/v1/internal/order-blocks";
 	public static final String INTERNAL_ORDER_BLOCK_RUN_DUE = "/run-due";
 	public static final String ORDER_BLOCK_LOCK_PREFIX = "wealth:order-blocks:";
+	public static final String DISCOVER2_BASE = "/wealth-service/api/v1/discover2";
+	public static final String DISCOVER2_LIST = "/list";
+	public static final String INTERNAL_DISCOVER2_BASE = "/wealth-service/api/v1/internal/discover2";
+	public static final String INTERNAL_DISCOVER2_RUN_DUE = "/run-due";
+	public static final String DISCOVER2_LOCK = "wealth:discover2:tick";
+	public static final String MENU_DISCOVER2 = "ai-discover-2";
+	public static final String DISCOVER2_SETTINGS_GET = "/settings/get";
+	public static final String DISCOVER2_SETTINGS_UPDATE = "/settings/update";
+	public static final String DISCOVER2_SETTINGS_RESET = "/settings/reset";
+	public static final String DISCOVER2_SHORTLIST_KEY = "shortlist_size";
+	public static final int DISCOVER2_SHORTLIST_MIN = 5;
+	public static final int DISCOVER2_SHORTLIST_MAX = 100;
+	public static final int DISCOVER2_SHORTLIST_DEFAULT = 30;
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
 	public static final String USAGE_BSS = "bss";
 	public static final String USAGE_BFF = "bff";

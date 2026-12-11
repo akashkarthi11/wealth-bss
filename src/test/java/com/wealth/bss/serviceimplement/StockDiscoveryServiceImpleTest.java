@@ -148,7 +148,7 @@ class StockDiscoveryServiceImpleTest {
 	@Test
 	void theFirstStepReadsAndRanksTheIndexThenTakesTheBestShareAndAddsItToTheInstruments() {
 		when(dao.findLastScreenedAt()).thenReturn(null);
-		when(nse.csv(ARCHIVE + "/content/indices/ind_nifty200list.csv")).thenReturn(indexList(60));
+		when(nse.csv(ARCHIVE + "/content/indices/ind_niftytotalmarket_list.csv")).thenReturn(indexList(60));
 		when(nse.csv(ARCHIVE + "/products/content/sec_bhavdata_full_03122026.csv")).thenReturn(PRICES);
 		when(nse.csv(ARCHIVE + "/content/CM_52_wk_High_low_03122026.csv")).thenReturn(HIGH_LOW);
 		when(dao.saveUniverse(any())).thenReturn(60);
@@ -174,7 +174,7 @@ class StockDiscoveryServiceImpleTest {
 		// Monday morning: the files of the day are not out, and Sunday and Saturday have none
 		service = new StockDiscoveryServiceImple(dao, advisor, nse, Clock.fixed(ZonedDateTime.parse("2026-12-07T08:00:00+05:30[Asia/Kolkata]").toInstant(), IST), ARCHIVE);
 		when(dao.findLastScreenedAt()).thenReturn(null);
-		when(nse.csv(ARCHIVE + "/content/indices/ind_nifty200list.csv")).thenReturn(indexList(60));
+		when(nse.csv(ARCHIVE + "/content/indices/ind_niftytotalmarket_list.csv")).thenReturn(indexList(60));
 		when(nse.csv(ARCHIVE + "/products/content/sec_bhavdata_full_07122026.csv")).thenThrow(new IllegalStateException("NSE refused the request (HTTP 404)"));
 		when(nse.csv(ARCHIVE + "/products/content/sec_bhavdata_full_04122026.csv")).thenReturn(PRICES);
 		when(nse.csv(ARCHIVE + "/content/CM_52_wk_High_low_04122026.csv")).thenReturn(HIGH_LOW);

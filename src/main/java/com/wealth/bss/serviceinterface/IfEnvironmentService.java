@@ -110,7 +110,7 @@ public interface IfEnvironmentService {
 	// Admin: AI Discover's daily debate cap, so the search does not use up the AI model the held shares also need.
 	DiscoveryJobSettingsDto discoveryJobGet();
 
-	// Admin: saves AI Discover's daily debate cap (1 to 50) and uses it at once.
+	// Admin: saves AI Discover's daily debate cap (1 to 300) and uses it at once.
 	DiscoveryJobSettingsDto discoveryJobUpdate(DiscoveryJobSettingsDto request);
 
 	// Admin: back to the deployed debate cap.

@@ -99,7 +99,7 @@ public class GmailServiceImple implements IfGmailService {
 	private static final int KEPT_LINE_LENGTH = 200;
 	// The name a credit card gives a payment received from a bank account, so the card's own statement finds the same row.
 	private static final String CARD_REPAYMENT = "Repayment";
-	private static final String OTHER_BANKS = String.join(" OR ", BankAlertParser.BANK_DOMAINS.keySet());
+	private static final String OTHER_BANKS = String.join(" OR ", BankAlertParser.BANK_DOMAINS.keySet()) + " OR bank.in";
 	private static final Pattern ID_SHAPE =Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 	private static final String OK = "ok";
 	private static final String FAILED = "failed";

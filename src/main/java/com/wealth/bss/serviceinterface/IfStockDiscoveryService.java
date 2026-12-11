@@ -2,7 +2,7 @@ package com.wealth.bss.serviceinterface;
 
 import com.wealth.common.model.dto.advisor.DiscoverListDto;
 
-// AI Discover: in free time the server goes through NSE's Nifty 200 for shares nobody holds, best ranked first, collects the evidence of one share at a time and has the Stock Advisor debate it.
+// AI Discover: in free time the server goes through NSE's Nifty Total Market (about 750 shares) for shares nobody holds, best ranked first, collects the evidence of one share at a time and has the Stock Advisor debate it.
 // A share is listed only when its evidence is complete and the debate ends in BUY with enough confidence; the search goes on until three are listed and starts again when one leaves the list.
 public interface IfStockDiscoveryService {
 
