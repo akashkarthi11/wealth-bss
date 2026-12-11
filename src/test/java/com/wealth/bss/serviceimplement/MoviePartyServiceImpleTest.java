@@ -36,6 +36,8 @@ import com.wealth.common.model.dto.movie.MoviePartyControlRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyCreateRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyIdRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyListDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyStateDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
 
@@ -146,6 +148,15 @@ class MoviePartyServiceImpleTest {
 		return request;
 	}
 
+	private static MoviePartySignalRequestDto signal(String to, String kind, String data) {
+		MoviePartySignalRequestDto request = new MoviePartySignalRequestDto();
+		request.setPartyId(PARTY);
+		request.setTo(to);
+		request.setKind(kind);
+		request.setData(data);
+		return request;
+	}
+
 	private static MoviePartyCreateRequestDto create(String movie, String... guests) {
 		MoviePartyCreateRequestDto request = new MoviePartyCreateRequestDto();
 		request.setMovieId(movie);
@@ -217,14 +228,90 @@ class MoviePartyServiceImpleTest {
 	}
 
 	@Test
-	void controlIsHostOnlyAndValidated() {
+	void onlyTheHostSeeksAndControlIsValidated() {
 		RequestHeaderUtil.setUserId(GUEST);
-		assertThrows(KarthiException.class, () -> service.control(control("play", 1)));
+		assertThrows(KarthiException.class, () -> service.control(control("seek", 1)));
+		assertThrows(KarthiException.class, () -> service.control(control("rewind", 1)));
 		RequestHeaderUtil.setUserId(HOST);
 		assertThrows(KarthiException.class, () -> service.control(control("rewind", 1)));
 		assertThrows(KarthiException.class, () -> service.control(control("play", -1)));
 		assertThrows(KarthiException.class, () -> service.control(control("play", Double.NaN)));
 		assertThrows(KarthiException.class, () -> service.control(null));
+	}
+
+	@Test
+	void aGuestPauseStopsEveryoneAtTheHostsTimeNotTheGuestsOwn() {
+		service.control(control("play", 100));
+		now[0] += 5000;
+		RequestHeaderUtil.setUserId(GUEST);
+		MoviePartyStateDto paused = service.control(control("pause", 9999));
+		assertFalse(paused.getPlaying());
+		assertEquals(105.0, paused.getPositionSec(), 0.001);
+		now[0] += 9000;
+		RequestHeaderUtil.setUserId(HOST);
+		assertEquals(105.0, service.state(id()).getPositionSec(), 0.001);
+		// the host then reports where its own player really stopped, and that time stands
+		MoviePartyStateDto fixed = service.control(control("pause", 104.6));
+		assertEquals(104.6, fixed.getPositionSec(), 0.001);
+		RequestHeaderUtil.setUserId(GUEST);
+		MoviePartyStateDto resumed = service.control(control("play", 0));
+		assertTrue(resumed.getPlaying());
+		assertEquals(104.6, resumed.getPositionSec(), 0.001);
+	}
+
+	@Test
+	void voiceMessagesGoToTheOtherMemberOnceAndOnlyOnTheStateCall() {
+		RequestHeaderUtil.setUserId(GUEST);
+		service.join(id());
+		assertTrue(service.signal(signal(HOST, "hello", "{}")));
+		assertTrue(service.signal(signal(HOST, "bye", "{}")));
+		assertTrue(service.signal(signal(HOST, "offer", "{\"sdp\":1}")));
+		assertTrue(service.signal(signal(HOST, "candidate", "{\"c\":2}")));
+		RequestHeaderUtil.setUserId(HOST);
+		MoviePartyStateDto seen = service.state(id());
+		assertEquals(4, seen.getSignals().size());
+		assertEquals(GUEST, seen.getSignals().get(0).getFrom());
+		assertEquals("hello", seen.getSignals().get(0).getKind());
+		assertEquals("offer", seen.getSignals().get(2).getKind());
+		assertEquals("{\"sdp\":1}", seen.getSignals().get(2).getData());
+		assertEquals(List.of(GUEST), seen.getPeers());
+		assertEquals(HOST, seen.getMe());
+		assertTrue(service.state(id()).getSignals().isEmpty());
+	}
+
+	@Test
+	void controlAndJoinNeverUseUpWaitingVoiceMessages() {
+		RequestHeaderUtil.setUserId(GUEST);
+		service.signal(signal(HOST, "offer", "x"));
+		RequestHeaderUtil.setUserId(HOST);
+		assertTrue(service.control(control("play", 1)).getSignals().isEmpty());
+		assertTrue(service.join(id()).getSignals().isEmpty());
+		assertEquals(1, service.state(id()).getSignals().size());
+	}
+
+	@Test
+	void badVoiceMessagesAreRefused() {
+		RequestHeaderUtil.setUserId(GUEST);
+		assertThrows(KarthiException.class, () -> service.signal(signal(STRANGER, "offer", "x")));
+		assertThrows(KarthiException.class, () -> service.signal(signal(GUEST, "offer", "x")));
+		assertThrows(KarthiException.class, () -> service.signal(signal(HOST, "shout", "x")));
+		assertThrows(KarthiException.class, () -> service.signal(signal(HOST, "offer", null)));
+		assertThrows(KarthiException.class, () -> service.signal(signal(HOST, "offer", "x".repeat(8001))));
+		assertThrows(KarthiException.class, () -> service.signal(null));
+		RequestHeaderUtil.setUserId(STRANGER);
+		assertThrows(KarthiException.class, () -> service.signal(signal(HOST, "offer", "x")));
+	}
+
+	@Test
+	void onlyTheNewestHundredWaitingMessagesAreKept() {
+		RequestHeaderUtil.setUserId(GUEST);
+		for (int i = 0; i < 105; i++) {
+			service.signal(signal(HOST, "candidate", String.valueOf(i)));
+		}
+		RequestHeaderUtil.setUserId(HOST);
+		List<MoviePartySignalDto> got = service.state(id()).getSignals();
+		assertEquals(100, got.size());
+		assertEquals("5", got.get(0).getData());
 	}
 
 	@Test

@@ -3,6 +3,7 @@ package com.wealth.bss.serviceimplement;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -30,9 +31,15 @@ import com.wealth.common.model.dto.movie.MoviePartyCreateRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyDto;
 import com.wealth.common.model.dto.movie.MoviePartyIdRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyListDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyMemberDto;
 import com.wealth.common.model.dto.movie.MoviePartyStateDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class MoviePartyServiceImple implements IfMoviePartyService {
@@ -42,6 +49,10 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 	private static final Duration STATE_TTL = Duration.ofHours(12);
 	private static final Duration SEEN_TTL = Duration.ofSeconds(15);
 	private static final double MAX_POSITION = 1_000_000;
+	private static final Duration SIGNAL_TTL = Duration.ofSeconds(60);
+	private static final List<String> SIGNAL_KINDS = Arrays.asList("hello", "offer", "answer", "candidate", "bye");
+	private static final ObjectMapper JSON = new ObjectMapper();
+	private final Object signalLock = new Object();
 
 	private final IfRequestContextService requestContextService;
 	private final IfWealthMovieDao movieDao;
@@ -112,7 +123,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		if (!party.getHostId().equals(me)) {
 			partyDao.markJoined(party.getId(), me);
 		}
-		return stateOf(party, me);
+		return stateOf(party, me, false);
 	}
 
 	@Override
@@ -121,7 +132,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		String me = RequestHeaderUtil.getUserId();
 		WealthMoviePartyEntity party = find(request);
 		allowed(party, me);
-		return stateOf(party, me);
+		return stateOf(party, me, true);
 	}
 
 	@Override
@@ -134,11 +145,14 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		MoviePartyIdRequestDto id = new MoviePartyIdRequestDto();
 		id.setPartyId(request.getPartyId());
 		WealthMoviePartyEntity party = open(id);
-		if (!party.getHostId().equals(me)) {
+		boolean isHost = party.getHostId().equals(me);
+		if (!isHost && !"play".equals(request.getAction()) && !"pause".equals(request.getAction())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		long[] current = read(party.getId());
 		boolean playing = current[0] == 1;
+		// The host's time is the right time: a guest only starts or stops it, from where the party is now.
+		double position = isHost ? request.getPositionSec() : (current[0] == 1 ? current[1] + (clock.millis() - current[2]) : current[1]) / 1000.0;
 		switch (request.getAction()) {
 		case "play" -> playing = true;
 		case "pause" -> playing = false;
@@ -147,8 +161,8 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		}
 		default -> throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		save(party.getId(), playing, request.getPositionSec(), current[3] + 1);
-		return stateOf(party, me);
+		save(party.getId(), playing, position, current[3] + 1);
+		return stateOf(party, me, false);
 	}
 
 	@Override
@@ -202,13 +216,21 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		return list;
 	}
 
-	private MoviePartyStateDto stateOf(WealthMoviePartyEntity party, String me) {
+	// Only the state call (drain true) hands over the waiting voice messages; they are removed as they are read.
+	private MoviePartyStateDto stateOf(WealthMoviePartyEntity party, String me, boolean drain) {
 		cache.put(STATE_KEY + party.getId() + ":seen:" + me, "1", SEEN_TTL);
 		long[] current = read(party.getId());
-		int viewers = cache.get(STATE_KEY + party.getId() + ":seen:" + party.getHostId()) != null ? 1 : 0;
-		for (WealthMoviePartyMemberEntity member : partyDao.members(party.getId())) {
-			viewers += cache.get(STATE_KEY + party.getId() + ":seen:" + member.getUserId()) != null ? 1 : 0;
+		List<String> peers = new ArrayList<>();
+		if (cache.get(STATE_KEY + party.getId() + ":seen:" + party.getHostId()) != null) {
+			peers.add(party.getHostId());
 		}
+		for (WealthMoviePartyMemberEntity member : partyDao.members(party.getId())) {
+			if (cache.get(STATE_KEY + party.getId() + ":seen:" + member.getUserId()) != null) {
+				peers.add(member.getUserId());
+			}
+		}
+		int viewers = peers.size();
+		peers.remove(me);
 		MoviePartyStateDto state = new MoviePartyStateDto();
 		state.setPartyId(party.getId());
 		state.setMovieId(party.getMovieId());
@@ -219,11 +241,74 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		state.setVersion(current[3]);
 		state.setViewers(viewers);
 		state.setHost(party.getHostId().equals(me));
+		state.setMe(me);
+		state.setPeers(peers);
+		state.setSignals(drain ? drainSignals(party.getId(), me) : new ArrayList<>());
 		// The position is stored as of the moment it was saved; move it forward by the time since while it plays.
 		if (current[0] == 1) {
 			state.setPositionSec((current[1] + (clock.millis() - current[2])) / 1000.0);
 		}
 		return state;
+	}
+
+	@Override
+	public boolean signal(MoviePartySignalRequestDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_PARTY_WATCH);
+		String me = RequestHeaderUtil.getUserId();
+		if (request == null || request.getTo() == null || !request.getTo().matches(ID_PATTERN) || request.getTo().equals(me) || !SIGNAL_KINDS.contains(request.getKind())
+				|| request.getData() == null || request.getData().length() > WealthServiceConstants.MOVIE_SIGNAL_MAX_CHARS) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		MoviePartyIdRequestDto id = new MoviePartyIdRequestDto();
+		id.setPartyId(request.getPartyId());
+		WealthMoviePartyEntity party = open(id);
+		allowed(party, request.getTo());
+		MoviePartySignalDto message = new MoviePartySignalDto();
+		message.setFrom(me);
+		message.setKind(request.getKind());
+		message.setData(request.getData());
+		String key = STATE_KEY + party.getId() + ":sig:" + request.getTo();
+		synchronized (signalLock) {
+			List<MoviePartySignalDto> waiting = readSignals(key);
+			waiting.add(message);
+			while (waiting.size() > WealthServiceConstants.MOVIE_SIGNAL_MAX_PENDING) {
+				waiting.remove(0);
+			}
+			writeSignals(key, waiting);
+		}
+		return true;
+	}
+
+	private List<MoviePartySignalDto> drainSignals(String partyId, String me) {
+		String key = STATE_KEY + partyId + ":sig:" + me;
+		synchronized (signalLock) {
+			List<MoviePartySignalDto> waiting = readSignals(key);
+			if (!waiting.isEmpty()) {
+				cache.remove(key);
+			}
+			return waiting;
+		}
+	}
+
+	private List<MoviePartySignalDto> readSignals(String key) {
+		String text = cache.get(key);
+		if (text == null) {
+			return new ArrayList<>();
+		}
+		try {
+			return new ArrayList<>(JSON.readValue(text, new TypeReference<List<MoviePartySignalDto>>() {
+			}));
+		} catch (JsonProcessingException e) {
+			return new ArrayList<>();
+		}
+	}
+
+	private void writeSignals(String key, List<MoviePartySignalDto> waiting) {
+		try {
+			cache.put(key, JSON.writeValueAsString(waiting), SIGNAL_TTL);
+		} catch (JsonProcessingException e) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
 	}
 
 	// {playing 0/1, position in ms, saved at ms, version}

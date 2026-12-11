@@ -13,6 +13,7 @@ import com.wealth.common.model.dto.movie.MoviePartyControlRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyCreateRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyIdRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyListDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyStateDto;
 
 @RestController
@@ -49,6 +50,11 @@ public class MoviePartyServiceController implements IfMoviePartyServiceContract 
 	@Override
 	public ResponseEntity<ApiResponse<MoviePartyStateDto, Void>> control(MoviePartyControlRequestDto request) throws KarthiException {
 		return responseTemplate.apires(partyService.control(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<Boolean, Void>> signal(MoviePartySignalRequestDto request) throws KarthiException {
+		return responseTemplate.apires(partyService.signal(request), BaseError.Success);
 	}
 
 	@Override

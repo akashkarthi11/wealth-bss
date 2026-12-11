@@ -1,9 +1,12 @@
 package com.wealth.bss.controller;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import org.springframework.core.io.FileSystemResource;
-import org.springframework.core.io.support.ResourceRegion;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import com.wealth.bss.common.model.dao.IfWealthMovieDao;
 import com.wealth.bss.common.model.entity.WealthMovieEntity;
@@ -58,7 +62,7 @@ public class MovieFileController {
 	}
 
 	@GetMapping(WealthServiceConstants.MOVIE_FILE_STREAM)
-	public ResponseEntity<?> stream(@PathVariable("id") String id, @RequestParam("t") String ticket, @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
+	public ResponseEntity<StreamingResponseBody> stream(@PathVariable("id") String id, @RequestParam("t") String ticket, @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
 		allow(ticket, WealthServiceConstants.MOVIE_SCOPE_WATCH, id);
 		WealthMovieEntity movie = movieDao.findById(id);
 		FileSystemResource file = new FileSystemResource(movieDir.resolve(id).resolve("movie"));
@@ -71,10 +75,34 @@ public class MovieFileController {
 		if (bounds == null) {
 			return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).header(HttpHeaders.CONTENT_RANGE, "bytes */" + length).build();
 		}
+		Path path = file.getFile().toPath();
+		long count = bounds[1] - bounds[0] + 1;
+		StreamingResponseBody body = sink -> copy(path, bounds[0], count, sink);
 		if (range == null) {
-			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(file);
+			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(body);
 		}
-		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(new ResourceRegion(file, bounds[0], bounds[1] - bounds[0] + 1));
+		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).contentLength(count).header(HttpHeaders.ACCEPT_RANGES, "bytes")
+				.header(HttpHeaders.CONTENT_RANGE, "bytes " + bounds[0] + "-" + bounds[1] + "/" + length).body(body);
+	}
+
+	// Copies count bytes from position, 64 KB at a time, so nothing large is held in memory.
+	static void copy(Path path, long position, long count, java.io.OutputStream sink) throws IOException {
+		try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+			ByteBuffer buffer = ByteBuffer.allocate(65536);
+			long left = count;
+			long at = position;
+			while (left > 0) {
+				buffer.clear();
+				buffer.limit((int) Math.min(buffer.capacity(), left));
+				int read = channel.read(buffer, at);
+				if (read < 0) {
+					break;
+				}
+				sink.write(buffer.array(), 0, read);
+				at += read;
+				left -= read;
+			}
+		}
 	}
 
 	private void allow(String ticket, String scope, String id) {

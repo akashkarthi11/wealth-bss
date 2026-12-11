@@ -875,6 +875,9 @@ public final class WealthServiceConstants {
 	public static final String MOVIE_PARTY_STATE = "/party/state";
 	public static final String MOVIE_PARTY_CONTROL = "/party/control";
 	public static final String MOVIE_PARTY_CLOSE = "/party/close";
+	public static final String MOVIE_PARTY_SIGNAL = "/party/signal";
+	public static final int MOVIE_SIGNAL_MAX_PENDING = 100;
+	public static final int MOVIE_SIGNAL_MAX_CHARS = 8000;
 	public static final String MENU_PARTY_WATCH = "party-watch";
 	public static final int MOVIE_PARTY_MAX_GUESTS = 3;
 	public static final String MOVIE_SCOPE_UPLOAD = "upload";

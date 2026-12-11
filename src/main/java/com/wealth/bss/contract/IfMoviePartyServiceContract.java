@@ -12,6 +12,7 @@ import com.wealth.common.model.dto.movie.MoviePartyControlRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyCreateRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyIdRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyListDto;
+import com.wealth.common.model.dto.movie.MoviePartySignalRequestDto;
 import com.wealth.common.model.dto.movie.MoviePartyStateDto;
 
 // Not public: the interceptor needs a valid token, and the service checks the Party Watch menu (and the admin for starting a party).
@@ -32,6 +33,9 @@ public interface IfMoviePartyServiceContract {
 
 	@PostMapping(WealthServiceConstants.MOVIE_PARTY_CONTROL)
 	ResponseEntity<ApiResponse<MoviePartyStateDto, Void>> control(@RequestBody MoviePartyControlRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.MOVIE_PARTY_SIGNAL)
+	ResponseEntity<ApiResponse<Boolean, Void>> signal(@RequestBody MoviePartySignalRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.MOVIE_PARTY_CLOSE)
 	ResponseEntity<ApiResponse<MoviePartyListDto, Void>> close(@RequestBody MoviePartyIdRequestDto request) throws KarthiException;
