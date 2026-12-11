@@ -55,7 +55,8 @@ public class ConnectionTester {
 			HttpRequest.Builder request;
 			boolean mustBeOk = true;
 			boolean post = false;
-			switch (provider) {
+			// ai-agent-* rows are the other agents one can switch to; they are tested the same way.
+			switch (provider.startsWith("ai-agent-") ? "ai-agent" : provider) {
 			case "ai-agent":
 				if (!hasKey) {
 					return false;

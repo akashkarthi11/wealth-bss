@@ -29,7 +29,8 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(ThirdPartyServiceImple.class);
 	private static final Pattern PROVIDER = Pattern.compile("^[a-z0-9-]{2,40}$");
 	private static final Pattern ADDRESS = Pattern.compile("^https?://([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::\\d{1,5})?(?:/[A-Za-z0-9._~/-]*)?$");
-	private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+	private static final Pattern AGENT_CHOICE = Pattern.compile("^ai-agent-[a-z0-9-]{1,30}$");
+	private static final Pattern CONTROL =Pattern.compile("\\p{Cntrl}");
 	private static final String OK = "ok";
 	private static final String FAILED = "failed";
 
@@ -76,7 +77,20 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 		entity.setEnabled(request.isEnabled());
 		entity.setPriority(request.getPriority());
 		String key = request.getApiKey() == null ? "" : request.getApiKey();
-		if (!key.isEmpty()) {
+		String copyFrom = request.getCopyKeyFrom() == null ? "" : request.getCopyKeyFrom();
+		if (!copyFrom.isEmpty()) {
+			// "Use this agent": the in-use row ai-agent takes the key of a chosen ai-agent-* row, still encrypted.
+			if (!WealthServiceConstants.AI_AGENT_PROVIDER.equals(request.getProvider()) || !AGENT_CHOICE.matcher(copyFrom).matches()) {
+				throw new KarthiException(BaseError.PROVIDER_INVALID);
+			}
+			WealthConnectionEntity source = connectionDao.findAll().stream().filter(row -> row.getProvider().equals(copyFrom)).findFirst()
+					.orElseThrow(() -> new KarthiException(BaseError.PROVIDER_NOT_FOUND));
+			if (source.getCredentialEnc() == null) {
+				throw new KarthiException(BaseError.PROVIDER_INVALID);
+			}
+			entity.setCredentialEnc(source.getCredentialEnc());
+			entity.setKeyHint(source.getKeyHint());
+		} else if (!key.isEmpty()) {
 			if (key.length() > WealthServiceConstants.PROVIDER_KEY_MAX_LENGTH || CONTROL.matcher(key).find()) {
 				throw new KarthiException(BaseError.ENVIRONMENT_CREDENTIALS_INVALID);
 			}

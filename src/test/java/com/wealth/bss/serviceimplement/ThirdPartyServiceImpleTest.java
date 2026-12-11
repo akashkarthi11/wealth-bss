@@ -196,6 +196,33 @@ class ThirdPartyServiceImpleTest {
 	}
 
 	@Test
+	void useThisAgentCopiesTheKeptKeyOfAnotherAgentRowOntoAiAgentAndNothingElse() {
+		WealthConnectionEntity render = row("ai-agent-render", "ENC-RENDER");
+		render.setKeyHint("ab12");
+		when(dao.findAll()).thenReturn(List.of(row("ai-agent", "ENC-OLD"), render, row("gemini", "ENC-G")));
+		ThirdPartySaveRequestDto use = save("ai-agent", "AI agent", "https://wealth-ai-agent.onrender.com", "", true, 1);
+		use.setCopyKeyFrom("ai-agent-render");
+
+		service.save(use);
+
+		ArgumentCaptor<WealthConnectionEntity> saved = ArgumentCaptor.forClass(WealthConnectionEntity.class);
+		verify(dao).upsert(saved.capture());
+		assertEquals("https://wealth-ai-agent.onrender.com", saved.getValue().getBaseUrl());
+		assertEquals("ENC-RENDER", saved.getValue().getCredentialEnc());
+		assertEquals("ab12", saved.getValue().getKeyHint());
+
+		ThirdPartySaveRequestDto other = save("gemini", "G", "https://a.example.com", "", true, 1);
+		other.setCopyKeyFrom("ai-agent-render");
+		assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.save(other)));
+		ThirdPartySaveRequestDto stolen = save("ai-agent", "AI agent", "https://a.example.com", "", true, 1);
+		stolen.setCopyKeyFrom("gemini");
+		assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.save(stolen)));
+		ThirdPartySaveRequestDto missing = save("ai-agent", "AI agent", "https://a.example.com", "", true, 1);
+		missing.setCopyKeyFrom("ai-agent-nowhere");
+		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(() -> service.save(missing)));
+	}
+
+	@Test
 	void withoutTheServerKeyAKeyCannotBeSavedButTheRestCan() {
 		ThirdPartyServiceImple noKey = new ThirdPartyServiceImple(context, dao, new SettingsCipher(""), tester, angel);
 		assertEquals(BaseError.SETTINGS_KEY_MISSING, codeOf(() -> noKey.save(save("gemini", "G", "https://a.example.com", "k", true, 1))));
