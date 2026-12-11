@@ -45,6 +45,8 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 	private static final Pattern SYMBOL = Pattern.compile("^[A-Z0-9&-]{1,30}$");
 	private static final String DAILY = "ONE_DAY";
 	private static final String INTRADAY = "FIFTEEN_MINUTE";
+	static final String WEEKLY = "ONE_WEEK";
+	static final String MONTHLY = "ONE_MONTH";
 	private static final String KEY_API = "apiKey";
 	private static final DateTimeFormatter ASK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 	// The rules of the detection, one place to change them.
@@ -56,6 +58,8 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 	static final int SHOW_BARS = 80;
 	private static final int DAILY_DAYS = 200;
 	private static final int INTRADAY_DAYS = 10;
+	// Weekly and monthly candles are built from about five years of daily ones (Angel One has none of its own).
+	static final int LONG_DAYS = 1800;
 	// At least this long between two Angel One calls from here, well under its per-second limit.
 	private static final long MIN_GAP_MILLIS = 500;
 
@@ -91,7 +95,8 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 		if (!SYMBOL.matcher(symbol).matches()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		String interval = request.getInterval() != null && INTRADAY.equals(request.getInterval().trim().toUpperCase(Locale.ROOT)) ? INTRADAY : DAILY;
+		String asked = request.getInterval() == null ? "" : request.getInterval().trim().toUpperCase(Locale.ROOT);
+		String interval = INTRADAY.equals(asked) || WEEKLY.equals(asked) || MONTHLY.equals(asked) ? asked : DAILY;
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName + " | interval=" + interval);
 		ZonedDateTime now = ZonedDateTime.now(clock);
 		String slot = INTRADAY.equals(interval) ? now.toLocalDate() + "-" + (now.getHour() * 4 + now.getMinute() / 15) : now.toLocalDate().toString();
@@ -100,7 +105,11 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 		if (kept != null && kept.slot().equals(slot)) {
 			return kept.result();
 		}
-		List<Bar> bars = fetch(symbol, interval, now);
+		boolean longTerm = WEEKLY.equals(interval) || MONTHLY.equals(interval);
+		List<Bar> bars = fetch(symbol, longTerm ? DAILY : interval, now, longTerm ? LONG_DAYS : -1);
+		if (longTerm) {
+			bars = aggregate(bars, MONTHLY.equals(interval));
+		}
 		OrderBlockResultDto result = analyse(symbol, interval, bars);
 		cache.put(key, new Cached(slot, result));
 		return result;
@@ -133,6 +142,15 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			row.setResistanceLow(number(scan.getResistanceLow()));
 			row.setResistanceHigh(number(scan.getResistanceHigh()));
 			row.setAtrPct(number(scan.getAtrPct()));
+			row.setWeekBias(scan.getWeekBias());
+			row.setWeekSupportLow(number(scan.getWeekSupportLow()));
+			row.setWeekSupportHigh(number(scan.getWeekSupportHigh()));
+			row.setWeekSupportState(scan.getWeekSupportState());
+			row.setWeekSupportDistancePct(number(scan.getWeekSupportDistancePct()));
+			row.setWeekResistanceLow(number(scan.getWeekResistanceLow()));
+			row.setWeekResistanceHigh(number(scan.getWeekResistanceHigh()));
+			row.setWeekResistanceState(scan.getWeekResistanceState());
+			row.setWeekResistanceDistancePct(number(scan.getWeekResistanceDistancePct()));
 			String at = scan.getScannedAt() == null ? "" : scan.getScannedAt().toInstant().toString();
 			row.setScannedAt(at);
 			if (at.compareTo(newest) > 0) {
@@ -150,7 +168,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 	}
 
 	// One sign-in with the user's own Angel One login, the share's token, then one candle call. A refusal is a short message, never a secret.
-	private List<Bar> fetch(String symbol, String interval, ZonedDateTime now) {
+	private List<Bar> fetch(String symbol, String interval, ZonedDateTime now, int longDays) {
 		String userId = RequestHeaderUtil.getUserId();
 		if (userId == null || userId.isBlank()) {
 			throw new KarthiException(BaseError.PROVIDER_INVALID);
@@ -177,7 +195,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			if (symbolToken == null) {
 				throw new KarthiException(BaseError.INVALID_REQUEST);
 			}
-			int days = INTRADAY.equals(interval) ? INTRADAY_DAYS : DAILY_DAYS;
+			int days = longDays > 0 ? longDays : INTRADAY.equals(interval) ? INTRADAY_DAYS : DAILY_DAYS;
 			String from = now.minusDays(days).withHour(9).withMinute(15).format(ASK);
 			String to = now.format(ASK);
 			pace();
@@ -188,6 +206,39 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 		}
 	}
 
+
+	// Daily candles (oldest first) into weekly (Monday to Sunday) or monthly ones: first open, highest high, lowest low, last close, summed volume; the time is the first day's.
+	static List<Bar> aggregate(List<Bar> days, boolean monthly) {
+		List<Bar> out = new ArrayList<>();
+		String key = "";
+		Bar open = null;
+		java.math.BigDecimal high = null;
+		java.math.BigDecimal low = null;
+		java.math.BigDecimal close = null;
+		long volume = 0;
+		for (Bar day : days) {
+			java.time.LocalDate date = java.time.LocalDate.parse(day.time().substring(0, 10));
+			String period = monthly ? date.getYear() + "-" + date.getMonthValue() : date.minusDays(date.getDayOfWeek().getValue() - 1L).toString();
+			if (!period.equals(key)) {
+				if (open != null) {
+					out.add(new Bar(open.time(), open.open(), high, low, close, volume));
+				}
+				key = period;
+				open = day;
+				high = day.high();
+				low = day.low();
+				volume = 0;
+			}
+			high = high.max(day.high());
+			low = low.min(day.low());
+			close = day.close();
+			volume += day.volume();
+		}
+		if (open != null) {
+			out.add(new Bar(open.time(), open.open(), high, low, close, volume));
+		}
+		return out;
+	}
 	// Shared with the scan job, so the chart and the job together stay under the per-second limit.
 	static synchronized void pace() {
 		long wait = lastCall + MIN_GAP_MILLIS - System.currentTimeMillis();

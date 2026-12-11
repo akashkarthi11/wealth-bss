@@ -28,6 +28,15 @@ public class WealthOrderBlockScanEntity extends GenericEntity {
 	private BigDecimal zoneHigh;
 	private BigDecimal zoneDistancePct;
 	private BigDecimal atrPct;
+	private String weekBias;
+	private BigDecimal weekSupportLow;
+	private BigDecimal weekSupportHigh;
+	private String weekSupportState;
+	private BigDecimal weekSupportDistancePct;
+	private BigDecimal weekResistanceLow;
+	private BigDecimal weekResistanceHigh;
+	private String weekResistanceState;
+	private BigDecimal weekResistanceDistancePct;
 	private BigDecimal supportLow;
 	private BigDecimal supportHigh;
 	private BigDecimal resistanceLow;

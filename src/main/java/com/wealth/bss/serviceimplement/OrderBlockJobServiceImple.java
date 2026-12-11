@@ -88,7 +88,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private final Map<String, String> tokens = new ConcurrentHashMap<>();
 	private final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
 
-	private record DailyKept(LocalDate day, List<Bar> bars) {
+	private record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
 	}
 
 	@Autowired
@@ -188,12 +188,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 					skipped++;
 					continue;
 				}
-				List<Bar> days = dailyBars(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
+				DailyKept kept = dailyKept(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
+				List<Bar> days = kept.bars();
 				OrderBlockServiceImple.pace();
 				List<Bar> quarters = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, INTRADAY, now.minusDays(INTRADAY_DAYS).withHour(9).withMinute(15).format(ASK),
 						now.format(ASK));
 				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, days),
-						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters));
+						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters), kept.weekly());
 				inARow = 0;
 				if (scan == null) {
 					skipped++;
@@ -254,22 +255,31 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		return found;
 	}
 
-	private List<Bar> dailyBars(String baseUrl, Credentials login, String token, String symbol, String symbolToken, ZonedDateTime now) {
+	// One daily call of about five years: the last DAILY_DAYS days are the daily candles as before, the whole run is built into weekly candles for the long-term blocks.
+	private DailyKept dailyKept(String baseUrl, Credentials login, String token, String symbol, String symbolToken, ZonedDateTime now) {
 		DailyKept kept = daily.get(symbol);
 		if (kept != null && kept.day().equals(now.toLocalDate())) {
-			return kept.bars();
+			return kept;
 		}
 		OrderBlockServiceImple.pace();
-		List<Bar> bars = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, DAILY, now.minusDays(DAILY_DAYS).withHour(9).withMinute(15).format(ASK),
+		List<Bar> all = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, DAILY, now.minusDays(OrderBlockServiceImple.LONG_DAYS).withHour(9).withMinute(15).format(ASK),
 				now.format(ASK));
-		daily.put(symbol, new DailyKept(now.toLocalDate(), bars));
-		return bars;
+		String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
+		List<Bar> recent = all.stream().filter(bar -> bar.time().length() >= 10 && bar.time().substring(0, 10).compareTo(since) >= 0).toList();
+		OrderBlockResultDto weekly = OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all, false));
+		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, weekly);
+		daily.put(symbol, fresh);
+		return fresh;
 	}
 
 	// The board row of one share from its daily and 15-minute results; null when neither has candles.
 	// Label: both directions the same = that direction; one direction only = that direction; opposite or none = choppy. The nearest block is the closest unspent block of the label's
 	// direction on the near side of the price. Support is the closest bullish block at or under the price, resistance the closest bearish block at or over it. Choppy rows score 0.
 	static WealthOrderBlockScanEntity summarise(String symbol, String name, String industry, OrderBlockResultDto day, OrderBlockResultDto quarter) {
+		return summarise(symbol, name, industry, day, quarter, null);
+	}
+
+	static WealthOrderBlockScanEntity summarise(String symbol, String name, String industry, OrderBlockResultDto day, OrderBlockResultDto quarter, OrderBlockResultDto weekly) {
 		List<OrderBlockBarDto> dayBars = day.getBars();
 		List<OrderBlockBarDto> quarterBars = quarter.getBars();
 		if (dayBars.isEmpty() && quarterBars.isEmpty()) {
@@ -350,7 +360,42 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 		scan.setScore("choppy".equals(label) ? 0 : Math.min(100, points));
 		scan.setAtrPct(atrPct(dayBars, price));
+		longTerm(scan, weekly, price);
 		return scan;
+	}
+
+	// The long-term blocks from the weekly candles: the bias and the closest bullish block under the price (support) and bearish block over it (resistance). No score: a replay showed none predicts returns.
+	static void longTerm(WealthOrderBlockScanEntity scan, OrderBlockResultDto weekly, double price) {
+		if (weekly == null || weekly.getBars() == null || weekly.getBars().isEmpty()) {
+			return;
+		}
+		scan.setWeekBias(weekly.getBias());
+		OrderBlockZoneDto support = null;
+		double supportGap = Double.MAX_VALUE;
+		OrderBlockZoneDto resistance = null;
+		double resistanceGap = Double.MAX_VALUE;
+		for (OrderBlockZoneDto zone : weekly.getZones()) {
+			if ("bullish".equals(zone.getType()) && zone.getLow() <= price && Math.max(0, price - zone.getHigh()) < supportGap) {
+				support = zone;
+				supportGap = Math.max(0, price - zone.getHigh());
+			}
+			if ("bearish".equals(zone.getType()) && zone.getHigh() >= price && Math.max(0, zone.getLow() - price) < resistanceGap) {
+				resistance = zone;
+				resistanceGap = Math.max(0, zone.getLow() - price);
+			}
+		}
+		if (support != null) {
+			scan.setWeekSupportLow(money(support.getLow()));
+			scan.setWeekSupportHigh(money(support.getHigh()));
+			scan.setWeekSupportState(support.getState());
+			scan.setWeekSupportDistancePct(money(price > 0 ? supportGap / price * 100 : 0));
+		}
+		if (resistance != null) {
+			scan.setWeekResistanceLow(money(resistance.getLow()));
+			scan.setWeekResistanceHigh(money(resistance.getHigh()));
+			scan.setWeekResistanceState(resistance.getState());
+			scan.setWeekResistanceDistancePct(money(price > 0 ? resistanceGap / price * 100 : 0));
+		}
 	}
 
 	// Average true range of the last 14 daily candles as a percent of the price; null with fewer than 15 candles.

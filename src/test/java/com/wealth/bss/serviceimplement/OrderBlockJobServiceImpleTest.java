@@ -196,4 +196,41 @@ class OrderBlockJobServiceImpleTest {
 		assertNull(OrderBlockJobServiceImple.atrPct(ranged(14), 100));
 		assertNull(OrderBlockJobServiceImple.atrPct(ranged(20), 0));
 	}
+
+	private static com.wealth.bss.config.AngelOneClient.Bar dayBar(String day, double open, double high, double low, double close, long volume) {
+		return new com.wealth.bss.config.AngelOneClient.Bar(day + "T00:00:00+05:30", java.math.BigDecimal.valueOf(open), java.math.BigDecimal.valueOf(high), java.math.BigDecimal.valueOf(low), java.math.BigDecimal.valueOf(close), volume);
+	}
+
+	@Test
+	void dailyCandlesBecomeWeeklyAndMonthlyOnes() {
+		List<com.wealth.bss.config.AngelOneClient.Bar> days = List.of(dayBar("2026-11-27", 10, 12, 9, 11, 5), dayBar("2026-11-30", 11, 15, 10, 14, 6), dayBar("2026-12-01", 14, 16, 13, 15, 7), dayBar("2026-12-02", 15, 17, 8, 9, 8));
+		List<com.wealth.bss.config.AngelOneClient.Bar> weeks = OrderBlockServiceImple.aggregate(days, false);
+		assertEquals(2, weeks.size());
+		assertEquals(0, new java.math.BigDecimal("10").compareTo(weeks.get(0).open()));
+		assertEquals(0, new java.math.BigDecimal("11").compareTo(weeks.get(0).close()));
+		assertEquals(0, new java.math.BigDecimal("11").compareTo(weeks.get(1).open()));
+		assertEquals(0, new java.math.BigDecimal("17").compareTo(weeks.get(1).high()));
+		assertEquals(0, new java.math.BigDecimal("8").compareTo(weeks.get(1).low()));
+		assertEquals(0, new java.math.BigDecimal("9").compareTo(weeks.get(1).close()));
+		assertEquals(21, weeks.get(1).volume());
+		List<com.wealth.bss.config.AngelOneClient.Bar> months = OrderBlockServiceImple.aggregate(days, true);
+		assertEquals(2, months.size());
+		assertEquals(11, months.get(0).volume());
+	}
+
+	@Test
+	void longTermKeepsTheClosestSupportAndResistanceWithoutAScore() {
+		OrderBlockResultDto weekly = result("ONE_WEEK", "bullish", 105, days(), zone("bullish", "fresh", 90, 95), zone("bullish", "mitigated", 99, 101), zone("bearish", "fresh", 110, 113));
+		WealthOrderBlockScanEntity scan = new WealthOrderBlockScanEntity();
+		OrderBlockJobServiceImple.longTerm(scan, weekly, 105);
+		assertEquals("bullish", scan.getWeekBias());
+		assertEquals(0, new java.math.BigDecimal("99.00").compareTo(scan.getWeekSupportLow()));
+		assertEquals("mitigated", scan.getWeekSupportState());
+		assertEquals(0, new java.math.BigDecimal("3.81").compareTo(scan.getWeekSupportDistancePct()));
+		assertEquals(0, new java.math.BigDecimal("110.00").compareTo(scan.getWeekResistanceLow()));
+		assertEquals(0, new java.math.BigDecimal("4.76").compareTo(scan.getWeekResistanceDistancePct()));
+		WealthOrderBlockScanEntity none = new WealthOrderBlockScanEntity();
+		OrderBlockJobServiceImple.longTerm(none, null, 105);
+		assertNull(none.getWeekBias());
+	}
 }
