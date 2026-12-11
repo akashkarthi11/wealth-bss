@@ -99,6 +99,7 @@ public class GmailServiceImple implements IfGmailService {
 	private static final int KEPT_LINE_LENGTH = 200;
 	// The name a credit card gives a payment received from a bank account, so the card's own statement finds the same row.
 	private static final String CARD_REPAYMENT = "Repayment";
+	private static final String OTHER_BANKS = String.join(" OR ", BankAlertParser.BANK_DOMAINS.keySet());
 	private static final Pattern ID_SHAPE =Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 	private static final String OK = "ok";
 	private static final String FAILED = "failed";
@@ -935,7 +936,7 @@ public class GmailServiceImple implements IfGmailService {
 			try {
 				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
 				java.util.Set<String> searched = new java.util.HashSet<>();
-				List<String> found = client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX);
+				List<String> found = client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_ALERT_QUERY.replace(WealthServiceConstants.GMAIL_OTHERS_TOKEN, OTHER_BANKS).replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX);
 					java.util.Set<String> stored = new java.util.HashSet<>(transactionDao.findReferences(userId, found.stream().map(id -> WealthServiceConstants.GMAIL_REF_PREFIX + refOf(box.slot(), id)).toList()));
 					for (String id : found) {
 					searched.add(id);
@@ -945,7 +946,7 @@ public class GmailServiceImple implements IfGmailService {
 					}
 					GmailClient.Message mail = client.message(app.baseUrl(), access, id);
 					result.setRead(result.getRead() + 1);
-					BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text());
+					BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text(), mail.receivedAt() > 0 ? java.time.Instant.ofEpochMilli(mail.receivedAt()).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString() : null);
 					if (alert == null) {
 						result.setSkipped(result.getSkipped() + 1);
 						noteUnread(unread, mail.subject());
@@ -958,7 +959,7 @@ public class GmailServiceImple implements IfGmailService {
 				}
 				// Mails from the bank senders that the search above did not take: only their subject lines are read, so a new wording shows up here instead of being lost.
 				int looked = 0;
-				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_SENDER_QUERY.replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
+				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.GMAIL_SENDER_QUERY.replace(WealthServiceConstants.GMAIL_OTHERS_TOKEN, OTHER_BANKS).replace(WealthServiceConstants.GMAIL_DAYS_TOKEN, String.valueOf(app.alertDays())), WealthServiceConstants.GMAIL_FETCH_MAX)) {
 					if (searched.contains(id)) {
 						continue;
 					}

@@ -88,6 +88,43 @@ class BankAlertParserTest {
 	}
 
 	@Test
+	void otherIndianBanksAreReadByTheirWords() {
+		Alert axis = BankAlertParser.parse("alerts@axis.bank.in", "Dear Customer, INR 1,250.00 was debited from your A/c no. XX1234 on 05-12-2026 Info: UPI/P2M/123456789012/SWIGGY LIMITED. Avl Bal INR 9,999.00", null);
+		assertEquals("Axis", axis.bank());
+		assertEquals("expense", axis.kind());
+		assertEquals(new BigDecimal("1250.00"), axis.amount());
+		assertEquals("1234", axis.lastDigits());
+		assertEquals("2026-12-05", axis.date());
+		assertEquals(new BigDecimal("9999.00"), axis.balance());
+
+		Alert sbi = BankAlertParser.parse("donotreply@sbi.co.in", "Dear Customer, your a/c no. XXXXXXX5678 is credited by Rs.5,000.00 on 03Dec26 by transfer from RAMESH", "2026-12-03");
+		assertEquals("SBI", sbi.bank());
+		assertEquals("income", sbi.kind());
+		assertEquals("5678", sbi.lastDigits());
+		assertEquals("2026-12-03", sbi.date());
+
+		Alert icici = BankAlertParser.parse("credit_cards@icicibank.com", "Your ICICI Bank Credit Card XX4321 has been used for a transaction of INR 799.00 on Dec 04, 2026 at AMAZON. Spent", "2026-12-04");
+		assertEquals("ICICI", icici.bank());
+		assertEquals("4321", icici.lastDigits());
+	}
+
+	@Test
+	void theGeneralReaderSkipsOtpFailedAndBalanceOnlyMails() {
+		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Your OTP for the transaction of Rs.500.00 is 123456. Do not share.", "2026-12-01"));
+		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Rs.500.00 could not be debited from A/c XX1234: transaction failed.", "2026-12-01"));
+		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Your available balance is Rs.5,000.00 in A/c XX1234.", "2026-12-01"));
+		assertNull(BankAlertParser.parse("offers@notabank.com", "Rs.500.00 debited from A/c XX1234 on 01-12-2026", "2026-12-01"));
+		assertNull(BankAlertParser.parse("x@disc.com", "Rs.500.00 debited from A/c XX1234 on 01-12-2026", "2026-12-01"), "sc.com must not match disc.com");
+	}
+
+	@Test
+	void everyBankDomainIsInTheMailSearch() {
+		String query = com.wealth.bss.constants.WealthServiceConstants.GMAIL_ALERT_QUERY;
+		assertTrue(query.contains(com.wealth.bss.constants.WealthServiceConstants.GMAIL_OTHERS_TOKEN));
+		assertTrue(BankAlertParser.BANK_DOMAINS.size() > 40);
+	}
+
+	@Test
 	void anythingThatIsNotAKnownAlertGivesNull() {
 		assertNull(BankAlertParser.parse(HDFC, "Your OTP for the transaction is 123456. Do not share it."));
 		assertNull(BankAlertParser.parse(HDFC, "Missed call from your Relationship Manager"));

@@ -4,8 +4,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,17 +41,135 @@ public final class BankAlertParser {
 	// The senders whose mails are read at all, as the part of the From address that names them.
 	public static final List<String> SENDERS = List.of("hdfcbank", "slice.bank.in");
 
+	// Other Indian banks: sender domain (the address ends with it) and the bank name shown. Their alerts are read by the general reader below.
+	public static final Map<String, String> BANK_DOMAINS = bankDomains();
+
+	private static Map<String, String> bankDomains() {
+		String[][] rows = { { "ICICI", "icicibank.com" }, { "SBI", "sbi.co.in", "sbi.bank.in" }, { "SBI Card", "sbicard.com" },
+				{ "Axis", "axisbank.com", "axis.bank.in", "axisbank.co.in" }, { "Kotak", "kotak.com", "kotak.bank.in" }, { "YES", "yesbank.in", "yes.bank.in" },
+				{ "IDFC FIRST", "idfcfirstbank.com", "idfcfirst.bank.in" }, { "IndusInd", "indusind.com", "indusind.bank.in" }, { "PNB", "pnb.co.in", "pnb.bank.in" },
+				{ "Bank of Baroda", "bankofbaroda.com", "bankofbaroda.co.in", "bob.bank.in" }, { "Canara", "canarabank.com", "canarabank.bank.in" },
+				{ "Union Bank", "unionbankofindia.co.in", "unionbank.bank.in" }, { "Bank of India", "bankofindia.co.in", "boi.bank.in" },
+				{ "Federal", "federalbank.co.in", "federal.bank.in" }, { "RBL", "rblbank.com", "rbl.bank.in" }, { "AU", "aubank.in", "au.bank.in" },
+				{ "Bandhan", "bandhanbank.com", "bandhan.bank.in" }, { "IDBI", "idbibank.in", "idbi.bank.in" }, { "Indian Bank", "indianbank.co.in", "indianbank.bank.in" },
+				{ "Central Bank", "centralbank.co.in" }, { "UCO", "ucobank.com" }, { "Bank of Maharashtra", "bankofmaharashtra.in" }, { "South Indian", "southindianbank.com" },
+				{ "Karur Vysya", "kvb.co.in" }, { "City Union", "cityunionbank.com" }, { "DCB", "dcbbank.com" }, { "TMB", "tmb.in" }, { "CSB", "csb.co.in" },
+				{ "J&K Bank", "jkbank.com" }, { "Paytm Bank", "paytmbank.com" }, { "Airtel Bank", "airtelbank.com" }, { "Equitas", "equitasbank.com" },
+				{ "Ujjivan", "ujjivansfb.in" }, { "Jupiter", "jupiter.money" }, { "Fi", "fi.money" }, { "HSBC", "hsbc.co.in" }, { "Citi", "citi.com" },
+				{ "Standard Chartered", "sc.com" }, { "Amex", "americanexpress.com" } };
+		Map<String, String> out = new LinkedHashMap<>();
+		for (String[] row : rows) {
+			for (int i = 1; i < row.length; i++) {
+				out.put(row[i], row[0]);
+			}
+		}
+		return out;
+	}
+
+	private static final Pattern AMOUNT_ANY = Pattern.compile("(?:rs\\.?|inr|₹)\\s?" + AMOUNT, FLAGS);
+	private static final Pattern BALANCE_WORDS = Pattern.compile("(?:bal(?:ance)?|limit|avl|avail(?:able)?|outstanding|due|minimum)\\W{0,12}(?:is\\W{0,3})?$", FLAGS);
+	private static final Pattern OUT_WORD = Pattern.compile("\\b(debited|spent|withdrawn|paid|purchase[ds]?|sent|transferred)\\b", FLAGS);
+	private static final Pattern IN_WORD = Pattern.compile("\\b(credited|received|deposited|refund(?:ed)?)\\b", FLAGS);
+	// Mails that mention money but are not a posted transaction.
+	private static final Pattern NOT_A_POSTING = Pattern.compile("\\b(?:(?:your|the|use|enter)\\s+(?:otp|one[- ]time)|otp\\s+(?:is|for|to)|is\\s+(?:your\\s+)?otp|failed|declined|unsuccessful|insufficient|will be debited|to be debited|mandate|due date|minimum due|reward points)\\b", FLAGS);
+	private static final Pattern DIGITS = Pattern.compile("(?:a/c|acct|account|card|ac)\\W{0,12}(?:no\\.?|number|ending(?: with| in)?)?\\W{0,6}[xX*]*\\s?(\\d{4})\\b|ending (?:with |in )?[xX*]*(\\d{4})\\b", FLAGS);
+	private static final Pattern PARTY = Pattern.compile("\\b(?:towards|trf to|to|at|from|by)\\s+(?:VPA\\s+)?(.+?)(?=\\s+(?:on|via|ref|upi|rrn|info|avl|bal|using|through|dated)\\b|[.;(]|\\s\\d{1,2}[-/ ]|$)", FLAGS);
+	private static final Pattern BALANCE_AFTER = Pattern.compile("(?:avl\\.?|available)\\s*bal(?:ance)?\\W{0,12}(?:rs\\.?|inr|₹)\\s?" + AMOUNT, FLAGS);
+	private static final String[][] DATE_FORMATS = { { "\\b(\\d{2}-\\d{2}-\\d{4})\\b", "dd-MM-yyyy" }, { "\\b(\\d{2}/\\d{2}/\\d{4})\\b", "dd/MM/yyyy" },
+			{ "\\b(\\d{2}-[A-Za-z]{3}-\\d{4})\\b", "dd-MMM-yyyy" }, { "\\b(\\d{2}-[A-Za-z]{3}-\\d{2})\\b", "dd-MMM-yy" }, { "\\b(\\d{1,2} [A-Za-z]{3},? \\d{4})\\b", "d MMM yyyy" },
+			{ "\\b(\\d{2}-\\d{2}-\\d{2})\\b", "dd-MM-yy" }, { "\\b(\\d{2}/\\d{2}/\\d{2})\\b", "dd/MM/yy" } };
+
 	public static Alert parse(String from, String text) {
+		return parse(from, text, null);
+	}
+
+	// fallbackDay (yyyy-MM-dd, the day the mail arrived) is used by the general reader when the alert states no date.
+	public static Alert parse(String from, String text, String fallbackDay) {
 		if (from == null || text == null) {
 			return null;
 		}
 		String sender = from.toLowerCase(Locale.ROOT);
 		String body = text.replace('|', ' ').replaceAll("\\s+", " ");
 		if (sender.contains("hdfcbank")) {
-			return hdfc(body);
+			Alert known = hdfc(body);
+			return known != null ? known : general("HDFC", body, fallbackDay);
 		}
 		if (sender.contains("slice.bank.in")) {
-			return slice(body);
+			Alert known = slice(body);
+			return known != null ? known : general("slice", body, fallbackDay);
+		}
+		String bank = bankOf(sender);
+		return bank == null ? null : general(bank, body, fallbackDay);
+	}
+
+	private static String bankOf(String sender) {
+		Matcher address = Pattern.compile("@([a-z0-9.\\-]+)").matcher(sender);
+		if (!address.find()) {
+			return null;
+		}
+		String domain = address.group(1);
+		for (Map.Entry<String, String> bank : BANK_DOMAINS.entrySet()) {
+			if (domain.equals(bank.getKey()) || domain.endsWith("." + bank.getKey())) {
+				return bank.getValue();
+			}
+		}
+		return null;
+	}
+
+	// Any other alert wording: one posted debit or credit, read by its words. Needs a rupee amount that is not a balance and a clear direction; without them it is not read.
+	private static Alert general(String bank, String body, String fallbackDay) {
+		if (NOT_A_POSTING.matcher(body).find()) {
+			return null;
+		}
+		Matcher money = AMOUNT_ANY.matcher(body);
+		BigDecimal amount = null;
+		int at = -1;
+		while (money.find()) {
+			if (!BALANCE_WORDS.matcher(body.substring(Math.max(0, money.start() - 25), money.start())).find()) {
+				amount = money(money.group(1));
+				at = money.start();
+				break;
+			}
+		}
+		if (amount == null || amount.signum() <= 0) {
+			return null;
+		}
+		int out = nearest(OUT_WORD.matcher(body), at);
+		int in = nearest(IN_WORD.matcher(body), at);
+		if (out == Integer.MAX_VALUE && in == Integer.MAX_VALUE) {
+			return null;
+		}
+		String kind = in < out ? INCOME : EXPENSE;
+		Matcher digits = DIGITS.matcher(body);
+		String last = digits.find() ? (digits.group(1) != null ? digits.group(1) : digits.group(2)) : "";
+		String date = dateIn(body);
+		if (date == null) {
+			date = fallbackDay;
+		}
+		Matcher who = PARTY.matcher(body.substring(Math.min(body.length(), at)));
+		String party = who.find() ? who.group(1).trim() : "";
+		Matcher bal = BALANCE_AFTER.matcher(body);
+		BigDecimal balance = bal.find() ? money(bal.group(1)) : null;
+		return build(bank, kind, amount.toPlainString(), last, date, party.isBlank() ? bank + " alert" : party, balance);
+	}
+
+	private static int nearest(Matcher words, int at) {
+		int best = Integer.MAX_VALUE;
+		while (words.find()) {
+			best = Math.min(best, Math.abs(words.start() - at));
+		}
+		return best;
+	}
+
+	private static String dateIn(String body) {
+		for (String[] pattern : DATE_FORMATS) {
+			Matcher found = Pattern.compile(pattern[0]).matcher(body);
+			if (found.find()) {
+				String day = day(found.group(1).replace(",", ""), DateTimeFormatter.ofPattern(pattern[1], Locale.ENGLISH));
+				if (day != null) {
+					return day;
+				}
+			}
 		}
 		return null;
 	}
