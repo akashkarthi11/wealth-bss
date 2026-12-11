@@ -24,6 +24,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.AllJobsSwitchDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
@@ -54,6 +55,8 @@ public class EnvironmentSettings {
 	// The standby database switches; absent when there is no standby database (and in the unit tests).
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private DatabaseFailover failover;
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	private AllJobsSwitch allJobs;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
 			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob, DiscoveryJobSettings discoveryJob,
@@ -89,6 +92,7 @@ public class EnvironmentSettings {
 			pickResearchJob(find(rows, WealthServiceConstants.SETTING_JOB_RESEARCH));
 			pickDatabaseCopyJob(find(rows, WealthServiceConstants.SETTING_JOB_DATABASE_COPY));
 			pickDiscoveryJob(find(rows, WealthServiceConstants.SETTING_JOB_DISCOVERY));
+			pickAllJobs(find(rows, WealthServiceConstants.SETTING_JOB_ALL));
 		} catch (RuntimeException e) {
 			LOGGER.warn("Environment settings could not be read from wealth_settings; the deployed ones are used: " + e.getClass().getSimpleName());
 		}
@@ -168,6 +172,28 @@ public class EnvironmentSettings {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {
 			throw new IllegalStateException("The evidence job settings could not be written", e);
+		}
+	}
+
+	// The overall jobs switch, on its own: no row yet (or a row that cannot be read) leaves it on.
+	private void pickAllJobs(Optional<WealthSettingEntity> row) {
+		try {
+			if (row.isEmpty() || allJobs == null) {
+				return;
+			}
+			allJobs.set(JSON.readValue(row.get().getSettingValue(), AllJobsSwitchDto.class).isEnabled());
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The all jobs switch could not be picked from wealth_settings; it stays on: " + e.getClass().getSimpleName());
+		}
+	}
+
+	public void saveAllJobs(boolean enabled) {
+		AllJobsSwitchDto dto = new AllJobsSwitchDto();
+		dto.setEnabled(enabled);
+		try {
+			dao.upsert(entity(WealthServiceConstants.SETTING_JOB_ALL, JSON.writeValueAsString(dto), null, null));
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("The all jobs switch could not be written", e);
 		}
 	}
 

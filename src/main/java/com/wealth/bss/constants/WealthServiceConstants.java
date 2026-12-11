@@ -955,6 +955,10 @@ public final class WealthServiceConstants {
 	public static final String ENV_INTEREST_JOBS_RESET = "/jobs/interest/reset";
 	public static final int INTEREST_JOB_DEFAULT_HOUR = 2;
 	public static final int INTEREST_JOB_DEFAULT_MINUTE = 0;
+	// The overall jobs switch.
+	public static final String SETTING_JOB_ALL = "job_all";
+	public static final String ENV_ALL_JOBS_GET = "/jobs/all/get";
+	public static final String ENV_ALL_JOBS_UPDATE = "/jobs/all/update";
 	public static final String USAGE_JOB_INTEREST = "interest-accrual";
 	public static final String INTEREST_REF_MONTH = "interest-month:";
 	public static final String INTEREST_REF_DAY = "interest-day:";

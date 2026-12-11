@@ -8,6 +8,7 @@ import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.AllJobsSwitchDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
@@ -92,6 +93,11 @@ public interface IfEnvironmentService {
 
 	// The nightly interest job settings (admin only): on or off and the start time, IST, any time of the day. Saved to wealth_settings first, then used at once. The answer also carries how the last
 	// run ended (read only). INVALID_REQUEST for a time that is not a time of day.
+	// The overall jobs switch (admin only): off stops every job from starting anything; each job keeps its own switch. Saved to wealth_settings first, then used at once.
+	AllJobsSwitchDto allJobsGet();
+
+	AllJobsSwitchDto allJobsUpdate(AllJobsSwitchDto request);
+
 	InterestJobSettingsDto interestJobGet();
 
 	InterestJobSettingsDto interestJobUpdate(InterestJobSettingsDto request);

@@ -18,6 +18,7 @@ import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.AllJobsSwitchDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
@@ -52,6 +53,18 @@ public class EnvironmentServiceController implements IfEnvironmentServiceContrac
 	public ResponseEntity<ApiResponse<EvidenceJobSettingsDto, Void>> evidenceJobReset() throws KarthiException {
 		LOGGER.info("Entering evidenceJobReset");
 		return responseTemplate.apires(environmentService.evidenceJobReset(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AllJobsSwitchDto, Void>> allJobsGet() throws KarthiException {
+		LOGGER.info("Entering allJobsGet");
+		return responseTemplate.apires(environmentService.allJobsGet(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AllJobsSwitchDto, Void>> allJobsUpdate(AllJobsSwitchDto request) throws KarthiException {
+		LOGGER.info("Entering allJobsUpdate");
+		return responseTemplate.apires(environmentService.allJobsUpdate(request), BaseError.Success);
 	}
 
 	@Override

@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 
 import com.wealth.bss.config.EnvironmentSettings;
 import com.wealth.bss.config.EvidenceJobSettings;
+import com.wealth.bss.config.AllJobsSwitch;
 import com.wealth.bss.config.InterestJobSettings;
 import com.wealth.bss.config.DatabaseCopyJobSettings;
 import com.wealth.bss.config.DiscoveryJobSettings;
@@ -46,6 +47,7 @@ import com.wealth.common.model.dto.admin.KafkaClustersDto;
 import com.wealth.common.model.dto.admin.KafkaPurposeDto;
 import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.AllJobsSwitchDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
@@ -69,6 +71,8 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 	private final KafkaEndpoint kafka;
 	private final PostgresEndpoint postgres;
 	private final EnvironmentSettings settings;
+	@org.springframework.beans.factory.annotation.Autowired
+	private AllJobsSwitch allJobs;
 	private final JobSettings jobs;
 	private final GmailJobSettings gmailJobs;
 	private final EvidenceJobSettings evidenceJob;
@@ -442,6 +446,29 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setCustomised(evidenceJob.isCustomised());
 		dto.setLastRunAt(evidenceJob.lastRunAt() == null ? null : evidenceJob.lastRunAt().toString());
 		dto.setLastNote(evidenceJob.lastNote());
+		return dto;
+	}
+
+	@Override
+	public AllJobsSwitchDto allJobsGet() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		return allJobsInfo();
+	}
+
+	@Override
+	public AllJobsSwitchDto allJobsUpdate(AllJobsSwitchDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
+		if (request == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		settings.saveAllJobs(request.isEnabled());
+		allJobs.set(request.isEnabled());
+		return allJobsInfo();
+	}
+
+	private AllJobsSwitchDto allJobsInfo() {
+		AllJobsSwitchDto dto = new AllJobsSwitchDto();
+		dto.setEnabled(allJobs.isOn());
 		return dto;
 	}
 

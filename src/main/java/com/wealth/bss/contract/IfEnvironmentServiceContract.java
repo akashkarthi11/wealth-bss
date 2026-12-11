@@ -16,6 +16,7 @@ import com.wealth.common.model.dto.admin.KafkaPurposeRequestDto;
 import com.wealth.common.model.dto.admin.DatabaseCopyJobSettingsDto;
 import com.wealth.common.model.dto.admin.DiscoveryJobSettingsDto;
 import com.wealth.common.model.dto.admin.EvidenceJobSettingsDto;
+import com.wealth.common.model.dto.admin.AllJobsSwitchDto;
 import com.wealth.common.model.dto.admin.InterestJobSettingsDto;
 import com.wealth.common.model.dto.admin.ResearchJobSettingsDto;
 import com.wealth.common.model.dto.admin.GmailJobSettingsDto;
@@ -103,6 +104,12 @@ public interface IfEnvironmentServiceContract {
 
 	@PostMapping(WealthServiceConstants.ENV_EVIDENCE_JOBS_RESET)
 	ResponseEntity<ApiResponse<EvidenceJobSettingsDto, Void>> evidenceJobReset() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_ALL_JOBS_GET)
+	ResponseEntity<ApiResponse<AllJobsSwitchDto, Void>> allJobsGet() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ENV_ALL_JOBS_UPDATE)
+	ResponseEntity<ApiResponse<AllJobsSwitchDto, Void>> allJobsUpdate(@RequestBody AllJobsSwitchDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.ENV_INTEREST_JOBS_GET)
 	ResponseEntity<ApiResponse<InterestJobSettingsDto, Void>> interestJobGet() throws KarthiException;

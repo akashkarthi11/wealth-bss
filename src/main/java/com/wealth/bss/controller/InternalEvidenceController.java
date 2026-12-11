@@ -3,6 +3,7 @@ package com.wealth.bss.controller;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.wealth.bss.config.AllJobsSwitch;
 import com.wealth.bss.contract.IfInternalEvidenceContract;
 import com.wealth.bss.serviceinterface.IfStockEvidenceJobService;
 import com.wealth.common.generic.ApiResponse;
@@ -18,15 +19,17 @@ public class InternalEvidenceController implements IfInternalEvidenceContract {
 
 	private final IfStockEvidenceJobService jobService;
 	private final ApiResponseTemplate responseTemplate;
+	private final AllJobsSwitch allJobs;
 
-	public InternalEvidenceController(IfStockEvidenceJobService jobService, ApiResponseTemplate responseTemplate) {
+	public InternalEvidenceController(IfStockEvidenceJobService jobService, ApiResponseTemplate responseTemplate, AllJobsSwitch allJobs) {
 		this.jobService = jobService;
 		this.responseTemplate = responseTemplate;
+		this.allJobs = allJobs;
 	}
 
 	@Override
 	public ResponseEntity<ApiResponse<Integer, Void>> runDue(String serviceKey) throws KarthiException {
 		LOGGER.info("Entering evidence runDue");
-		return responseTemplate.apires(jobService.runDue(serviceKey), BaseError.Success);
+		return responseTemplate.apires(allJobs.isOn() ? jobService.runDue(serviceKey) : 0, BaseError.Success);
 	}
 }

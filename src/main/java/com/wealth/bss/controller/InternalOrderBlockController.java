@@ -3,6 +3,7 @@ package com.wealth.bss.controller;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.wealth.bss.config.AllJobsSwitch;
 import com.wealth.bss.contract.IfInternalOrderBlockContract;
 import com.wealth.bss.serviceinterface.IfOrderBlockJobService;
 import com.wealth.common.generic.ApiResponse;
@@ -18,15 +19,17 @@ public class InternalOrderBlockController implements IfInternalOrderBlockContrac
 
 	private final IfOrderBlockJobService jobService;
 	private final ApiResponseTemplate responseTemplate;
+	private final AllJobsSwitch allJobs;
 
-	public InternalOrderBlockController(IfOrderBlockJobService jobService, ApiResponseTemplate responseTemplate) {
+	public InternalOrderBlockController(IfOrderBlockJobService jobService, ApiResponseTemplate responseTemplate, AllJobsSwitch allJobs) {
 		this.jobService = jobService;
 		this.responseTemplate = responseTemplate;
+		this.allJobs = allJobs;
 	}
 
 	@Override
 	public ResponseEntity<ApiResponse<Integer, Void>> runDue(String serviceKey) throws KarthiException {
 		LOGGER.info("Entering order block runDue");
-		return responseTemplate.apires(jobService.runDue(serviceKey), BaseError.Success);
+		return responseTemplate.apires(allJobs.isOn() ? jobService.runDue(serviceKey) : 0, BaseError.Success);
 	}
 }
