@@ -142,6 +142,11 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			row.setResistanceLow(number(scan.getResistanceLow()));
 			row.setResistanceHigh(number(scan.getResistanceHigh()));
 			row.setAtrPct(number(scan.getAtrPct()));
+			row.setAiVerdict(scan.getAiVerdict());
+			row.setAiConfidence(scan.getAiConfidence());
+			row.setAiRationale(scan.getAiRationale());
+			row.setAiDetail(scan.getAiDetail());
+			row.setAiVerifiedOn(scan.getAiVerifiedOn());
 			row.setWeekBias(scan.getWeekBias());
 			row.setWeekSupportLow(number(scan.getWeekSupportLow()));
 			row.setWeekSupportHigh(number(scan.getWeekSupportHigh()));

@@ -42,6 +42,13 @@ public class WealthOrderBlockScanEntity extends GenericEntity {
 	private BigDecimal resistanceLow;
 	private BigDecimal resistanceHigh;
 	private Timestamp scannedAt;
+	// The AI agent's check of the setup (migration 0134): confirm, caution or reject, its confidence, rationale and the indicators it relied on as JSON text.
+	private String aiVerdict;
+	private Integer aiConfidence;
+	private String aiRationale;
+	private String aiDetail;
+	private String aiModel;
+	private String aiVerifiedOn;
 
 	@Override
 	public String tableName() {

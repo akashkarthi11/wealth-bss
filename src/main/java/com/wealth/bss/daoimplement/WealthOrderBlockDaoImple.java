@@ -34,6 +34,12 @@ public class WealthOrderBlockDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	@Transactional
+	public void saveVerdict(String symbol, String verdict, int confidence, String rationale, String detail, String model, String day) {
+		jdbcTemplate.update(OrderBlockQueryConstants.UPDATE_VERDICT, verdict, confidence, rationale, detail, model, day, symbol);
+	}
+
+	@Override
 	public long count() {
 		Long count = jdbcTemplate.queryForObject(OrderBlockQueryConstants.COUNT, Long.class);
 		return count == null ? 0 : count;

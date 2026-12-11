@@ -22,6 +22,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
 import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
@@ -31,6 +36,7 @@ import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity;
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
+import com.wealth.bss.config.AiAgentClient;
 import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.config.AngelOneClient.Credentials;
@@ -64,6 +70,11 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private static final int INTRADAY_DAYS = 10;
 	// After this many shares in a row that Angel One refuses, the scan stops: a throttled Angel One stays shut for a while and more calls only prolong it.
 	private static final int STOP_AFTER_FAILURES = 3;
+	// The AI agent verifies the best VERIFY_TOP shares once a day from the last VERIFY_BARS daily candles (at least VERIFY_MIN_BARS), and stops after VERIFY_STOP_AFTER refusals in a row.
+	private static final int VERIFY_TOP = 10;
+	private static final int VERIFY_BARS = 260;
+	private static final int VERIFY_MIN_BARS = 60;
+	private static final int VERIFY_STOP_AFTER = 2;
 	// The score: up to 40 for the two directions agreeing, up to 20 for the block's state, up to 40 for how close the price is to it (none beyond FAR_PCT).
 	static final int AGREE_BOTH = 40;
 	static final int AGREE_ONE = 20;
@@ -84,11 +95,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private final Clock clock;
 	private final Executor worker;
 	private final AtomicBoolean running = new AtomicBoolean(false);
+	private final ObjectMapper mapper = new ObjectMapper();
+	private AiAgentClient agent;
 	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
 	private final Map<String, String> tokens = new ConcurrentHashMap<>();
-	private final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
+	final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
 
-	private record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
+	record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
 	}
 
 	@Autowired
@@ -115,6 +128,12 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
 		this.worker = worker;
+	}
+
+	// Optional: without the AI agent client (tests) nothing is verified.
+	@Autowired(required = false)
+	void setAgent(AiAgentClient agent) {
+		this.agent = agent;
 	}
 
 	@Override
@@ -213,8 +232,87 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
+		try {
+			verifyTop(now);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block verification stopped (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
+
+	// The AI agent checks the ten best-scored shares once a day: it picks indicators computed from the daily candles and gives a verdict with its rationale. A failure never touches the scan; two refusals in a row stop it for this round.
+	void verifyTop(ZonedDateTime now) {
+		if (agent == null) {
+			return;
+		}
+		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.AI_AGENT_PROVIDER.equals(r.getProvider()) && r.isEnabled() && r.getCredentialEnc() != null
+				&& r.getBaseUrl() != null && !r.getBaseUrl().isBlank()).findFirst().orElse(null);
+		if (row == null) {
+			return;
+		}
+		String secret = cipher.decrypt(row.getCredentialEnc());
+		String today = now.toLocalDate().toString();
+		int position = 0;
+		int saved = 0;
+		int inARow = 0;
+		for (WealthOrderBlockScanEntity scan : scanDao.findAll()) {
+			if (position++ >= VERIFY_TOP || inARow >= VERIFY_STOP_AFTER) {
+				break;
+			}
+			DailyKept kept = daily.get(scan.getSymbol());
+			if (today.equals(scan.getAiVerifiedOn()) || kept == null || kept.bars().size() < VERIFY_MIN_BARS) {
+				continue;
+			}
+			try {
+				JsonNode answer = agent.verifyOrderBlock(row.getBaseUrl(), secret, verifyRequest(scan, kept.bars()));
+				String verdict = answer.path("verdict").asText("");
+				if (verdict.isBlank()) {
+					throw new AiAgentClient.AgentFailure("BAD_RESPONSE", 0);
+				}
+				ObjectNode detail = mapper.createObjectNode();
+				detail.set("indicators", answer.path("indicators"));
+				detail.set("risks", answer.path("risks"));
+				scanDao.saveVerdict(scan.getSymbol(), verdict, answer.path("confidence").asInt(0), answer.path("rationale").asText(""), detail.toString(), answer.path("model").asText(""), today);
+				saved++;
+				inARow = 0;
+			} catch (AiAgentClient.AgentFailure e) {
+				inARow++;
+				LOGGER.warn("Order block verification refused: " + e.getCode());
+			}
+		}
+		LOGGER.info("Order block verification done | verified=" + saved);
+	}
+
+	ObjectNode verifyRequest(WealthOrderBlockScanEntity scan, List<Bar> days) {
+		ObjectNode request = mapper.createObjectNode();
+		request.put("symbol", scan.getSymbol());
+		request.put("name", scan.getName());
+		request.put("sector", scan.getIndustry());
+		ArrayNode bars = request.putArray("bars");
+		for (Bar bar : days.subList(Math.max(0, days.size() - VERIFY_BARS), days.size())) {
+			ObjectNode b = bars.addObject();
+			b.put("time", bar.time());
+			b.put("open", bar.open());
+			b.put("high", bar.high());
+			b.put("low", bar.low());
+			b.put("close", bar.close());
+			b.put("volume", bar.volume());
+		}
+		ObjectNode facts = request.putObject("facts");
+		facts.put("bias", scan.getBiasDay());
+		facts.put("label", scan.getLabel());
+		facts.put("zoneType", scan.getZoneType());
+		facts.put("zoneState", scan.getZoneState());
+		facts.put("weekBias", scan.getWeekBias());
+		facts.put("score", scan.getScore());
+		facts.put("zoneLow", scan.getZoneLow());
+		facts.put("zoneHigh", scan.getZoneHigh());
+		facts.put("zoneDistancePct", scan.getZoneDistancePct());
+		facts.put("lastPrice", scan.getLastPrice());
+		facts.put("changePct", scan.getChangePct());
+		facts.put("atrPct", scan.getAtrPct());
+		return request;
+	}
 	// The first enabled user connection whose saved login is complete; null when none.
 	private Credentials firstLogin() {
 		for (WealthUserConnectionEntity own : userDao.findByProvider(WealthServiceConstants.BROKER_ANGEL_ONE)) {

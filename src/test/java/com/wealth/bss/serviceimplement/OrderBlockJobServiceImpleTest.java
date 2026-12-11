@@ -233,4 +233,97 @@ class OrderBlockJobServiceImpleTest {
 		OrderBlockJobServiceImple.longTerm(none, null, 105);
 		assertNull(none.getWeekBias());
 	}
+
+	private static com.wealth.bss.common.model.entity.WealthConnectionEntity agentRow(com.wealth.bss.config.SettingsCipher cipher) {
+		com.wealth.bss.common.model.entity.WealthConnectionEntity row = new com.wealth.bss.common.model.entity.WealthConnectionEntity();
+		row.setProvider("ai-agent");
+		row.setEnabled(true);
+		row.setBaseUrl("https://agent.example.test");
+		row.setCredentialEnc(cipher.encrypt("agent-secret"));
+		return row;
+	}
+
+	private static WealthOrderBlockScanEntity scanOf(String symbol, int score, String verifiedOn) {
+		WealthOrderBlockScanEntity scan = new WealthOrderBlockScanEntity();
+		scan.setSymbol(symbol);
+		scan.setName(symbol + " Ltd");
+		scan.setBiasDay("bullish");
+		scan.setLabel("bullish");
+		scan.setScore(score);
+		scan.setZoneType("support");
+		scan.setZoneState("fresh");
+		scan.setZoneLow(new BigDecimal("150.00"));
+		scan.setZoneHigh(new BigDecimal("153.00"));
+		scan.setAiVerifiedOn(verifiedOn);
+		return scan;
+	}
+
+	private static List<com.wealth.bss.config.AngelOneClient.Bar> manyBars(int count) {
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			bars.add(dayBar("2026-01-01", 100 + i, 102 + i, 99 + i, 101 + i, 1000));
+		}
+		return bars;
+	}
+
+	@Test
+	void theTopSharesAreVerifiedOncePerDayAndTheVerdictIsSaved() throws Exception {
+		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		when(connections.findAll()).thenReturn(List.of(agentRow(cipher)));
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null), scanOf("BBB", 80, "2026-12-10"), scanOf("CCC", 70, null), scanOf("DDD", 60, null)));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(mapper.readTree(
+				"{\"ok\":true,\"verdict\":\"confirm\",\"confidence\":72,\"rationale\":\"Trend agrees.\",\"model\":\"m\",\"indicators\":[{\"name\":\"rsi14\",\"value\":55}],\"risks\":[\"gap\"]}"));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), cipher, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.setAgent(agent);
+		job.daily.put("AAA", new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 10), manyBars(300), null));
+		job.daily.put("BBB", new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 10), manyBars(300), null));
+		job.daily.put("CCC", new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 10), manyBars(30), null));
+
+		job.verifyTop(java.time.ZonedDateTime.now(clock));
+
+		// AAA is verified; BBB was verified today; CCC has too few candles; DDD has none kept
+		verify(agent, org.mockito.Mockito.times(1)).verifyOrderBlock(org.mockito.ArgumentMatchers.eq("https://agent.example.test"), org.mockito.ArgumentMatchers.eq("agent-secret"), any());
+		verify(scans).saveVerdict(org.mockito.ArgumentMatchers.eq("AAA"), org.mockito.ArgumentMatchers.eq("confirm"), org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq("Trend agrees."),
+				org.mockito.ArgumentMatchers.contains("rsi14"), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
+	}
+
+	@Test
+	void twoRefusalsInARowStopTheRoundAndNothingIsSaved() {
+		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		when(connections.findAll()).thenReturn(List.of(agentRow(cipher)));
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null), scanOf("BBB", 80, null), scanOf("CCC", 70, null)));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenThrow(new com.wealth.bss.config.AiAgentClient.AgentFailure("AI_DEFERRED", 1000));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), cipher, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.setAgent(agent);
+		for (String symbol : List.of("AAA", "BBB", "CCC")) {
+			job.daily.put(symbol, new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 10), manyBars(300), null));
+		}
+
+		job.verifyTop(java.time.ZonedDateTime.now(clock));
+
+		verify(agent, org.mockito.Mockito.times(2)).verifyOrderBlock(any(), any(), any());
+		verify(scans, never()).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any());
+	}
+
+	@Test
+	void theRequestToTheAgentHoldsTheLast260CandlesAndTheSetupFacts() {
+		OrderBlockJobServiceImple job = job("2026-12-10T04:30:00Z", 5, true, mock(IfWealthConnectionDao.class));
+		com.fasterxml.jackson.databind.node.ObjectNode request = job.verifyRequest(scanOf("AAA", 90, null), manyBars(400));
+		assertEquals("AAA", request.path("symbol").asText());
+		assertEquals(260, request.path("bars").size());
+		assertEquals(500.0, request.path("bars").get(259).path("close").asDouble(), 0.001, "the newest candle is last");
+		assertEquals("bullish", request.path("facts").path("bias").asText());
+		assertEquals(150.0, request.path("facts").path("zoneLow").asDouble(), 0.001);
+	}
 }

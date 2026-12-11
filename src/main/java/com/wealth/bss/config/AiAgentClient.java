@@ -181,6 +181,13 @@ public class AiAgentClient {
 		return call(baseUrl, secret, body, "life_plan", STEP_SECONDS);
 	}
 
+	// Order Blocks: one share's daily candles and setup in (request holds symbol, name, sector, bars, facts); the verdict, the indicators the agent relied on and its rationale out. Nothing is stored by the agent.
+	public JsonNode verifyOrderBlock(String baseUrl, String secret, ObjectNode request) {
+		ObjectNode body = request.deepCopy();
+		body.put("action", "ob_verify");
+		return call(baseUrl, secret, body, "ob_verify", STEP_SECONDS);
+	}
+
 	// One step on the agent's own made-up company: proves the whole path to the model without any stored evidence.
 	public JsonNode selftest(String baseUrl, String secret, int step) {
 		ObjectNode body = mapper.createObjectNode();
