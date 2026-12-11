@@ -55,13 +55,20 @@ class MoviePartyServiceImpleTest {
 	private final IfWealthMoviePartyDao partyDao = mock(IfWealthMoviePartyDao.class);
 	private final IfWealthUserDao userDao = mock(IfWealthUserDao.class);
 	private final Map<String, String> store = new HashMap<>();
+	private final Map<String, Long> expires = new HashMap<>();
 	private final IfNexusCacheService cache = new IfNexusCacheService() {
 		public String get(String key) {
+			Long until = expires.get(key);
+			if (until != null && now[0] >= until) {
+				store.remove(key);
+				expires.remove(key);
+			}
 			return store.get(key);
 		}
 
 		public void put(String key, String value, Duration ttl) {
 			store.put(key, value);
+			expires.put(key, now[0] + ttl.toMillis());
 		}
 
 		public boolean remove(String key) {
@@ -257,6 +264,20 @@ class MoviePartyServiceImpleTest {
 		MoviePartyStateDto resumed = service.control(control("play", 0));
 		assertTrue(resumed.getPlaying());
 		assertEquals(104.6, resumed.getPositionSec(), 0.001);
+	}
+
+	@Test
+	void aGuestCannotToggleAgainWithinTheGapButTheHostAlwaysCan() {
+		service.control(control("play", 100));
+		RequestHeaderUtil.setUserId(GUEST);
+		assertFalse(service.control(control("pause", 0)).getPlaying());
+		MoviePartyStateDto again = service.control(control("play", 0));
+		assertFalse(again.getPlaying());
+		now[0] += 4001;
+		assertTrue(service.control(control("play", 0)).getPlaying());
+		RequestHeaderUtil.setUserId(HOST);
+		assertFalse(service.control(control("pause", 100)).getPlaying());
+		assertTrue(service.control(control("play", 100)).getPlaying());
 	}
 
 	@Test

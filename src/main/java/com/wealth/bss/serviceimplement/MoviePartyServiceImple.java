@@ -48,6 +48,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 	private static final String STATE_KEY = "wealth:movie-party:";
 	private static final Duration STATE_TTL = Duration.ofHours(12);
 	private static final Duration SEEN_TTL = Duration.ofSeconds(15);
+	private static final Duration GUEST_CONTROL_GAP = Duration.ofSeconds(4);
 	private static final double MAX_POSITION = 1_000_000;
 	private static final Duration SIGNAL_TTL = Duration.ofSeconds(60);
 	private static final List<String> SIGNAL_KINDS = Arrays.asList("hello", "offer", "answer", "candidate", "bye");
@@ -148,6 +149,14 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		boolean isHost = party.getHostId().equals(me);
 		if (!isHost && !"play".equals(request.getAction()) && !"pause".equals(request.getAction())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (!isHost) {
+			// A guest can change play or pause once every few seconds, so nobody can toggle it over and over.
+			String gate = STATE_KEY + party.getId() + ":ctl:" + me;
+			if (cache.get(gate) != null) {
+				return stateOf(party, me, false);
+			}
+			cache.put(gate, "1", GUEST_CONTROL_GAP);
 		}
 		long[] current = read(party.getId());
 		boolean playing = current[0] == 1;
