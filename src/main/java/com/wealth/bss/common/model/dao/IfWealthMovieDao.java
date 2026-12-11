@@ -1,0 +1,41 @@
+package com.wealth.bss.common.model.dao;
+
+import java.util.List;
+
+import com.wealth.bss.common.model.entity.WealthMovieEntity;
+
+public interface IfWealthMovieDao {
+
+	// Every movie that is not deleted, newest first.
+	List<WealthMovieEntity> findAll();
+
+	// One movie by id, or null.
+	WealthMovieEntity findById(String id);
+
+	// Bytes held by movies that still have a file (uploading, ready, archived).
+	long usedBytes();
+
+	// Ready to archived; false when the movie was not ready.
+	boolean archive(String id);
+
+	// Archived to ready; false when the movie was not archived.
+	boolean restore(String id);
+
+	// Marks a ready, archived or failed movie deleted; false when it was in another state.
+	boolean markDeleted(String id);
+
+	// How many movies are being uploaded right now.
+	long countUploading();
+
+	// Adds a movie in the uploading state for the signed-in user; returns its new id.
+	String insertUploading(String ownerId, String title, String fileName, String contentType, long sizeBytes);
+
+	// Records how many bytes of an uploading movie are on the disk.
+	void setUploaded(String id, long bytes);
+
+	// Uploading to ready, with what the file showed (width, height and codec may be empty).
+	boolean markReady(String id, Integer width, Integer height, String codec);
+
+	// Uploading to failed, with the reason shown in the list.
+	boolean markFailed(String id, String reason);
+}

@@ -1,0 +1,152 @@
+package com.wealth.bss.serviceimplement;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Locale;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.wealth.bss.common.model.dao.IfWealthMovieDao;
+import com.wealth.bss.common.model.entity.WealthMovieEntity;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfMovieUploadService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.movie.MovieDto;
+import com.wealth.common.model.dto.movie.MovieUploadStartRequestDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+@Service
+public class MovieUploadServiceImple implements IfMovieUploadService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(MovieUploadServiceImple.class);
+	private static final String ID_PATTERN = "[0-9a-fA-F-]{36}";
+	private static final String FILE_NAME = "movie";
+	private static final int BUFFER = 1024 * 1024;
+
+	private final IfRequestContextService requestContextService;
+	private final IfWealthMovieDao movieDao;
+	private final Path movieDir;
+
+	public MovieUploadServiceImple(IfRequestContextService requestContextService, IfWealthMovieDao movieDao, @Value("${wealth.movies.dir:/opt/wealth/movies}") String movieDir) {
+		this.requestContextService = requestContextService;
+		this.movieDao = movieDao;
+		this.movieDir = Path.of(movieDir);
+	}
+
+	@Override
+	public MovieDto start(MovieUploadStartRequestDto request) {
+		requestContextService.requireAdmin();
+		if (request == null || request.getTitle() == null || request.getFileName() == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String title = request.getTitle().trim();
+		String lower = request.getFileName().trim().toLowerCase(Locale.ROOT);
+		String type = lower.endsWith(".mp4") ? "video/mp4" : lower.endsWith(".webm") ? "video/webm" : null;
+		long size = request.getSizeBytes();
+		if (title.isEmpty() || title.length() > 200 || type == null || size <= 0 || size > WealthServiceConstants.MOVIE_MAX_FILE_BYTES) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		if (movieDao.countUploading() > 0 || movieDao.usedBytes() + size > WealthServiceConstants.MOVIE_QUOTA_BYTES
+				|| movieDir.toFile().getUsableSpace() - size < WealthServiceConstants.MOVIE_FREE_FLOOR_BYTES) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String id = movieDao.insertUploading(RequestHeaderUtil.getUserId(), title, request.getFileName().trim(), type, size);
+		try {
+			Files.createDirectories(movieDir.resolve(id));
+		} catch (IOException e) {
+			movieDao.markFailed(id, "The movie folder could not be created");
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		LOGGER.info("Movie upload started");
+		return MovieServiceImple.toDto(movieDao.findById(id));
+	}
+
+	@Override
+	public MovieDto chunk(String id, long offset, long contentLength, InputStream body) {
+		requestContextService.requireAdmin();
+		WealthMovieEntity movie = uploading(id);
+		long max = Math.min(WealthServiceConstants.MOVIE_MAX_CHUNK_BYTES, movie.getSizeBytes() - offset);
+		if (offset != movie.getUploadedBytes() || contentLength <= 0 || contentLength > max) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		long written = 0;
+		try (FileChannel channel = FileChannel.open(movieDir.resolve(id).resolve(FILE_NAME), StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+			channel.position(offset);
+			byte[] buffer = new byte[BUFFER];
+			while (written < contentLength) {
+				int read = body.read(buffer, 0, (int) Math.min(buffer.length, contentLength - written));
+				if (read < 0) {
+					break;
+				}
+				channel.write(ByteBuffer.wrap(buffer, 0, read));
+				written += read;
+			}
+		} catch (IOException e) {
+			LOGGER.error("Movie chunk write stopped: " + e.getMessage());
+		} finally {
+			movieDao.setUploaded(id, offset + written);
+		}
+		if (written != contentLength) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return MovieServiceImple.toDto(movieDao.findById(id));
+	}
+
+	@Override
+	public MovieDto complete(String id) {
+		requestContextService.requireAdmin();
+		WealthMovieEntity movie = uploading(id);
+		Path file = movieDir.resolve(id).resolve(FILE_NAME);
+		if (movie.getUploadedBytes() != movie.getSizeBytes()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String problem = null;
+		MovieFileInspector.Info info = null;
+		try {
+			if (Files.size(file) != movie.getSizeBytes()) {
+				problem = "The saved file size does not match";
+			} else {
+				info = MovieFileInspector.inspect(file);
+				if (info == null) {
+					problem = "The file is not an MP4 or WebM video";
+				} else if (isHevc(info.codec())) {
+					problem = "H.265 (HEVC) does not play in most browsers; use an H.264 file";
+				}
+			}
+		} catch (IOException e) {
+			problem = "The file could not be read";
+		}
+		if (problem != null) {
+			movieDao.markFailed(id, problem);
+			MovieServiceImple.removeFolder(movieDir, movieDir.resolve(id));
+		} else {
+			movieDao.markReady(id, info.width(), info.height(), info.codec());
+		}
+		return MovieServiceImple.toDto(movieDao.findById(id));
+	}
+
+	private static boolean isHevc(String codec) {
+		String name = codec == null ? "" : codec.toLowerCase(Locale.ROOT);
+		return name.startsWith("hev") || name.startsWith("hvc");
+	}
+
+	private WealthMovieEntity uploading(String id) {
+		if (id == null || !id.matches(ID_PATTERN)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		WealthMovieEntity movie = movieDao.findById(id);
+		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_UPLOADING.equals(movie.getStatus()) || !"file".equals(movie.getSourceType())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return movie;
+	}
+}
