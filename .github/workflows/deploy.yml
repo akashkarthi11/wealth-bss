@@ -3,6 +3,7 @@
 # Re-run 2026-12-10: rebuild with the wealth-common interceptor that lets /internal/order-blocks through.
 # Re-run 2026-12-10 (later): rebuild with wealth-common CategoryRenameRequestDto, which was pushed a minute after the BSS commit.
 # Needs the ORACLE_HOST, ORACLE_USER, ORACLE_SSH_KEY and ORACLE_HOST_FINGERPRINT secrets. The server keeps its own settings in /etc/wealth/bss.env.
+# Re-run 2026-12-11: rebuild with wealth-common weekly block fields on the Order Blocks row (pushed after the first BSS build).
 name: Deploy BSS to Oracle VM
 
 on:
