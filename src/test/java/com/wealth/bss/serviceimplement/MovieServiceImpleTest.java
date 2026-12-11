@@ -22,6 +22,7 @@ import com.wealth.bss.common.model.dao.IfWealthMovieDao;
 import com.wealth.bss.common.model.entity.WealthMovieEntity;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 import com.wealth.common.model.dto.movie.MovieActionRequestDto;
 import com.wealth.common.model.dto.movie.MovieListDto;
 
@@ -53,11 +54,11 @@ class MovieServiceImpleTest {
 	}
 
 	@Test
-	void listChecksAdminAndReturnsRowsAndDisk(@TempDir Path dir) {
+	void listChecksTheMenuAndReturnsRowsAndDisk(@TempDir Path dir) {
 		when(dao.findAll()).thenReturn(List.of(movie("ready")));
 		when(dao.usedBytes()).thenReturn(100L);
 		MovieListDto list = service(dir).list();
-		verify(context).requireAdmin();
+		verify(context).requireMenu("movies");
 		assertEquals(1, list.getRows().size());
 		assertEquals("Film", list.getRows().get(0).getTitle());
 		assertEquals(100L, list.getUsedBytes());
@@ -65,11 +66,12 @@ class MovieServiceImpleTest {
 	}
 
 	@Test
-	void nonAdminIsRefusedBeforeAnyRead(@TempDir Path dir) {
-		doThrow(new KarthiException("no")).when(context).requireAdmin();
+	void aUserWithoutTheMenuIsRefusedBeforeAnyRead(@TempDir Path dir) {
+		doThrow(new KarthiException("no")).when(context).requireMenu("movies");
 		assertThrows(KarthiException.class, () -> service(dir).list());
 		assertThrows(KarthiException.class, () -> service(dir).act(request("archive")));
 		verify(dao, never()).findAll();
+		verify(dao, never()).findByOwner(org.mockito.ArgumentMatchers.any());
 		verify(dao, never()).findById(ID);
 	}
 
@@ -108,6 +110,39 @@ class MovieServiceImpleTest {
 		service(dir).act(request("delete"));
 		assertFalse(Files.exists(folder));
 		assertTrue(Files.exists(other.resolve("movie.mp4")));
+	}
+
+	@Test
+	void aUserSeesAndManagesOnlyTheirOwnVideos(@TempDir Path dir) {
+		String me = "aaaaaaaa-0000-0000-0000-000000000001";
+		RequestHeaderUtil.setUserId(me);
+		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		WealthMovieEntity mine = movie("ready");
+		mine.setOwnerId(me);
+		when(dao.findByOwner(me)).thenReturn(List.of(mine));
+		assertEquals(1, service(dir).list().getRows().size());
+		verify(dao, never()).findAll();
+		when(dao.findById(ID)).thenReturn(mine);
+		when(dao.archive(ID)).thenReturn(true);
+		service(dir).act(request("archive"));
+		WealthMovieEntity theirs = movie("ready");
+		theirs.setOwnerId("bbbbbbbb-0000-0000-0000-000000000002");
+		when(dao.findById(ID)).thenReturn(theirs);
+		assertThrows(KarthiException.class, () -> service(dir).act(request("delete")));
+		verify(dao, never()).markDeleted(ID);
+	}
+
+	@Test
+	void anAdminSeesEveryVideoAndMayManageAnyOfThem(@TempDir Path dir) {
+		RequestHeaderUtil.setUserId("cccccccc-0000-0000-0000-000000000003");
+		WealthMovieEntity theirs = movie("ready");
+		theirs.setOwnerId("bbbbbbbb-0000-0000-0000-000000000002");
+		when(dao.findAll()).thenReturn(List.of(theirs));
+		assertEquals(1, service(dir).list().getRows().size());
+		when(dao.findById(ID)).thenReturn(theirs);
+		when(dao.archive(ID)).thenReturn(true);
+		service(dir).act(request("archive"));
+		verify(dao).archive(ID);
 	}
 
 	@Test

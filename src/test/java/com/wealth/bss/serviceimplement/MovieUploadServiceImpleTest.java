@@ -26,6 +26,7 @@ import com.wealth.bss.common.model.dao.IfWealthMovieDao;
 import com.wealth.bss.common.model.entity.WealthMovieEntity;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 import com.wealth.common.model.dto.movie.MovieUploadStartRequestDto;
 
 class MovieUploadServiceImpleTest {
@@ -36,6 +37,7 @@ class MovieUploadServiceImpleTest {
 	private final IfWealthMovieDao dao = mock(IfWealthMovieDao.class);
 
 	private MovieUploadServiceImple service(Path dir) {
+		RequestHeaderUtil.setUserId("aaaaaaaa-0000-0000-0000-000000000001");
 		return new MovieUploadServiceImple(context, dao, dir.toString());
 	}
 
@@ -63,7 +65,7 @@ class MovieUploadServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service(dir).start(start("T", "a.mkv", 10)));
 		assertThrows(KarthiException.class, () -> service(dir).start(start("T", "a.mp4", 0)));
 		assertThrows(KarthiException.class, () -> service(dir).start(start("T", "a.mp4", 6L * 1024 * 1024 * 1024)));
-		when(dao.countUploading()).thenReturn(1L);
+		when(dao.countUploadingBy("aaaaaaaa-0000-0000-0000-000000000001")).thenReturn(1L);
 		assertThrows(KarthiException.class, () -> service(dir).start(start("T", "a.mp4", 10)));
 		verify(dao, never()).insertUploading(anyString(), anyString(), anyString(), anyString(), anyLong());
 	}
@@ -80,7 +82,7 @@ class MovieUploadServiceImpleTest {
 		when(dao.findById(ID)).thenReturn(movie(10, 0));
 		service(dir).start(start(" Film ", "a.MP4", 10));
 		assertTrue(Files.isDirectory(dir.resolve(ID)));
-		verify(context).requireAdmin();
+		verify(context).requireMenu("movies");
 	}
 
 	@Test
@@ -93,8 +95,23 @@ class MovieUploadServiceImpleTest {
 		service(dir).chunk(ID, 4, 6, new ByteArrayInputStream("efghij".getBytes()));
 		verify(dao).setUploaded(ID, 10);
 		assertEquals("abcdefghij", Files.readString(dir.resolve(ID).resolve("movie")));
-		assertThrows(KarthiException.class, () -> service(dir).chunk(ID, 0, 4, new ByteArrayInputStream("abcd".getBytes())));
 		assertThrows(KarthiException.class, () -> service(dir).chunk(ID, 4, 7, new ByteArrayInputStream("efghijk".getBytes())));
+		assertThrows(KarthiException.class, () -> service(dir).chunk(ID, 10, 1, new ByteArrayInputStream("k".getBytes())));
+	}
+
+	@Test
+	void chunksMayArriveOutOfOrderAndTheSavedCountIsTheUnbrokenStart(@TempDir Path dir) throws IOException {
+		Files.createDirectories(dir.resolve(ID));
+		when(dao.findById(ID)).thenReturn(movie(10, 0));
+		MovieUploadServiceImple service = service(dir);
+		service.chunk(ID, 6, 4, new ByteArrayInputStream("ghij".getBytes()));
+		verify(dao, never()).setUploaded(eq(ID), anyLong());
+		service.chunk(ID, 0, 3, new ByteArrayInputStream("abc".getBytes()));
+		verify(dao).setUploaded(ID, 3);
+		service.chunk(ID, 3, 3, new ByteArrayInputStream("def".getBytes()));
+		verify(dao).setUploaded(ID, 10);
+		service.chunk(ID, 0, 3, new ByteArrayInputStream("abc".getBytes()));
+		assertEquals("abcdefghij", Files.readString(dir.resolve(ID).resolve("movie")));
 	}
 
 	@Test
@@ -126,7 +143,7 @@ class MovieUploadServiceImpleTest {
 	void completeNeedsEveryByteAndAdmin(@TempDir Path dir) {
 		when(dao.findById(ID)).thenReturn(movie(24, 10));
 		assertThrows(KarthiException.class, () -> service(dir).complete(ID));
-		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		doThrow(new KarthiException("no")).when(context).requireMenu("movies");
 		assertThrows(KarthiException.class, () -> service(dir).complete(ID));
 		assertThrows(KarthiException.class, () -> service(dir).chunk("../x", 0, 1, new ByteArrayInputStream(new byte[1])));
 	}

@@ -27,6 +27,12 @@ public interface IfWealthMovieDao {
 	// How many movies are being uploaded right now.
 	long countUploading();
 
+	// How many movies this user has being uploaded right now.
+	long countUploadingBy(String ownerId);
+
+	// The movies one user owns (not deleted), newest first.
+	List<WealthMovieEntity> findByOwner(String ownerId);
+
 	// Adds a movie in the uploading state for the signed-in user; returns its new id.
 	String insertUploading(String ownerId, String title, String fileName, String contentType, long sizeBytes);
 

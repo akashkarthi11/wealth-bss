@@ -8,6 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -35,6 +38,7 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 	private final IfRequestContextService requestContextService;
 	private final IfWealthMovieDao movieDao;
 	private final Path movieDir;
+	private final Map<String, TreeMap<Long, Long>> received = new ConcurrentHashMap<>();
 
 	public MovieUploadServiceImple(IfRequestContextService requestContextService, IfWealthMovieDao movieDao, @Value("${wealth.movies.dir:/opt/wealth/movies}") String movieDir) {
 		this.requestContextService = requestContextService;
@@ -44,7 +48,7 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 
 	@Override
 	public MovieDto start(MovieUploadStartRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
 		if (request == null || request.getTitle() == null || request.getFileName() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -55,7 +59,7 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 		if (title.isEmpty() || title.length() > 200 || type == null || size <= 0 || size > WealthServiceConstants.MOVIE_MAX_FILE_BYTES) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		if (movieDao.countUploading() > 0 || movieDao.usedBytes() + size > WealthServiceConstants.MOVIE_QUOTA_BYTES
+		if (movieDao.countUploadingBy(RequestHeaderUtil.getUserId()) > 0 || movieDao.usedBytes() + size > WealthServiceConstants.MOVIE_QUOTA_BYTES
 				|| movieDir.toFile().getUsableSpace() - size < WealthServiceConstants.MOVIE_FREE_FLOOR_BYTES) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -74,7 +78,8 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 	public MovieDto chunk(String id, long offset, long contentLength, InputStream body) {
 		WealthMovieEntity movie = uploading(id);
 		long max = Math.min(WealthServiceConstants.MOVIE_MAX_CHUNK_BYTES, movie.getSizeBytes() - offset);
-		if (offset != movie.getUploadedBytes() || contentLength <= 0 || contentLength > max) {
+		// Chunks may arrive in any order and several at once; resending a range is harmless.
+		if (offset < 0 || offset >= movie.getSizeBytes() || contentLength <= 0 || contentLength > max) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		long written = 0;
@@ -92,7 +97,7 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 		} catch (IOException e) {
 			LOGGER.error("Movie chunk write stopped: " + e.getMessage());
 		} finally {
-			movieDao.setUploaded(id, offset + written);
+			record(id, movie.getUploadedBytes(), offset, offset + written);
 		}
 		if (written != contentLength) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -100,10 +105,49 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 		return MovieServiceImple.toDto(movieDao.findById(id));
 	}
 
+	// Remembers which byte ranges have arrived; the saved count is the unbroken stretch from the start.
+	private void record(String id, long uploaded, long from, long to) {
+		TreeMap<Long, Long> ranges = received.computeIfAbsent(id, k -> new TreeMap<>());
+		synchronized (ranges) {
+			if (uploaded > 0) {
+				merge(ranges, 0, uploaded);
+			}
+			long before = ranges.getOrDefault(0L, 0L);
+			if (to > from) {
+				merge(ranges, from, to);
+			}
+			long after = ranges.getOrDefault(0L, 0L);
+			if (after > before || (after > 0 && after > uploaded)) {
+				movieDao.setUploaded(id, after);
+			}
+		}
+	}
+
+	static void merge(TreeMap<Long, Long> ranges, long from, long to) {
+		long start = from;
+		long end = to;
+		Map.Entry<Long, Long> before = ranges.floorEntry(start);
+		if (before != null && before.getValue() >= start) {
+			start = before.getKey();
+			end = Math.max(end, before.getValue());
+		}
+		Map.Entry<Long, Long> next = ranges.ceilingEntry(start);
+		while (next != null && next.getKey() <= end) {
+			end = Math.max(end, next.getValue());
+			ranges.remove(next.getKey());
+			next = ranges.ceilingEntry(start);
+		}
+		ranges.put(start, end);
+	}
+
 	@Override
 	public MovieDto complete(String id) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
 		WealthMovieEntity movie = uploading(id);
+		if (!MovieServiceImple.mayManage(isAdmin(), movie, RequestHeaderUtil.getUserId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		received.remove(id);
 		if (movie.getUploadedBytes() != movie.getSizeBytes()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -144,6 +188,15 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 	private static boolean isHevc(String codec) {
 		String name = codec == null ? "" : codec.toLowerCase(Locale.ROOT);
 		return name.startsWith("hev") || name.startsWith("hvc");
+	}
+
+	private boolean isAdmin() {
+		try {
+			requestContextService.requireAdmin();
+			return true;
+		} catch (KarthiException e) {
+			return false;
+		}
 	}
 
 	private WealthMovieEntity uploading(String id) {

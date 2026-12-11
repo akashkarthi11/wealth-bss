@@ -26,6 +26,8 @@ public class WealthMovieEntity extends GenericEntity {
 	private String errorText;
 	private Timestamp archivedAt;
 	private Timestamp createdAt;
+	private String ownerId;
+	private String ownerName;
 
 	@Override
 	public String tableName() {

@@ -60,6 +60,17 @@ public class WealthMovieDaoImple extends WealthBaseDaoImple implements IfWealthM
 	}
 
 	@Override
+	public long countUploadingBy(String ownerId) {
+		Long count = jdbcTemplate.queryForObject(MovieQueryConstants.COUNT_UPLOADING_BY, Long.class, ownerId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
+	public List<WealthMovieEntity> findByOwner(String ownerId) {
+		return jdbcTemplate.query(MovieQueryConstants.FIND_BY_OWNER, new BeanPropertyRowMapper<>(WealthMovieEntity.class), ownerId);
+	}
+
+	@Override
 	@Transactional
 	public String insertUploading(String ownerId, String title, String fileName, String contentType, long sizeBytes) {
 		setActor((String) null);
@@ -104,7 +115,7 @@ public class WealthMovieDaoImple extends WealthBaseDaoImple implements IfWealthM
 
 	@Override
 	public boolean isPartyMember(String movieId, String userId) {
-		Long count = jdbcTemplate.queryForObject(MovieQueryConstants.IS_MEMBER, Long.class, movieId, userId);
+		Long count = jdbcTemplate.queryForObject(MovieQueryConstants.IS_MEMBER, Long.class, movieId, userId, userId);
 		return count != null && count > 0;
 	}
 

@@ -84,7 +84,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 
 	@Override
 	public MoviePartyListDto create(MoviePartyCreateRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_PARTY_WATCH);
 		String host = RequestHeaderUtil.getUserId();
 		if (request == null || request.getMovieId() == null || !request.getMovieId().matches(ID_PATTERN) || request.getUserIds() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -98,7 +98,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		}
 		guests.remove(host);
 		WealthMovieEntity movie = movieDao.findById(request.getMovieId());
-		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || guests.isEmpty() || guests.size() > WealthServiceConstants.MOVIE_PARTY_MAX_GUESTS) {
+		if (movie == null || !MovieServiceImple.mayManage(isAdmin(), movie, host) || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || guests.isEmpty() || guests.size() > WealthServiceConstants.MOVIE_PARTY_MAX_GUESTS) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		Map<String, WealthUserEntity> users = activeUsers();
@@ -210,12 +210,13 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		list.setParties(parties);
 		list.setMovies(new ArrayList<>());
 		list.setInvitable(new ArrayList<>());
-		if (isAdmin()) {
-			for (WealthMovieEntity movie : movieDao.findAll()) {
-				if (WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus())) {
-					list.getMovies().add(MovieServiceImple.toDto(movie));
-				}
+		// Hosting: an admin may host any ready video, anyone else only their own; the people to invite are listed only to someone who can host.
+		for (WealthMovieEntity movie : isAdmin() ? movieDao.findAll() : movieDao.findByOwner(me)) {
+			if (WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus())) {
+				list.getMovies().add(MovieServiceImple.toDto(movie));
 			}
+		}
+		if (!list.getMovies().isEmpty()) {
 			for (WealthUserEntity user : users.values()) {
 				if (!user.getId().equals(me)) {
 					list.getInvitable().add(member(user.getId(), name(user), false));

@@ -64,7 +64,7 @@ public class MovieLinkServiceImple implements IfMovieLinkService {
 
 	@Override
 	public MovieDto start(MovieLinkRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
 		if (request == null || request.getTitle() == null || request.getUrl() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -74,7 +74,7 @@ public class MovieLinkServiceImple implements IfMovieLinkService {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		checkHost(uri);
-		if (movieDao.countUploading() > 0 || movieDao.usedBytes() >= WealthServiceConstants.MOVIE_QUOTA_BYTES
+		if (movieDao.countUploadingBy(RequestHeaderUtil.getUserId()) > 0 || movieDao.usedBytes() >= WealthServiceConstants.MOVIE_QUOTA_BYTES
 				|| movieDir.toFile().getUsableSpace() < WealthServiceConstants.MOVIE_FREE_FLOOR_BYTES) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}

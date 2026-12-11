@@ -112,6 +112,8 @@ class MoviePartyServiceImpleTest {
 		movie.setId(MOVIE);
 		movie.setTitle("Film");
 		movie.setStatus("ready");
+		movie.setOwnerId(HOST);
+		when(movieDao.findByOwner(HOST)).thenReturn(List.of(movie));
 		when(movieDao.findById(MOVIE)).thenReturn(movie);
 		when(movieDao.findAll()).thenReturn(List.of(movie));
 		WealthMoviePartyEntity party = new WealthMoviePartyEntity();
@@ -196,8 +198,19 @@ class MoviePartyServiceImpleTest {
 	}
 
 	@Test
-	void aNonAdminCannotStartAParty() {
+	void aNonAdminHostsTheirOwnVideoButNotSomeoneElses() {
 		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		when(partyDao.create(MOVIE, HOST)).thenReturn(PARTY);
+		MoviePartyListDto list = service.create(create(MOVIE, GUEST));
+		assertEquals(1, list.getMovies().size());
+		assertEquals(2, list.getInvitable().size());
+		RequestHeaderUtil.setUserId(GUEST);
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, HOST)));
+	}
+
+	@Test
+	void aUserWithoutThePartyMenuCannotStartAParty() {
+		doThrow(new KarthiException("no")).when(context).requireMenu("party-watch");
 		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, GUEST)));
 	}
 
@@ -356,6 +369,7 @@ class MoviePartyServiceImpleTest {
 	@Test
 	void aGuestSeesNoMovieOrUserList() {
 		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		RequestHeaderUtil.setUserId(GUEST);
 		MoviePartyListDto list = service.list();
 		assertTrue(list.getMovies().isEmpty());
 		assertTrue(list.getInvitable().isEmpty());

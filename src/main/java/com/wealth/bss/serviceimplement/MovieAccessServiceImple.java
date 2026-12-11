@@ -51,8 +51,8 @@ public class MovieAccessServiceImple implements IfMovieAccessService {
 		Duration lifetime;
 		switch (request.getScope()) {
 		case WealthServiceConstants.MOVIE_SCOPE_UPLOAD -> {
-			requestContextService.requireAdmin();
-			if (!WealthServiceConstants.MOVIE_STATUS_UPLOADING.equals(movie.getStatus())) {
+			requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
+			if (!WealthServiceConstants.MOVIE_STATUS_UPLOADING.equals(movie.getStatus()) || !MovieServiceImple.mayManage(isAdmin(), movie, RequestHeaderUtil.getUserId())) {
 				throw new KarthiException(BaseError.INVALID_REQUEST);
 			}
 			lifetime = UPLOAD_LIFETIME;

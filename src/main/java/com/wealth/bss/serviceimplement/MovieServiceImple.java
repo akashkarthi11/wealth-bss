@@ -26,6 +26,7 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.movie.MovieActionRequestDto;
 import com.wealth.common.model.dto.movie.MovieDto;
 import com.wealth.common.model.dto.movie.MovieListDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 @Service
 public class MovieServiceImple implements IfMovieService {
@@ -45,13 +46,27 @@ public class MovieServiceImple implements IfMovieService {
 
 	@Override
 	public MovieListDto list() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
 		return build();
+	}
+
+	// An admin may manage every video; anyone else only their own.
+	static boolean mayManage(boolean admin, WealthMovieEntity movie, String userId) {
+		return admin || userId != null && userId.equals(movie.getOwnerId());
+	}
+
+	private boolean admin() {
+		try {
+			requestContextService.requireAdmin();
+			return true;
+		} catch (KarthiException e) {
+			return false;
+		}
 	}
 
 	@Override
 	public MovieListDto act(MovieActionRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
 		if (request == null || request.getId() == null || request.getAction() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -60,7 +75,7 @@ public class MovieServiceImple implements IfMovieService {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		WealthMovieEntity movie = movieDao.findById(id);
-		if (movie == null) {
+		if (movie == null || !mayManage(admin(), movie, RequestHeaderUtil.getUserId())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		boolean done = switch (request.getAction()) {
@@ -100,7 +115,7 @@ public class MovieServiceImple implements IfMovieService {
 
 	private MovieListDto build() {
 		List<MovieDto> rows = new ArrayList<>();
-		for (WealthMovieEntity movie : movieDao.findAll()) {
+		for (WealthMovieEntity movie : admin() ? movieDao.findAll() : movieDao.findByOwner(RequestHeaderUtil.getUserId())) {
 			rows.add(toDto(movie));
 		}
 		File disk = movieDir.toFile();
@@ -129,6 +144,7 @@ public class MovieServiceImple implements IfMovieService {
 		dto.setErrorText(movie.getErrorText());
 		dto.setArchivedAt(time(movie.getArchivedAt()));
 		dto.setCreatedAt(time(movie.getCreatedAt()));
+		dto.setOwnerName(movie.getOwnerName());
 		return dto;
 	}
 
