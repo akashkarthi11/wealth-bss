@@ -1,0 +1,255 @@
+package com.wealth.bss.serviceimplement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.wealth.bss.common.model.dao.IfWealthMovieDao;
+import com.wealth.bss.common.model.dao.IfWealthMoviePartyDao;
+import com.wealth.bss.common.model.dao.IfWealthUserDao;
+import com.wealth.bss.common.model.entity.WealthMovieEntity;
+import com.wealth.bss.common.model.entity.WealthMoviePartyEntity;
+import com.wealth.bss.common.model.entity.WealthMoviePartyMemberEntity;
+import com.wealth.bss.common.model.entity.WealthUserEntity;
+import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.movie.MoviePartyControlRequestDto;
+import com.wealth.common.model.dto.movie.MoviePartyCreateRequestDto;
+import com.wealth.common.model.dto.movie.MoviePartyIdRequestDto;
+import com.wealth.common.model.dto.movie.MoviePartyListDto;
+import com.wealth.common.model.dto.movie.MoviePartyStateDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+class MoviePartyServiceImpleTest {
+
+	private static final String HOST = "00000000-0000-0000-0000-000000000001";
+	private static final String GUEST = "00000000-0000-0000-0000-000000000002";
+	private static final String GUEST2 = "00000000-0000-0000-0000-000000000003";
+	private static final String STRANGER = "00000000-0000-0000-0000-000000000009";
+	private static final String MOVIE = "11111111-2222-3333-4444-555555555555";
+	private static final String PARTY = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+	private final IfRequestContextService context = mock(IfRequestContextService.class);
+	private final IfWealthMovieDao movieDao = mock(IfWealthMovieDao.class);
+	private final IfWealthMoviePartyDao partyDao = mock(IfWealthMoviePartyDao.class);
+	private final IfWealthUserDao userDao = mock(IfWealthUserDao.class);
+	private final Map<String, String> store = new HashMap<>();
+	private final IfNexusCacheService cache = new IfNexusCacheService() {
+		public String get(String key) {
+			return store.get(key);
+		}
+
+		public void put(String key, String value, Duration ttl) {
+			store.put(key, value);
+		}
+
+		public boolean remove(String key) {
+			return store.remove(key) != null;
+		}
+
+		public long increment(String key, Duration window) {
+			return 1;
+		}
+
+		public long count(String key) {
+			return 0;
+		}
+
+		public boolean tryLock(String key, Duration ttl) {
+			return true;
+		}
+	};
+	private final long[] now = { 1_000_000L };
+	private final Clock clock = new Clock() {
+		public ZoneOffset getZone() {
+			return ZoneOffset.UTC;
+		}
+
+		public Clock withZone(java.time.ZoneId zone) {
+			return this;
+		}
+
+		public Instant instant() {
+			return Instant.ofEpochMilli(now[0]);
+		}
+	};
+	private MoviePartyServiceImple service;
+
+	@BeforeEach
+	void setUp() {
+		service = new MoviePartyServiceImple(context, movieDao, partyDao, userDao, cache, clock);
+		RequestHeaderUtil.setUserId(HOST);
+		when(userDao.findAll()).thenReturn(List.of(user(HOST, "Host", true), user(GUEST, "Guest", true), user(GUEST2, "Guest Two", true), user("00000000-0000-0000-0000-000000000004", "Gone", false)));
+		WealthMovieEntity movie = new WealthMovieEntity();
+		movie.setId(MOVIE);
+		movie.setTitle("Film");
+		movie.setStatus("ready");
+		when(movieDao.findById(MOVIE)).thenReturn(movie);
+		when(movieDao.findAll()).thenReturn(List.of(movie));
+		WealthMoviePartyEntity party = new WealthMoviePartyEntity();
+		party.setId(PARTY);
+		party.setMovieId(MOVIE);
+		party.setMovieTitle("Film");
+		party.setHostId(HOST);
+		party.setStatus("open");
+		when(partyDao.findParty(PARTY)).thenReturn(party);
+		when(partyDao.findOpenForUser(HOST)).thenReturn(List.of(party));
+		WealthMoviePartyMemberEntity member = new WealthMoviePartyMemberEntity();
+		member.setPartyId(PARTY);
+		member.setUserId(GUEST);
+		when(partyDao.members(PARTY)).thenReturn(List.of(member));
+	}
+
+	@AfterEach
+	void clear() {
+		RequestHeaderUtil.setUserId(null);
+	}
+
+	private static WealthUserEntity user(String id, String name, boolean active) {
+		WealthUserEntity user = new WealthUserEntity();
+		user.setId(id);
+		user.setDisplayName(name);
+		user.setActive(active);
+		return user;
+	}
+
+	private static MoviePartyIdRequestDto id() {
+		MoviePartyIdRequestDto request = new MoviePartyIdRequestDto();
+		request.setPartyId(PARTY);
+		return request;
+	}
+
+	private static MoviePartyControlRequestDto control(String action, double position) {
+		MoviePartyControlRequestDto request = new MoviePartyControlRequestDto();
+		request.setPartyId(PARTY);
+		request.setAction(action);
+		request.setPositionSec(position);
+		return request;
+	}
+
+	private static MoviePartyCreateRequestDto create(String movie, String... guests) {
+		MoviePartyCreateRequestDto request = new MoviePartyCreateRequestDto();
+		request.setMovieId(movie);
+		request.setUserIds(List.of(guests));
+		return request;
+	}
+
+	@Test
+	void anAdminStartsAPartyForAReadyMovieWithInvitedPeople() {
+		when(partyDao.create(MOVIE, HOST)).thenReturn(PARTY);
+		MoviePartyListDto list = service.create(create(MOVIE, GUEST, GUEST2));
+		verify(partyDao).closeOpenOfHost(HOST);
+		verify(partyDao).addMember(PARTY, GUEST);
+		verify(partyDao).addMember(PARTY, GUEST2);
+		assertEquals(1, list.getParties().size());
+		assertTrue(list.getParties().get(0).getHost());
+		assertEquals(1, list.getMovies().size());
+		assertEquals(2, list.getInvitable().size());
+	}
+
+	@Test
+	void startingIsRefusedForBadMoviesOrGuestLists() {
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE)));
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, GUEST, GUEST2, "00000000-0000-0000-0000-000000000005", "00000000-0000-0000-0000-000000000006")));
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, STRANGER)));
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, "00000000-0000-0000-0000-000000000004")));
+		assertThrows(KarthiException.class, () -> service.create(create("not-an-id", GUEST)));
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, HOST)));
+		verify(partyDao, never()).create(MOVIE, HOST);
+	}
+
+	@Test
+	void aNonAdminCannotStartAParty() {
+		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		assertThrows(KarthiException.class, () -> service.create(create(MOVIE, GUEST)));
+	}
+
+	@Test
+	void onlyThePeopleOnTheListCanSeeTheState() {
+		RequestHeaderUtil.setUserId(STRANGER);
+		assertThrows(KarthiException.class, () -> service.state(id()));
+		RequestHeaderUtil.setUserId(GUEST);
+		assertEquals(PARTY, service.state(id()).getPartyId());
+		RequestHeaderUtil.setUserId(HOST);
+		assertTrue(service.state(id()).getHost());
+	}
+
+	@Test
+	void theHostPlaysPausesAndSeeksAndEveryoneFollowsTheClock() {
+		MoviePartyStateDto first = service.control(control("play", 100));
+		assertTrue(first.getPlaying());
+		assertEquals(100.0, first.getPositionSec(), 0.001);
+		now[0] += 5000;
+		RequestHeaderUtil.setUserId(GUEST);
+		MoviePartyStateDto seen = service.state(id());
+		assertTrue(seen.getPlaying());
+		assertEquals(105.0, seen.getPositionSec(), 0.001);
+		assertFalse(seen.getHost());
+		assertTrue(seen.getVersion() > first.getVersion() - 1);
+		RequestHeaderUtil.setUserId(HOST);
+		MoviePartyStateDto paused = service.control(control("pause", 106));
+		assertFalse(paused.getPlaying());
+		now[0] += 9000;
+		assertEquals(106.0, service.state(id()).getPositionSec(), 0.001);
+		MoviePartyStateDto sought = service.control(control("seek", 500));
+		assertFalse(sought.getPlaying());
+		assertEquals(500.0, sought.getPositionSec(), 0.001);
+		assertTrue(sought.getVersion() > paused.getVersion());
+	}
+
+	@Test
+	void controlIsHostOnlyAndValidated() {
+		RequestHeaderUtil.setUserId(GUEST);
+		assertThrows(KarthiException.class, () -> service.control(control("play", 1)));
+		RequestHeaderUtil.setUserId(HOST);
+		assertThrows(KarthiException.class, () -> service.control(control("rewind", 1)));
+		assertThrows(KarthiException.class, () -> service.control(control("play", -1)));
+		assertThrows(KarthiException.class, () -> service.control(control("play", Double.NaN)));
+		assertThrows(KarthiException.class, () -> service.control(null));
+	}
+
+	@Test
+	void viewersCountsWhoPolledRecently() {
+		assertEquals(1, service.state(id()).getViewers());
+		RequestHeaderUtil.setUserId(GUEST);
+		assertEquals(2, service.join(id()).getViewers());
+		verify(partyDao).markJoined(PARTY, GUEST);
+	}
+
+	@Test
+	void onlyTheHostClosesTheParty() {
+		RequestHeaderUtil.setUserId(GUEST);
+		assertThrows(KarthiException.class, () -> service.close(id()));
+		verify(partyDao, never()).close(PARTY);
+		RequestHeaderUtil.setUserId(HOST);
+		service.close(id());
+		verify(partyDao).close(PARTY);
+	}
+
+	@Test
+	void aGuestSeesNoMovieOrUserList() {
+		doThrow(new KarthiException("no")).when(context).requireAdmin();
+		MoviePartyListDto list = service.list();
+		assertTrue(list.getMovies().isEmpty());
+		assertTrue(list.getInvitable().isEmpty());
+	}
+}

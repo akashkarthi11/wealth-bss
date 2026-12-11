@@ -1,0 +1,115 @@
+package com.wealth.bss.controller;
+
+import java.io.IOException;
+
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.support.ResourceRegion;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.wealth.bss.common.model.dao.IfWealthMovieDao;
+import com.wealth.bss.common.model.entity.WealthMovieEntity;
+import com.wealth.bss.config.MovieTicketSigner;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfMovieUploadService;
+import com.wealth.common.generic.ApiResponse;
+import com.wealth.common.generic.ApiResponseTemplate;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.movie.MovieDto;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+// The only paths the movie address (tunnel) serves. No login: every call carries a signed ticket (query t) for this movie and scope; the bytes are streamed, never held in memory.
+@RestController
+@RequestMapping(WealthServiceConstants.MOVIE_FILE_BASE)
+public class MovieFileController {
+
+	private final MovieTicketSigner signer;
+	private final IfMovieUploadService uploadService;
+	private final IfWealthMovieDao movieDao;
+	private final ApiResponseTemplate responseTemplate;
+	private final java.nio.file.Path movieDir;
+
+	public MovieFileController(MovieTicketSigner signer, IfMovieUploadService uploadService, IfWealthMovieDao movieDao, ApiResponseTemplate responseTemplate,
+			@Value("${wealth.movies.dir:/opt/wealth/movies}") String movieDir) {
+		this.signer = signer;
+		this.uploadService = uploadService;
+		this.movieDao = movieDao;
+		this.responseTemplate = responseTemplate;
+		this.movieDir = java.nio.file.Path.of(movieDir);
+	}
+
+	@PutMapping(WealthServiceConstants.MOVIE_FILE_CHUNK)
+	public ResponseEntity<ApiResponse<MovieDto, Void>> chunk(@PathVariable("id") String id, @RequestParam("offset") long offset, @RequestParam("t") String ticket,
+			HttpServletRequest request) throws KarthiException, IOException {
+		allow(ticket, WealthServiceConstants.MOVIE_SCOPE_UPLOAD, id);
+		return responseTemplate.apires(uploadService.chunk(id, offset, request.getContentLengthLong(), request.getInputStream()), BaseError.Success);
+	}
+
+	@GetMapping(WealthServiceConstants.MOVIE_FILE_STREAM)
+	public ResponseEntity<?> stream(@PathVariable("id") String id, @RequestParam("t") String ticket, @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
+		allow(ticket, WealthServiceConstants.MOVIE_SCOPE_WATCH, id);
+		WealthMovieEntity movie = movieDao.findById(id);
+		FileSystemResource file = new FileSystemResource(movieDir.resolve(id).resolve("movie"));
+		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || !file.isFile()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		long length = file.contentLength();
+		MediaType type = MediaType.parseMediaType(movie.getContentType() == null ? "video/mp4" : movie.getContentType());
+		long[] bounds = bounds(range, length);
+		if (bounds == null) {
+			return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).header(HttpHeaders.CONTENT_RANGE, "bytes */" + length).build();
+		}
+		if (range == null) {
+			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(file);
+		}
+		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(new ResourceRegion(file, bounds[0], bounds[1] - bounds[0] + 1));
+	}
+
+	private void allow(String ticket, String scope, String id) {
+		MovieTicketSigner.Ticket checked = signer.verify(ticket);
+		if (checked == null || !scope.equals(checked.scope()) || !checked.movieId().equals(id)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+	}
+
+	// {first, last} byte of the slice to send (never more than the slice size), or null when the range cannot be met. No header means the whole file.
+	static long[] bounds(String range, long length) {
+		if (range == null) {
+			return new long[] { 0, length - 1 };
+		}
+		if (!range.startsWith("bytes=") || range.contains(",") || length <= 0) {
+			return null;
+		}
+		try {
+			String[] parts = range.substring(6).trim().split("-", -1);
+			long first;
+			long last;
+			if (parts[0].isEmpty()) {
+				long tail = Long.parseLong(parts[1]);
+				first = Math.max(0, length - tail);
+				last = length - 1;
+			} else {
+				first = Long.parseLong(parts[0]);
+				last = parts[1].isEmpty() ? length - 1 : Math.min(Long.parseLong(parts[1]), length - 1);
+			}
+			if (first < 0 || first > last || first >= length) {
+				return null;
+			}
+			return new long[] { first, Math.min(last, first + WealthServiceConstants.MOVIE_STREAM_SLICE_BYTES - 1) };
+		} catch (RuntimeException e) {
+			return null;
+		}
+	}
+}

@@ -72,7 +72,6 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 
 	@Override
 	public MovieDto chunk(String id, long offset, long contentLength, InputStream body) {
-		requestContextService.requireAdmin();
 		WealthMovieEntity movie = uploading(id);
 		long max = Math.min(WealthServiceConstants.MOVIE_MAX_CHUNK_BYTES, movie.getSizeBytes() - offset);
 		if (offset != movie.getUploadedBytes() || contentLength <= 0 || contentLength > max) {
@@ -105,14 +104,20 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 	public MovieDto complete(String id) {
 		requestContextService.requireAdmin();
 		WealthMovieEntity movie = uploading(id);
-		Path file = movieDir.resolve(id).resolve(FILE_NAME);
 		if (movie.getUploadedBytes() != movie.getSizeBytes()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		finish(movieDao, movieDir, id, movie.getSizeBytes());
+		return MovieServiceImple.toDto(movieDao.findById(id));
+	}
+
+	// Looks at the saved file: ready with what it showed, or failed with a reason and the folder removed. Shared by the chunked upload and the link download.
+	static void finish(IfWealthMovieDao movieDao, Path movieDir, String id, long expectedSize) {
+		Path file = movieDir.resolve(id).resolve(FILE_NAME);
 		String problem = null;
 		MovieFileInspector.Info info = null;
 		try {
-			if (Files.size(file) != movie.getSizeBytes()) {
+			if (Files.size(file) != expectedSize) {
 				problem = "The saved file size does not match";
 			} else {
 				info = MovieFileInspector.inspect(file);
@@ -129,9 +134,11 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 			movieDao.markFailed(id, problem);
 			MovieServiceImple.removeFolder(movieDir, movieDir.resolve(id));
 		} else {
+			if ("webm".equals(info.container())) {
+				movieDao.setContentType(id, "video/webm");
+			}
 			movieDao.markReady(id, info.width(), info.height(), info.codec());
 		}
-		return MovieServiceImple.toDto(movieDao.findById(id));
 	}
 
 	private static boolean isHevc(String codec) {

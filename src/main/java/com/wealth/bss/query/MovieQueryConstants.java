@@ -18,4 +18,8 @@ public final class MovieQueryConstants {
 	public static final String SET_UPLOADED = "UPDATE WEALTH_MOVIES SET UPLOADED_BYTES = ?, UPDATED_AT = NOW() WHERE ID = ?::uuid AND STATUS = 'uploading'";
 	public static final String MARK_READY = "UPDATE WEALTH_MOVIES SET STATUS = 'ready', UPLOADED_BYTES = SIZE_BYTES, WIDTH = ?, HEIGHT = ?, VIDEO_CODEC = ?, UPDATED_AT = NOW() WHERE ID = ?::uuid AND STATUS = 'uploading'";
 	public static final String MARK_FAILED = "UPDATE WEALTH_MOVIES SET STATUS = 'failed', ERROR_TEXT = ?, UPDATED_AT = NOW() WHERE ID = ?::uuid AND STATUS = 'uploading'";
+	public static final String INSERT_LINK = "INSERT INTO WEALTH_MOVIES (OWNER_ID, TITLE, FILE_NAME, CONTENT_TYPE, SIZE_BYTES, SOURCE_TYPE, SOURCE_URL, STATUS) VALUES (?::uuid, ?, ?, 'video/mp4', 0, 'link', ?, 'uploading') RETURNING ID::text";
+	public static final String SET_SIZE = "UPDATE WEALTH_MOVIES SET SIZE_BYTES = ?, UPLOADED_BYTES = ?, UPDATED_AT = NOW() WHERE ID = ?::uuid AND STATUS = 'uploading'";
+	public static final String SET_CONTENT_TYPE = "UPDATE WEALTH_MOVIES SET CONTENT_TYPE = ?, UPDATED_AT = NOW() WHERE ID = ?::uuid";
+	public static final String IS_MEMBER = "SELECT COUNT(*) FROM WEALTH_MOVIE_PARTIES P JOIN WEALTH_MOVIE_PARTY_MEMBERS M ON M.PARTY_ID = P.ID WHERE P.MOVIE_ID = ?::uuid AND P.STATUS = 'open' AND M.USER_ID = ?::uuid";
 }

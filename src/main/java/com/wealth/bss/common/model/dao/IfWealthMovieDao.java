@@ -38,4 +38,15 @@ public interface IfWealthMovieDao {
 
 	// Uploading to failed, with the reason shown in the list.
 	boolean markFailed(String id, String reason);
+
+	// Adds a movie fetched from a link, in the uploading state; returns its new id.
+	String insertLink(String ownerId, String title, String fileName, String url);
+
+	// Records the real size once a link download knows it (size and bytes saved).
+	void setSize(String id, long sizeBytes, long uploadedBytes);
+
+	void setContentType(String id, String contentType);
+
+	// True when the user is on the allow-list of an open party that plays this movie.
+	boolean isPartyMember(String movieId, String userId);
 }

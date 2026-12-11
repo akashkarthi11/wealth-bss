@@ -85,6 +85,29 @@ public class WealthMovieDaoImple extends WealthBaseDaoImple implements IfWealthM
 		return jdbcTemplate.update(MovieQueryConstants.MARK_FAILED, reason, id) > 0;
 	}
 
+	@Override
+	@Transactional
+	public String insertLink(String ownerId, String title, String fileName, String url) {
+		setActor((String) null);
+		return jdbcTemplate.queryForObject(MovieQueryConstants.INSERT_LINK, String.class, ownerId, title, fileName, url);
+	}
+
+	@Override
+	public void setSize(String id, long sizeBytes, long uploadedBytes) {
+		jdbcTemplate.update(MovieQueryConstants.SET_SIZE, sizeBytes, uploadedBytes, id);
+	}
+
+	@Override
+	public void setContentType(String id, String contentType) {
+		jdbcTemplate.update(MovieQueryConstants.SET_CONTENT_TYPE, contentType, id);
+	}
+
+	@Override
+	public boolean isPartyMember(String movieId, String userId) {
+		Long count = jdbcTemplate.queryForObject(MovieQueryConstants.IS_MEMBER, Long.class, movieId, userId);
+		return count != null && count > 0;
+	}
+
 	private boolean change(String sql, String id) {
 		setActor((String) null);
 		return jdbcTemplate.update(sql, id) > 0;
