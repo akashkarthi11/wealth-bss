@@ -132,6 +132,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			row.setSupportHigh(number(scan.getSupportHigh()));
 			row.setResistanceLow(number(scan.getResistanceLow()));
 			row.setResistanceHigh(number(scan.getResistanceHigh()));
+			row.setAtrPct(number(scan.getAtrPct()));
 			String at = scan.getScannedAt() == null ? "" : scan.getScannedAt().toInstant().toString();
 			row.setScannedAt(at);
 			if (at.compareTo(newest) > 0) {

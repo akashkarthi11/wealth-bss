@@ -24,7 +24,7 @@ public class WealthOrderBlockDaoImple extends WealthBaseDaoImple implements IfWe
 		setActor(scan);
 		jdbcTemplate.update(OrderBlockQueryConstants.UPSERT_SCAN, scan.getSymbol(), scan.getName(), scan.getIndustry(), scan.getLastPrice(), scan.getChangePct(), scan.getBiasDay(), scan.getBias15m(),
 				scan.getLabel(), scan.getScore(), scan.getZoneType(), scan.getZoneState(), scan.getZoneLow(), scan.getZoneHigh(), scan.getZoneDistancePct(), scan.getSupportLow(), scan.getSupportHigh(),
-				scan.getResistanceLow(), scan.getResistanceHigh());
+				scan.getResistanceLow(), scan.getResistanceHigh(), scan.getAtrPct());
 	}
 
 	@Override

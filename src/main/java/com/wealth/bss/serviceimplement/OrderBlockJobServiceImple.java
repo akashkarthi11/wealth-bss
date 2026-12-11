@@ -349,7 +349,23 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			points += (int) Math.round(Math.max(0, NEAR_POINTS * (1 - distance / FAR_PCT)));
 		}
 		scan.setScore("choppy".equals(label) ? 0 : Math.min(100, points));
+		scan.setAtrPct(atrPct(dayBars, price));
 		return scan;
+	}
+
+	// Average true range of the last 14 daily candles as a percent of the price; null with fewer than 15 candles.
+	static BigDecimal atrPct(List<OrderBlockBarDto> bars, double price) {
+		int n = bars.size();
+		if (n < 15 || price <= 0) {
+			return null;
+		}
+		double sum = 0;
+		for (int i = n - 14; i < n; i++) {
+			OrderBlockBarDto bar = bars.get(i);
+			double before = bars.get(i - 1).getClose();
+			sum += Math.max(bar.getHigh() - bar.getLow(), Math.max(Math.abs(bar.getHigh() - before), Math.abs(bar.getLow() - before)));
+		}
+		return money(sum / 14 / price * 100);
 	}
 
 	private static BigDecimal money(double value) {

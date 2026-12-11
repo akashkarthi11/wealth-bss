@@ -12,8 +12,9 @@ import java.util.regex.Pattern;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.wealth.bss.common.model.dao.IfWealthUserRemovalDao;
 import com.wealth.bss.common.model.entity.WealthRemovedUserEntity;
@@ -40,8 +41,12 @@ public class WealthUserRemovalDaoImple extends WealthBaseDaoImple implements IfW
 	static final Set<String> NOT_COPIED = Set.of("wealth_provider_api_keys", "wealth_user_connections", "wealth_sms_devices");
 	private static final String WITHOUT_PASSWORD = " - 'password_hash'";
 
+	private final TransactionTemplate transaction;
+
 	public WealthUserRemovalDaoImple(JdbcTemplate jdbcTemplate) {
 		super(jdbcTemplate);
+		// The app's own transaction manager holds no connection, so the removal brings one that commits or rolls back as a whole.
+		this.transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbcTemplate.getDataSource()));
 	}
 
 	// One foreign key: what happens to the child's rows when the parent's row is deleted.
@@ -75,8 +80,11 @@ public class WealthUserRemovalDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
-	@Transactional
 	public WealthRemovedUserEntity remove(WealthRemovedUserEntity request) {
+		return transaction.execute(status -> removeAll(request));
+	}
+
+	private WealthRemovedUserEntity removeAll(WealthRemovedUserEntity request) {
 		String methodName = "remove";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(request);

@@ -6,10 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+
+import javax.sql.DataSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -197,15 +204,28 @@ class WealthUserRemovalDaoImpleTest {
 		assertEquals(List.of(USER_ID), Arrays.asList(WealthUserRemovalDaoImple.arguments("a = ?", USER_ID)));
 	}
 
-	// Answers by statement and keeps every statement in the order it ran.
-	private JdbcTemplate database(List<String> ran, List<Object[]> values, boolean userExists) {
+	private final Connection connection = mock(Connection.class);
+	// A statement starting with this is refused, as the database would refuse it.
+	private String refused;
+
+	// Answers by statement and keeps every statement in the order it ran. Its connection is the one the removal's transaction opens.
+	private JdbcTemplate database(List<String> ran, List<Object[]> values, boolean userExists) throws SQLException {
+		DataSource source = mock(DataSource.class);
+		when(source.getConnection()).thenReturn(connection);
+		when(connection.getAutoCommit()).thenReturn(true);
 		return mock(JdbcTemplate.class, call -> {
+			if ("getDataSource".equals(call.getMethod().getName())) {
+				return source;
+			}
 			if (call.getArguments().length == 0 || !(call.getArgument(0) instanceof String)) {
 				return null;
 			}
 			String sql = call.getArgument(0);
 			ran.add(sql);
 			values.add(call.getArguments());
+			if (refused != null && sql.startsWith(refused)) {
+				throw new IllegalStateException("refused");
+			}
 			if (sql.equals(QueryConstants.FIND_USER_FOR_REMOVAL)) {
 				WealthUserEntity user = new WealthUserEntity();
 				user.setId(USER_ID);
@@ -240,7 +260,7 @@ class WealthUserRemovalDaoImpleTest {
 	}
 
 	@Test
-	void everyCopyIsTakenBeforeTheFirstDeleteAndTheCountsLeaveOutTheUsersOwnRow() {
+	void everyCopyIsTakenBeforeTheFirstDeleteAndTheCountsLeaveOutTheUsersOwnRow() throws SQLException {
 		RequestHeaderUtil.setUserId(ADMIN_ID);
 		List<String> ran = new ArrayList<>();
 		List<Object[]> values = new ArrayList<>();
@@ -271,6 +291,28 @@ class WealthUserRemovalDaoImpleTest {
 		int holdings = ran.indexOf("DELETE FROM wealth_holdings WHERE (wealth_holdings.account_id) IN (SELECT wealth_accounts.id FROM wealth_accounts WHERE wealth_accounts.user_id" + OWN + ")");
 		assertTrue(holdings > 0, "a table below accounts is deleted by its account");
 		assertEquals(List.of(holdingsSql(ran, holdings), USER_ID), Arrays.asList(values.get(holdings)), "with the user id as its only value");
+		verify(connection).setAutoCommit(false);
+		verify(connection).commit();
+		verify(connection, never()).rollback();
+	}
+
+	@Test
+	void aRefusedDeleteUndoesTheWholeRemoval() throws SQLException {
+		RequestHeaderUtil.setUserId(ADMIN_ID);
+		List<String> ran = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(ADMIN_ID);
+		refused = "DELETE FROM wealth_accounts ";
+		WealthUserRemovalDaoImple dao = new WealthUserRemovalDaoImple(database(ran, new ArrayList<>(), true));
+
+		assertThrows(IllegalStateException.class, () -> dao.remove(request));
+
+		assertTrue(ran.stream().anyMatch(sql -> sql.startsWith("DELETE FROM wealth_transactions ")), "rows were already deleted when it failed");
+		assertTrue(ran.stream().noneMatch(sql -> sql.startsWith("DELETE FROM wealth_users ")), "it stopped there");
+		verify(connection).setAutoCommit(false);
+		verify(connection).rollback();
+		verify(connection, never()).commit();
 	}
 
 	private static String holdingsSql(List<String> ran, int index) {
@@ -278,7 +320,7 @@ class WealthUserRemovalDaoImpleTest {
 	}
 
 	@Test
-	void anUnknownUserRemovesNothing() {
+	void anUnknownUserRemovesNothing() throws SQLException {
 		RequestHeaderUtil.setUserId(ADMIN_ID);
 		List<String> ran = new ArrayList<>();
 		WealthRemovedUserEntity request = new WealthRemovedUserEntity();

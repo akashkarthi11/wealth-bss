@@ -172,4 +172,28 @@ class OrderBlockJobServiceImpleTest {
 		verify(discovery, never()).findIndexUniverse();
 		verify(scans, never()).upsert(any());
 	}
+
+	private static List<OrderBlockBarDto> ranged(int count) {
+		List<OrderBlockBarDto> bars = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			OrderBlockBarDto bar = bar("2026-11-" + String.format("%02d", i + 1) + "T00:00:00+05:30", 100);
+			bar.setHigh(102);
+			bar.setLow(98);
+			bars.add(bar);
+		}
+		return bars;
+	}
+
+	@Test
+	void atrPctIsTheAverageRangeOfTheLastFourteenDaysAsAPercentOfThePrice() {
+		assertEquals(0, new java.math.BigDecimal("4.00").compareTo(OrderBlockJobServiceImple.atrPct(ranged(20), 100)));
+		WealthOrderBlockScanEntity scan = OrderBlockJobServiceImple.summarise("X", "X", "", result("ONE_DAY", "bullish", 100, ranged(20)), result("FIFTEEN_MINUTE", "none", 0, new ArrayList<>()));
+		assertEquals(0, new java.math.BigDecimal("4.00").compareTo(scan.getAtrPct()));
+	}
+
+	@Test
+	void atrPctIsNullWithTooFewCandlesOrNoPrice() {
+		assertNull(OrderBlockJobServiceImple.atrPct(ranged(14), 100));
+		assertNull(OrderBlockJobServiceImple.atrPct(ranged(20), 0));
+	}
 }
