@@ -55,7 +55,7 @@ public final class BankAlertParser {
 				{ "Central Bank", "centralbank.co.in" }, { "UCO", "ucobank.com" }, { "Bank of Maharashtra", "bankofmaharashtra.in" }, { "South Indian", "southindianbank.com" },
 				{ "Karur Vysya", "kvb.co.in" }, { "City Union", "cityunionbank.com" }, { "DCB", "dcbbank.com" }, { "TMB", "tmb.in" }, { "CSB", "csb.co.in" },
 				{ "J&K Bank", "jkbank.com" }, { "Paytm Bank", "paytmbank.com" }, { "Airtel Bank", "airtelbank.com" }, { "Equitas", "equitasbank.com" },
-				{ "Ujjivan", "ujjivansfb.in" }, { "Jupiter", "jupiter.money" }, { "Fi", "fi.money" }, { "HSBC", "hsbc.co.in" }, { "Citi", "citi.com" },
+				{ "Ujjivan", "ujjivansfb.in" }, { "Unity Bank", "unitybank.co.in", "unity.bank.in" }, { "Jupiter", "jupiter.money" }, { "Fi", "fi.money" }, { "HSBC", "hsbc.co.in" }, { "Citi", "citi.com" },
 				{ "Standard Chartered", "sc.com" }, { "Amex", "americanexpress.com" } };
 		Map<String, String> out = new LinkedHashMap<>();
 		for (String[] row : rows) {

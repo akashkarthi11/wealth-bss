@@ -109,6 +109,14 @@ class BankAlertParserTest {
 	}
 
 	@Test
+	void unityBankMailIsReadWithTheCardDigits() {
+		Alert unity = BankAlertParser.parse("roar@unitybank.co.in", "Rs. 450.00 has been spent on your Unity Bank Credit Card ending 9876 at ZOMATO on 10-12-2026.", "2026-12-10");
+		assertEquals("Unity Bank", unity.bank());
+		assertEquals("expense", unity.kind());
+		assertEquals("9876", unity.lastDigits());
+	}
+
+	@Test
 	void theGeneralReaderSkipsOtpFailedAndBalanceOnlyMails() {
 		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Your OTP for the transaction of Rs.500.00 is 123456. Do not share.", "2026-12-01"));
 		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Rs.500.00 could not be debited from A/c XX1234: transaction failed.", "2026-12-01"));
