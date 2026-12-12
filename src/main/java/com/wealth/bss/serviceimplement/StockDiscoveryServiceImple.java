@@ -202,7 +202,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 				}
 			}
 		}
-		if (dao.countOpenIdeas() >= WANTED || !dao.findInProgress().isEmpty() || dao.countDebatedSince(dayStart()) >= discoverySettings.current().maxDebatesPerDay() || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
+		if (dao.countOpenIdeas() >= WANTED || dao.findInProgress().size() >= StockAdvisorServiceImple.PARALLEL_DEBATES || dao.countDebatedSince(dayStart()) >= discoverySettings.current().maxDebatesPerDay() || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
 			return null;
 		}
 		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS);

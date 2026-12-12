@@ -78,7 +78,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 
 	@Autowired
 	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
-		this(requestContextService, advisorDao, connectionDao, cipher, agent, single("stock-advisor"), single("stock-discovery"), StockAdvisorServiceImple::sleep);
+		this(requestContextService, advisorDao, connectionDao, cipher, agent, pool("stock-advisor", PARALLEL_DEBATES), pool("stock-discovery", PARALLEL_DEBATES), StockAdvisorServiceImple::sleep);
 	}
 
 	StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
@@ -98,8 +98,11 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		this.sleeper = sleeper;
 	}
 
-	private static Executor single(String name) {
-		return Executors.newSingleThreadExecutor(runnable -> {
+	// Two stock debates run at the same time (the agent keeps no state, so each debate is its own chain of requests).
+	static final int PARALLEL_DEBATES = 2;
+
+	private static Executor pool(String name, int threads) {
+		return Executors.newFixedThreadPool(threads, runnable -> {
 			Thread thread = new Thread(runnable, name);
 			thread.setDaemon(true);
 			return thread;

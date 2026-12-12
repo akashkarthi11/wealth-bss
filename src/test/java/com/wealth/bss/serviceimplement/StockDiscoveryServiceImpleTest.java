@@ -209,7 +209,7 @@ class StockDiscoveryServiceImpleTest {
 		assertNull(service.prepareNext());
 		when(dao.countOpenIdeas()).thenReturn(0);
 
-		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "preparing", null, NOW.minusSeconds(60))));
+		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "preparing", null, NOW.minusSeconds(60)), stock("TRENT", "debating", RUN, NOW.minusSeconds(60))));
 		assertNull(service.prepareNext());
 		when(dao.findInProgress()).thenReturn(List.of());
 
@@ -454,5 +454,15 @@ class StockDiscoveryServiceImpleTest {
 		assertEquals("Waiting for a free moment to look at the next share. 2 shares are waiting for data and will be tried again.", service.list().getStatus());
 		progress.setWaitingForData(1);
 		assertTrue(service.list().getStatus().endsWith(" 1 share is waiting for data and will be tried again."));
+	}
+
+	@Test
+	void aSecondDebateStartsWhileOneIsRunningButNotAThird() {
+		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "debating", RUN, NOW.minusSeconds(60))));
+		when(dao.findNext(30, 20, 7)).thenReturn(stock("S2", "waiting", null, null));
+		when(dao.markPreparing("S2")).thenReturn(true);
+		assertEquals("S2", service.prepareNext());
+		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "debating", RUN, NOW.minusSeconds(60)), stock("TRENT", "debating", RUN, NOW.minusSeconds(60))));
+		assertNull(service.prepareNext());
 	}
 }
