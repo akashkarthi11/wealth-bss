@@ -524,7 +524,11 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			}
 			return result;
 		} catch (SQLException | RuntimeException e) {
-			standby.rollback();
+			try {
+				standby.rollback();
+			} catch (SQLException closed) {
+				e.addSuppressed(closed);
+			}
 			throw e;
 		} finally {
 			source.rollback();
