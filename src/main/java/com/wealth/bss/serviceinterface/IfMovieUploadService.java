@@ -14,6 +14,6 @@ public interface IfMovieUploadService {
 	// Writes the next chunk at offset (which must equal the bytes already saved) and returns the movie with the new count. The caller has checked an upload ticket.
 	MovieDto chunk(String id, long offset, long contentLength, InputStream body);
 
-	// Checks every byte arrived and the file is MP4 (not H.265) or WebM; the movie becomes ready, or failed with a reason.
+	// Checks every byte arrived and the file is MP4 or WebM (H.265 is kept; only some browsers play it); the movie becomes ready, or failed with a reason.
 	MovieDto complete(String id);
 }

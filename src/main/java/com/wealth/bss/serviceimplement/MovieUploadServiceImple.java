@@ -167,8 +167,6 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 				info = MovieFileInspector.inspect(file);
 				if (info == null) {
 					problem = "The file is not an MP4 or WebM video";
-				} else if (isHevc(info.codec())) {
-					problem = "H.265 (HEVC) does not play in most browsers; use an H.264 file";
 				}
 			}
 		} catch (IOException e) {
@@ -183,11 +181,6 @@ public class MovieUploadServiceImple implements IfMovieUploadService {
 			}
 			movieDao.markReady(id, info.width(), info.height(), info.codec());
 		}
-	}
-
-	private static boolean isHevc(String codec) {
-		String name = codec == null ? "" : codec.toLowerCase(Locale.ROOT);
-		return name.startsWith("hev") || name.startsWith("hvc");
 	}
 
 	private boolean isAdmin() {
