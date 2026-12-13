@@ -427,6 +427,27 @@ class StockEvidenceJobServiceImpleTest {
 	}
 
 	@Test
+	void aCopyThatFailedIsNotRetriedBeforeTheDebates() {
+		standbyInUse();
+		when(copy.run(KEY)).thenReturn(0);
+		when(copy.failedRecently()).thenReturn(false, true);
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		verify(copy, times(1)).run(KEY);
+	}
+
+	@Test
+	void noCopyIsStartedWhileTheLastOneFailedRecently() {
+		standbyInUse();
+		when(copy.failedRecently()).thenReturn(true);
+
+		assertEquals(1, at("2026-12-01T17:00:00").runDue(KEY));
+
+		verify(copy, never()).run(KEY);
+	}
+
+	@Test
 	void aNewStocksFiguresAreCopiedToTheStandbyBeforeItsFirstDebate() {
 		standbyInUse();
 		when(copy.run(KEY)).thenReturn(89);

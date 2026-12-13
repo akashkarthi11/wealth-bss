@@ -70,6 +70,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	static final int NEW_ROWS_MIN_TABLE = 5000;
 	private static final int NEW_ROWS_OVERLAP_MINUTES = 15;
 	private static final long FULL_COPY_MILLIS = 24L * 60 * 60 * 1000;
+	private static final long FAILURE_COOLDOWN_MILLIS = 10L * 60 * 1000;
 	private static final int FULL_PULL_MINUTES = 1440;
 	private static final int QUICK_PULL_MINUTES = 15;
 
@@ -80,6 +81,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	private final AtomicBoolean running = new AtomicBoolean(false);
 	private final Map<String, Map<String, String>> lastStats = new ConcurrentHashMap<>();
 	private final Map<String, Long> lastFull = new ConcurrentHashMap<>();
+	private final Map<String, Long> lastFailure = new ConcurrentHashMap<>();
 	// Per standby: the main's clock at the last good copy, whether the copy in hand sends new rows only, and whether that way failed (then it waits for the next full copy).
 	private final Map<String, String> lastCopyAt = new ConcurrentHashMap<>();
 	private final Set<String> newRowsInUse = ConcurrentHashMap.newKeySet();
@@ -90,6 +92,12 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		this.failover = failover;
 		this.jobSettings = jobSettings;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
+	}
+
+	@Override
+	public boolean failedRecently() {
+		long now = System.currentTimeMillis();
+		return lastFailure.values().stream().anyMatch(at -> now - at < FAILURE_COOLDOWN_MILLIS);
 	}
 
 	// The BFF reads this once a tick (no admin token, the shared service key only) to learn the cron saved on the Environment screen.
@@ -136,8 +144,10 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 					+ (result.columnsAdded.isEmpty() ? "" : "; columns added: " + result.columnsAdded)
 					+ (result.columnsDropped.isEmpty() ? "" : "; columns dropped: " + result.columnsDropped)
 					+ (result.skipped.isEmpty() ? "" : "; skipped (columns differ or missing in the standby): " + String.join(", ", result.skipped)));
+			lastFailure.remove(name);
 			return result.tables;
 		} catch (Exception e) {
+			lastFailure.put(name, System.currentTimeMillis());
 			lastStats.remove(name);
 			if (newRowsInUse.remove(name) && newRowsOff.add(name)) {
 				LOGGER.warn("Database copy into the " + name + ": sending new rows only is switched off until the next full copy, as a copy that used it failed");

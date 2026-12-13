@@ -10,6 +10,9 @@ public interface IfDatabaseCopyService {
 	// Merges the AI agent's recent writes on the standby into the main. Returns the rows written. Needs the shared service key.
 	int pullAgent(String presentedKey);
 
+	// True when a copy failed in the last 10 minutes: a forced copy before a debate then waits instead of hammering a standby that does not answer.
+	boolean failedRecently();
+
 	// The saved cron for the BFF's copy tick (blank means no override). Needs the shared service key.
 	DatabaseCopyJobSettingsDto pickCron(String presentedKey);
 }

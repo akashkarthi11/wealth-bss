@@ -250,11 +250,15 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 			if ((!failover.isConfigured() && !failover.isSecondConfigured()) || !failover.isAnyStandbyActive() || failover.isOnFallback() || !copy.pickCron(serviceKey).isEnabled()) {
 				return;
 			}
+			if (copy.failedRecently()) {
+				LOGGER.warn("The database copy failed a moment ago; the debates go ahead with what the standby already holds");
+				return;
+			}
 			for (int attempt = 0; attempt < COPY_ATTEMPTS; attempt++) {
 				if (copy.run(serviceKey) > 0) {
 					return;
 				}
-				if (!pause()) {
+				if (copy.failedRecently() || !pause()) {
 					return;
 				}
 			}
