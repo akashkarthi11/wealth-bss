@@ -143,6 +143,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				LOGGER.warn("Database copy into the " + name + ": sending new rows only is switched off until the next full copy, as a copy that used it failed");
 			}
 			LOGGER.warn("Database copy into the " + name + " failed, it keeps its last copy (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")");
+			LOGGER.warn("Database copy failure trace", e);
 			return 0;
 		}
 	}
