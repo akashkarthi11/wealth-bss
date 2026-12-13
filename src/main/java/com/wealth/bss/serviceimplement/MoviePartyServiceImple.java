@@ -98,7 +98,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		}
 		guests.remove(host);
 		WealthMovieEntity movie = movieDao.findById(request.getMovieId());
-		if (movie == null || !MovieServiceImple.mayManage(isAdmin(), movie, host) || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || guests.isEmpty() || guests.size() > WealthServiceConstants.MOVIE_PARTY_MAX_GUESTS) {
+		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || guests.isEmpty() || guests.size() > WealthServiceConstants.MOVIE_PARTY_MAX_GUESTS) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		Map<String, WealthUserEntity> users = activeUsers();
@@ -210,8 +210,8 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		list.setParties(parties);
 		list.setMovies(new ArrayList<>());
 		list.setInvitable(new ArrayList<>());
-		// Hosting: an admin may host any ready video, anyone else only their own; the people to invite are listed only to someone who can host.
-		for (WealthMovieEntity movie : isAdmin() ? movieDao.findAll() : movieDao.findByOwner(me)) {
+		// Hosting: any ready video can be hosted by anyone; the people to invite are listed once there is a video to host.
+		for (WealthMovieEntity movie : movieDao.findAll()) {
 			if (WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus())) {
 				list.getMovies().add(MovieServiceImple.toDto(movie));
 			}
@@ -371,15 +371,6 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 			}
 		}
 		throw new KarthiException(BaseError.INVALID_REQUEST);
-	}
-
-	private boolean isAdmin() {
-		try {
-			requestContextService.requireAdmin();
-			return true;
-		} catch (KarthiException e) {
-			return false;
-		}
 	}
 
 	private Map<String, WealthUserEntity> activeUsers() {

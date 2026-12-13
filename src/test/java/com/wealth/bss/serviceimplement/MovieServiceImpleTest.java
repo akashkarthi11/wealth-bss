@@ -71,7 +71,6 @@ class MovieServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service(dir).list());
 		assertThrows(KarthiException.class, () -> service(dir).act(request("archive")));
 		verify(dao, never()).findAll();
-		verify(dao, never()).findByOwner(org.mockito.ArgumentMatchers.any());
 		verify(dao, never()).findById(ID);
 	}
 
@@ -113,20 +112,24 @@ class MovieServiceImpleTest {
 	}
 
 	@Test
-	void aUserSeesAndManagesOnlyTheirOwnVideos(@TempDir Path dir) {
+	void everyoneSeesReadyVideosButManagesOnlyTheirOwn(@TempDir Path dir) {
 		String me = "aaaaaaaa-0000-0000-0000-000000000001";
 		RequestHeaderUtil.setUserId(me);
 		doThrow(new KarthiException("no")).when(context).requireAdmin();
 		WealthMovieEntity mine = movie("ready");
 		mine.setOwnerId(me);
-		when(dao.findByOwner(me)).thenReturn(List.of(mine));
-		assertEquals(1, service(dir).list().getRows().size());
-		verify(dao, never()).findAll();
+		WealthMovieEntity theirs = movie("ready");
+		theirs.setOwnerId("bbbbbbbb-0000-0000-0000-000000000002");
+		WealthMovieEntity theirsUploading = movie("uploading");
+		theirsUploading.setOwnerId("bbbbbbbb-0000-0000-0000-000000000002");
+		when(dao.findAll()).thenReturn(List.of(mine, theirs, theirsUploading));
+		MovieListDto list = service(dir).list();
+		assertEquals(2, list.getRows().size());
+		assertEquals(Boolean.TRUE, list.getRows().get(0).getCanManage());
+		assertEquals(Boolean.FALSE, list.getRows().get(1).getCanManage());
 		when(dao.findById(ID)).thenReturn(mine);
 		when(dao.archive(ID)).thenReturn(true);
 		service(dir).act(request("archive"));
-		WealthMovieEntity theirs = movie("ready");
-		theirs.setOwnerId("bbbbbbbb-0000-0000-0000-000000000002");
 		when(dao.findById(ID)).thenReturn(theirs);
 		assertThrows(KarthiException.class, () -> service(dir).act(request("delete")));
 		verify(dao, never()).markDeleted(ID);

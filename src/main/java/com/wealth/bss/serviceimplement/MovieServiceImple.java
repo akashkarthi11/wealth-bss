@@ -115,8 +115,15 @@ public class MovieServiceImple implements IfMovieService {
 
 	private MovieListDto build() {
 		List<MovieDto> rows = new ArrayList<>();
-		for (WealthMovieEntity movie : admin() ? movieDao.findAll() : movieDao.findByOwner(RequestHeaderUtil.getUserId())) {
-			rows.add(toDto(movie));
+		boolean admin = admin();
+		String me = RequestHeaderUtil.getUserId();
+		for (WealthMovieEntity movie : movieDao.findAll()) {
+			boolean mine = mayManage(admin, movie, me);
+			if (mine || WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus())) {
+				MovieDto dto = toDto(movie);
+				dto.setCanManage(mine);
+				rows.add(dto);
+			}
 		}
 		File disk = movieDir.toFile();
 		MovieListDto list = new MovieListDto();
