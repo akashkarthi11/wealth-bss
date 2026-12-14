@@ -43,7 +43,7 @@ public final class SmsAlertParser {
 			return null;
 		}
 		String body = text.replace('|', ' ').replaceAll("\\s+", " ").trim();
-		if (OTP.matcher(body).find() || !DUE_NOTICE.matcher(body).find()) {
+		if (OTP.matcher(body).find() || COMPLETED.matcher(body).find() || !DUE_NOTICE.matcher(body).find()) {
 			return null;
 		}
 		Matcher total = DUE_TOTAL.matcher(body);
@@ -110,8 +110,11 @@ public final class SmsAlertParser {
 	// The sender name (VM-HDFCBK-S, AX-SLICEB-S, JX-SLCBNK-S, JM-UNTBNK-S ...) holds one of these letters; the right side is the bank name used on accounts.
 	private static final List<String[]> BANKS = List.of(new String[] { "HDFC", "HDFC" }, new String[] { "SLICE", "slice" }, new String[] { "SLCBNK", "slice" }, new String[] { "UNTBNK", "Unity Bank" });
 
-	private static final Pattern NOT_A_TRANSACTION = Pattern.compile("\\botp\\b|one[- ]time|verification|will be debited|has been requested|requested|e-?mandate|auto-?pay|reminder|payment due|is due|due (?:on|by|date)",
+	private static final Pattern NOT_A_TRANSACTION = Pattern.compile("\\botp\\b|one[- ]time|verification|will be debited|has been requested|requested|reminder|payment due|is due|due (?:on|by|date)",
 			Pattern.CASE_INSENSITIVE);
+	// An autopay or e-mandate notice is not a transaction, unless it says the payment went through ("Successfully paid Rs. 199 ... via UPI AutoPay").
+	private static final Pattern MANDATE_WORDS = Pattern.compile("e-?mandate|auto-?pay", Pattern.CASE_INSENSITIVE);
+	private static final Pattern COMPLETED = Pattern.compile("\\bsuccessfully (?:paid|debited|charged)\\b|\\bhas been (?:debited|paid|charged)\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern AMOUNT = Pattern.compile("(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", Pattern.CASE_INSENSITIVE);
 	// A card bill paid: "Repayment of Rs.20,000 received for the slice credit card". It is a transfer into the card, not income.
 	private static final Pattern CARD_REPAYMENT = Pattern.compile("\\brepayment\\b.{0,60}\\bcard\\b", Pattern.CASE_INSENSITIVE);
@@ -156,7 +159,7 @@ public final class SmsAlertParser {
 			return null;
 		}
 		String body = text.replace('|', ' ').replaceAll("\\s+", " ").trim();
-		if (NOT_A_TRANSACTION.matcher(body).find()) {
+		if (NOT_A_TRANSACTION.matcher(body).find() || (MANDATE_WORDS.matcher(body).find() && !COMPLETED.matcher(body).find())) {
 			return null;
 		}
 		Matcher stated = BALANCE.matcher(body);

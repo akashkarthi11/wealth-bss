@@ -228,4 +228,21 @@ class SmsAlertParserTest {
 		assertEquals("2026-11-28", future.date());
 		assertFalse(future.sure());
 	}
+
+	@Test
+	void aPaidAutopayIsATransactionButAnAutopayNoticeIsNot() {
+		LocalDate today = LocalDate.of(2026, 12, 14);
+		String paid = "Successfully paid Rs. 199 from slice credit card xx6136 to Netflix on 14-Dec-26 via UPI AutoPay. UMN - 01a1db5a1f0a71568e761a3ce521b2ba@slc - slice";
+		SmsAlertParser.Alert alert = SmsAlertParser.parse("JX-SLCBNK-S", paid, today);
+		assertNotNull(alert);
+		assertEquals(BankAlertParser.EXPENSE, alert.kind());
+		assertEquals(new BigDecimal("199"), alert.amount());
+		assertEquals("6136", alert.lastDigits());
+		assertEquals("2026-12-14", alert.date());
+		assertEquals("Netflix", alert.party());
+		assertTrue(alert.sure());
+		assertNull(SmsAlertParser.parseDue("slice", paid, today));
+		assertNull(SmsAlertParser.parse("JX-SLCBNK-S", "Rs 199.00 will be debited from your card xx6136 on 17-12-2026 towards Netflix via UPI AutoPay.", today));
+		assertNull(SmsAlertParser.parse("JX-SLCBNK-S", "Your UPI AutoPay mandate for Netflix of Rs 199 is registered. UMN 01a1db5a1f0a71568e761a3ce521b2ba@slc", today));
+	}
 }
