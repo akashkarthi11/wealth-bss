@@ -57,6 +57,13 @@ public class MovieAccessServiceImple implements IfMovieAccessService {
 			}
 			lifetime = UPLOAD_LIFETIME;
 		}
+		case WealthServiceConstants.MOVIE_SCOPE_DOWNLOAD -> {
+			requestContextService.requireMenu(WealthServiceConstants.MENU_MOVIES);
+			if (!WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus())) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			lifetime = WATCH_LIFETIME;
+		}
 		case WealthServiceConstants.MOVIE_SCOPE_WATCH -> {
 			if (!WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || !isAdmin() && !movieDao.isPartyMember(movie.getId(), RequestHeaderUtil.getUserId())) {
 				throw new KarthiException(BaseError.INVALID_REQUEST);

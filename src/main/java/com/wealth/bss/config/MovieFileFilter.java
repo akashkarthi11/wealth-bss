@@ -43,7 +43,7 @@ public class MovieFileFilter extends OncePerRequestFilter {
 		if (origin != null && origin.equals(allowedOrigin)) {
 			response.setHeader("Access-Control-Allow-Origin", origin);
 			response.setHeader("Vary", "Origin");
-			response.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+			response.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length, Content-Disposition");
 		}
 		if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
 			if (origin != null && origin.equals(allowedOrigin)) {

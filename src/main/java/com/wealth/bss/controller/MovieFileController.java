@@ -62,8 +62,10 @@ public class MovieFileController {
 	}
 
 	@GetMapping(WealthServiceConstants.MOVIE_FILE_STREAM)
-	public ResponseEntity<StreamingResponseBody> stream(@PathVariable("id") String id, @RequestParam("t") String ticket, @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
-		allow(ticket, WealthServiceConstants.MOVIE_SCOPE_WATCH, id);
+	public ResponseEntity<StreamingResponseBody> stream(@PathVariable("id") String id, @RequestParam("t") String ticket, @RequestParam(value = "download", required = false) String download,
+			@RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
+		boolean saving = download != null;
+		allow(ticket, saving ? WealthServiceConstants.MOVIE_SCOPE_DOWNLOAD : WealthServiceConstants.MOVIE_SCOPE_WATCH, id);
 		WealthMovieEntity movie = movieDao.findById(id);
 		FileSystemResource file = new FileSystemResource(movieDir.resolve(id).resolve("movie"));
 		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || !file.isFile()) {
@@ -78,10 +80,12 @@ public class MovieFileController {
 		Path path = file.getFile().toPath();
 		long count = bounds[1] - bounds[0] + 1;
 		StreamingResponseBody body = sink -> copy(path, bounds[0], count, sink);
+		String name = (movie.getFileName() == null ? "movie.mp4" : movie.getFileName()).replaceAll("[^A-Za-z0-9._ -]", "_");
+		String disposition = saving ? "attachment; filename=\"" + name + "\"" : "inline";
 		if (range == null) {
-			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").body(body);
+			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").header(HttpHeaders.CONTENT_DISPOSITION, disposition).body(body);
 		}
-		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).contentLength(count).header(HttpHeaders.ACCEPT_RANGES, "bytes")
+		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).contentLength(count).header(HttpHeaders.ACCEPT_RANGES, "bytes").header(HttpHeaders.CONTENT_DISPOSITION, disposition)
 				.header(HttpHeaders.CONTENT_RANGE, "bytes " + bounds[0] + "-" + bounds[1] + "/" + length).body(body);
 	}
 
