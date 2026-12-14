@@ -51,6 +51,17 @@ class MovieLinkServiceImpleTest {
 	}
 
 	@Test
+	void youtubeLinksGiveTheirVideoIdAndOthersGiveNone() {
+		for (String url : new String[] { "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQ?t=5", "https://m.youtube.com/watch?feature=x&v=dQw4w9WgXcQ",
+				"https://www.youtube.com/shorts/dQw4w9WgXcQ", "https://www.youtube.com/embed/dQw4w9WgXcQ", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" }) {
+			assertEquals("dQw4w9WgXcQ", MovieLinkServiceImple.youtubeId(URI.create(url)), url);
+		}
+		for (String url : new String[] { "https://www.youtube.com/watch?v=short", "https://www.youtube.com/", "https://evil-youtube.com/watch?v=dQw4w9WgXcQ", "https://example.com/watch?v=dQw4w9WgXcQ" }) {
+			assertEquals(null, MovieLinkServiceImple.youtubeId(URI.create(url)), url);
+		}
+	}
+
+	@Test
 	void internalAddressesAreRecognised() throws Exception {
 		for (String ip : new String[] { "127.0.0.1", "10.1.2.3", "172.16.0.5", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "::1", "fe80::1", "fd00::1" }) {
 			assertTrue(MovieLinkServiceImple.isInternal(InetAddress.getByName(ip)), ip);

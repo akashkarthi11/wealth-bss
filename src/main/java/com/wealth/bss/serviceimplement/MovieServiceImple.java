@@ -152,6 +152,7 @@ public class MovieServiceImple implements IfMovieService {
 		dto.setArchivedAt(time(movie.getArchivedAt()));
 		dto.setCreatedAt(time(movie.getCreatedAt()));
 		dto.setOwnerName(movie.getOwnerName());
+		dto.setYoutubeId(WealthServiceConstants.MOVIE_TYPE_YOUTUBE.equals(movie.getContentType()) ? movie.getFileName() : "");
 		return dto;
 	}
 

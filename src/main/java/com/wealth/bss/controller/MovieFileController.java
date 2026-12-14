@@ -71,6 +71,9 @@ public class MovieFileController {
 		if (movie == null || !WealthServiceConstants.MOVIE_STATUS_READY.equals(movie.getStatus()) || !file.isFile()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		if ("mp3".equals(download)) {
+			return mp3(movie, file.getFile().toPath());
+		}
 		long length = file.contentLength();
 		MediaType type = MediaType.parseMediaType(movie.getContentType() == null ? "video/mp4" : movie.getContentType());
 		long[] bounds = bounds(range, length);
@@ -87,6 +90,30 @@ public class MovieFileController {
 		}
 		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).contentLength(count).header(HttpHeaders.ACCEPT_RANGES, "bytes").header(HttpHeaders.CONTENT_DISPOSITION, disposition)
 				.header(HttpHeaders.CONTENT_RANGE, "bytes " + bounds[0] + "-" + bounds[1] + "/" + length).body(body);
+	}
+
+	// The sound track as an MP3, made by ffmpeg while it streams (one at a time; the server is small). 503 while another one runs.
+	private static final java.util.concurrent.Semaphore MP3_SLOT = new java.util.concurrent.Semaphore(1);
+
+	private ResponseEntity<StreamingResponseBody> mp3(WealthMovieEntity movie, Path path) {
+		if (!MP3_SLOT.tryAcquire()) {
+			return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).header(HttpHeaders.RETRY_AFTER, "60").build();
+		}
+		String base = (movie.getTitle() == null || movie.getTitle().isBlank() ? "movie" : movie.getTitle()).replaceAll("[^A-Za-z0-9._ -]", "_");
+		StreamingResponseBody body = sink -> {
+			Process process = null;
+			try {
+				process = new ProcessBuilder("nice", "-n", "19", "ffmpeg", "-nostdin", "-loglevel", "error", "-i", path.toString(), "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "-f", "mp3", "pipe:1")
+						.redirectError(ProcessBuilder.Redirect.DISCARD).start();
+				process.getInputStream().transferTo(sink);
+			} finally {
+				if (process != null) {
+					process.destroy();
+				}
+				MP3_SLOT.release();
+			}
+		};
+		return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/mpeg")).header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + base + ".mp3\"").body(body);
 	}
 
 	// Copies count bytes from position, 64 KB at a time, so nothing large is held in memory.

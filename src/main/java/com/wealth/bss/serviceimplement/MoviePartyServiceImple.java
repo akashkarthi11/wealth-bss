@@ -195,6 +195,8 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 			dto.setId(party.getId());
 			dto.setMovieId(party.getMovieId());
 			dto.setMovieTitle(party.getMovieTitle());
+			WealthMovieEntity shown = movieDao.findById(party.getMovieId());
+			dto.setYoutubeId(shown != null && WealthServiceConstants.MOVIE_TYPE_YOUTUBE.equals(shown.getContentType()) ? shown.getFileName() : "");
 			dto.setHostId(party.getHostId());
 			dto.setHostName(name(users.get(party.getHostId())));
 			dto.setStatus(party.getStatus());

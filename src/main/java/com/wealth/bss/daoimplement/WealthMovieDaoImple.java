@@ -104,6 +104,13 @@ public class WealthMovieDaoImple extends WealthBaseDaoImple implements IfWealthM
 	}
 
 	@Override
+	@Transactional
+	public String insertYoutube(String ownerId, String title, String videoId, String url) {
+		setActor((String) null);
+		return jdbcTemplate.queryForObject(MovieQueryConstants.INSERT_YOUTUBE, String.class, ownerId, title, videoId, url);
+	}
+
+	@Override
 	public void setSize(String id, long sizeBytes, long uploadedBytes) {
 		jdbcTemplate.update(MovieQueryConstants.SET_SIZE, sizeBytes, uploadedBytes, id);
 	}

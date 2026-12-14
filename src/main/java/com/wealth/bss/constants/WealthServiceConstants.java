@@ -884,6 +884,7 @@ public final class WealthServiceConstants {
 	public static final String MOVIE_SCOPE_UPLOAD = "upload";
 	public static final String MOVIE_SCOPE_WATCH = "watch";
 	public static final String MOVIE_SCOPE_DOWNLOAD = "download";
+	public static final String MOVIE_TYPE_YOUTUBE = "video/x-youtube";
 	public static final long MOVIE_STREAM_SLICE_BYTES = 16L * 1024 * 1024;
 	public static final String MOVIE_UPLOAD_COMPLETE = "/upload/{id}/complete";
 	public static final String MOVIE_STATUS_UPLOADING = "uploading";

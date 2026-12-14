@@ -48,6 +48,9 @@ public interface IfWealthMovieDao {
 	// Adds a movie fetched from a link, in the uploading state; returns its new id.
 	String insertLink(String ownerId, String title, String fileName, String url);
 
+	// Adds a YouTube video as a ready movie with no file; the video id is kept in the file name; returns its new id.
+	String insertYoutube(String ownerId, String title, String videoId, String url);
+
 	// Records the real size once a link download knows it (size and bytes saved).
 	void setSize(String id, long sizeBytes, long uploadedBytes);
 

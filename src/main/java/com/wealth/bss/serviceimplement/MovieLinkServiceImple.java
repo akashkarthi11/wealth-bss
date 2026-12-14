@@ -73,6 +73,12 @@ public class MovieLinkServiceImple implements IfMovieLinkService {
 		if (title.isEmpty() || title.length() > 200 || uri == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		String video = youtubeId(uri);
+		if (video != null) {
+			String added = movieDao.insertYoutube(RequestHeaderUtil.getUserId(), title, video, uri.toString());
+			LOGGER.info("Movie YouTube video added");
+			return MovieServiceImple.toDto(movieDao.findById(added));
+		}
 		checkHost(uri);
 		if (movieDao.countUploadingBy(RequestHeaderUtil.getUserId()) > 0 || movieDao.usedBytes() >= WealthServiceConstants.MOVIE_QUOTA_BYTES
 				|| movieDir.toFile().getUsableSpace() < WealthServiceConstants.MOVIE_FREE_FLOOR_BYTES) {
@@ -182,6 +188,28 @@ public class MovieLinkServiceImple implements IfMovieLinkService {
 		} catch (java.net.URISyntaxException e) {
 			return null;
 		}
+	}
+
+	// The 11-character video id of a YouTube watch, short, embed, shorts or live link; null for any other address.
+	static String youtubeId(URI uri) {
+		String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+		String path = uri.getPath() == null ? "" : uri.getPath();
+		String id = null;
+		if ("youtu.be".equals(host)) {
+			id = path.length() > 1 ? path.substring(1) : null;
+		} else if (host.equals("youtube.com") || host.endsWith(".youtube.com") || host.equals("youtube-nocookie.com") || host.endsWith(".youtube-nocookie.com")) {
+			java.util.regex.Matcher inPath = java.util.regex.Pattern.compile("^/(?:embed|shorts|live|v)/([^/?]+)").matcher(path);
+			if (inPath.find()) {
+				id = inPath.group(1);
+			} else if (uri.getRawQuery() != null) {
+				for (String pair : uri.getRawQuery().split("&")) {
+					if (pair.startsWith("v=")) {
+						id = pair.substring(2);
+					}
+				}
+			}
+		}
+		return id != null && id.matches("[A-Za-z0-9_-]{11}") ? id : null;
 	}
 
 	private static String fileName(URI uri) {
