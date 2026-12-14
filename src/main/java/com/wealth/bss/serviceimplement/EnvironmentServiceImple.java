@@ -799,11 +799,9 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
 		boolean on = switchValue(request);
-		if (failover == null || !failover.isConfigured()) {
-			throw new KarthiException(BaseError.INVALID_REQUEST);
-		}
 		boolean second = "second".equals(request.getKey());
-		if (second && !failover.isSecondConfigured()) {
+		// Each standby is switched on its own: the second one works without the first being set up.
+		if (failover == null || !(second ? failover.isSecondConfigured() : failover.isConfigured())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		// The standby in use cannot be switched off.

@@ -938,6 +938,21 @@ class EnvironmentServiceImpleTest {
 	}
 
 	@Test
+	void theSecondStandbyCanBeSwitchedWhenTheFirstIsNotSetUp() {
+		com.wealth.bss.config.DatabaseFailover failover = mock(com.wealth.bss.config.DatabaseFailover.class);
+		when(failover.isConfigured()).thenReturn(false);
+		when(failover.isSecondConfigured()).thenReturn(true);
+		service.setFailover(failover);
+		ConnectionRequestDto off = active(false);
+		off.setKey("second");
+		service.postgresStandbyActive(off);
+		verify(failover).setSecondActive(false);
+		verify(settings).saveSwitches();
+		ConnectionRequestDto first = active(false);
+		assertEquals(BaseError.INVALID_REQUEST, codeOf(() -> service.postgresStandbyActive(first)));
+	}
+
+	@Test
 	void everySwitchAnAdminChangesIsSavedSoARestartKeepsIt() {
 		service.redisActive(active(false));
 		service.kafkaActive(active(false));
