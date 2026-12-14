@@ -72,6 +72,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 	static final int NEW_ROWS_MIN_TABLE = 5000;
 	private static final int NEW_ROWS_OVERLAP_MINUTES = 15;
 	private static final long FULL_COPY_MILLIS = 24L * 60 * 60 * 1000;
+	private static final String FROM_THE_START = "1970-01-01 00:00:00+00";
 	private static final long FAILURE_COOLDOWN_MILLIS = 10L * 60 * 1000;
 	private static final int FULL_PULL_MINUTES = 1440;
 	private static final int QUICK_PULL_MINUTES = 15;
@@ -437,21 +438,22 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			Map<String, String> stats = tableStats(source);
 			boolean full = !lastStats.containsKey(name) || System.currentTimeMillis() - lastFull.getOrDefault(name, 0L) >= FULL_COPY_MILLIS;
 			Map<String, NewRows> newRows = new TreeMap<>();
-			String since = lastCopyAt.get(name);
+			String since = lastCopyAt.get(name) != null ? lastCopyAt.get(name) : FROM_THE_START;
+			Set<String> forced = new HashSet<>(newTables);
+			forced.addAll(result.columnsAdded.keySet());
+			forced.addAll(result.columnsDropped.keySet());
 			if (!full) {
-				Set<String> forced = new HashSet<>(newTables);
-				forced.addAll(result.columnsAdded.keySet());
-				forced.addAll(result.columnsDropped.keySet());
 				Set<String> keep = tablesToCopy(tables, keys, stats, lastStats.get(name), forced, sameAgentTables(source, standby, tables));
 				result.unchanged = tables.size() - keep.size();
 				tables = keep;
-				if (since != null && !newRowsOff.contains(name)) {
-					for (String table : newRowsTables(tables, keys, stats, auditStamped(source), forced)) {
-						String stamp = stampColumn(from.get(table));
-						String key = primaryKeyDefinition(source, table);
-						if (stamp != null && key != null && key.equals(primaryKeyDefinition(standby, table)) && !keyColumns(key).isEmpty()) {
-							newRows.put(table, new NewRows(stamp, keyColumns(key)));
-						}
+			}
+			// A full copy reads every row as well, but a big stamped table is only upserted, so the standby writes just what differs.
+			if (full || !newRowsOff.contains(name)) {
+				for (String table : newRowsTables(tables, keys, stats, auditStamped(source), forced)) {
+					String stamp = stampColumn(from.get(table));
+					String key = primaryKeyDefinition(source, table);
+					if (stamp != null && key != null && key.equals(primaryKeyDefinition(standby, table)) && !keyColumns(key).isEmpty()) {
+						newRows.put(table, new NewRows(stamp, keyColumns(key)));
 					}
 				}
 			}
@@ -598,12 +600,12 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 		}
 	}
 
-	// Big tables in this copy that the audit trigger stamps and no table points at: they send new rows only. An agent table or a forced one is always copied whole.
+	// Big tables in this copy that the audit trigger stamps and no table points at: they send new rows only. A forced one is always copied whole.
 	static Set<String> newRowsTables(Set<String> copying, List<ForeignKey> keys, Map<String, String> stats, Set<String> stamped, Set<String> forced) {
 		Set<String> chosen = new TreeSet<>();
 		for (String table : copying) {
 			if (stamped.contains(table) && !forced.contains(table) && liveRows(stats.get(table)) >= NEW_ROWS_MIN_TABLE
-					&& AGENT_TABLES.stream().noneMatch(a -> a[0].equals(table)) && keys.stream().noneMatch(k -> k.parent.equals(table))) {
+					&& keys.stream().noneMatch(k -> k.parent.equals(table))) {
 				chosen.add(table);
 			}
 		}

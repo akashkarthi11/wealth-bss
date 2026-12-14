@@ -129,9 +129,9 @@ class DatabaseCopyServiceImpleTest {
 		Map<String, String> stats = Map.of("prices", "9/0/0/90000", "instruments", "1/9/0/74", "small", "1/0/0/100", "wealth_stock_advisor_messages", "1/0/0/9000", "parent", "1/0/0/9000", "plain", "1/0/0/9000");
 		Set<String> stamped = Set.of("prices", "instruments", "small", "wealth_stock_advisor_messages", "parent");
 
-		// too small, an agent table, a table another one points at and a table with no audit stamp are all copied whole
-		assertEquals(Set.of("prices"), DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of()));
-		assertTrue(DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of("prices")).isEmpty());
+		// too small, a table another one points at and a table with no audit stamp are copied whole; a big agent table nothing points at sends new rows only
+		assertEquals(Set.of("prices", "wealth_stock_advisor_messages"), DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of()));
+		assertEquals(Set.of("wealth_stock_advisor_messages"), DatabaseCopyServiceImple.newRowsTables(copying, keys, stats, stamped, Set.of("prices")));
 		assertEquals(90000, DatabaseCopyServiceImple.liveRows("9/0/0/90000"));
 		assertEquals(0, DatabaseCopyServiceImple.liveRows(null));
 	}
