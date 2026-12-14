@@ -1021,6 +1021,7 @@ public final class WealthServiceConstants {
 	public static final String BILLS_SUBSCRIPTION_LINK = "/subscriptions/link";
 	public static final int BILL_LINK_LOOKBACK_DAYS = 90;
 	public static final int BILL_ALERT_DAYS = 5;
+	public static final int BILL_MONTHLY_LINK_BUFFER_DAYS = 5;
 	public static final String BILL_KIND_CARD = "card";
 	public static final String BILL_KIND_SUBSCRIPTION = "subscription";
 	public static final String BILL_STATE_OPEN = "open";

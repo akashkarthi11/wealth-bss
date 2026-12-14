@@ -10,6 +10,15 @@ public class WealthBillCandidateEntity {
 	private String description;
 	private BigDecimal amount;
 	private String account;
+	private String linkedOn;
+
+	public String getLinkedOn() {
+		return linkedOn;
+	}
+
+	public void setLinkedOn(String linkedOn) {
+		this.linkedOn = linkedOn;
+	}
 
 	public String getTransactionId() {
 		return transactionId;

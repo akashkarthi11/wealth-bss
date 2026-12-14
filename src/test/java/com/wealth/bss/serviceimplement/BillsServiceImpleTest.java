@@ -451,6 +451,7 @@ class BillsServiceImpleTest {
 		service.linkSubscriptionPayment(request);
 
 		verify(bills).ensureOccurrence(USER, "obl-sub", "2026-12-20", new BigDecimal("199.00"));
+		verify(bills).releasePayment(USER, "obl-sub", TX2);
 		verify(bills).markPaid(USER, OCC, TX2, new BigDecimal("199.00"));
 		verify(bills).advanceSubscription(USER, SUB, "2027-01-20");
 		verify(nexus).evict(anyString(), eq(USER));
@@ -482,9 +483,12 @@ class BillsServiceImpleTest {
 		assertEquals(BaseError.BILL_SUBSCRIPTION_NOT_FOUND, code(() -> service.subscriptionPayments(request)));
 
 		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
-		when(bills.findRecentPayments(USER, "2026-09-02", new BigDecimal("199.00"))).thenReturn(List.of(candidate(TX1, "2026-11-20", "199.00")));
+		WealthBillCandidateEntity linkedTo = candidate("tx-linked", "2026-12-16", "199.00");
+		linkedTo.setLinkedOn("2026-12-14");
+		when(bills.findRecentPayments(USER, "2026-09-02", new BigDecimal("199.00"), "obl-sub")).thenReturn(List.of(candidate(TX1, "2026-12-15", "199.00"), candidate("tx-far", "2026-11-20", "199.00"), candidate("tx-edge", "2026-12-25", "199.00"), candidate("tx-out", "2026-12-26", "199.00"), linkedTo));
 
-		assertEquals(1, service.subscriptionPayments(request).getPayments().size());
+		assertEquals(3, service.subscriptionPayments(request).getPayments().size());
+		assertEquals("2026-12-14", linkedTo.getLinkedOn());
 		assertEquals(TX1, service.subscriptionPayments(request).getPayments().get(0).getTransactionId());
 	}
 

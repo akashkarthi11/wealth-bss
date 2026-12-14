@@ -50,8 +50,11 @@ public interface IfWealthBillDao {
 	// Money out between the two days (accountId may be null: any account) for that amount or with that text in it, or with the same text as a transaction already linked to the subscription; not yet linked.
 	List<WealthBillCandidateEntity> findSubscriptionPayments(String userId, String accountId, String fromDay, String toDay, BigDecimal amount, String name, String subscriptionId);
 
-	// Money out since that day (any account) not yet linked to a payment, newest first, those for the amount (may be null) first.
-	List<WealthBillCandidateEntity> findRecentPayments(String userId, String fromDay, BigDecimal amount);
+	// Money out since that day (any account) not yet linked to a payment (or linked to a bill of that obligation, with linkedOn set), newest first, those for the amount (may be null) first.
+	List<WealthBillCandidateEntity> findRecentPayments(String userId, String fromDay, BigDecimal amount, String obligationId);
+
+	// Frees the payment linked to a bill of that obligation (the bill is closed as skipped). Returns false when it was not linked.
+	boolean releasePayment(String userId, String obligationId, String transactionId);
 
 	// Marks the waiting payment paid and links the transaction. Returns false when it was not waiting.
 	boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount);

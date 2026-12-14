@@ -76,8 +76,17 @@ public final class BillQueryConstants {
 			+ "ORDER BY T.OCCURRED_ON, T.CREATED_AT LIMIT 10";
 
 	// Recent money out not yet linked to a payment, for the user to pick from: those for the subscription's amount first, then newest first.
-	public static final String FIND_RECENT_PAYMENTS = CANDIDATE_SELECT + "AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND IN ('expense', 'investment') "
+	// Also the ones already paid against another bill of this same obligation (LINKED_ON = that bill's date), so a wrong link can be moved.
+	public static final String FIND_RECENT_PAYMENTS = "SELECT CAST(T.ID AS TEXT) AS TRANSACTION_ID, TO_CHAR(T.OCCURRED_ON, " + DAY + ") AS DAY, T.DESCRIPTION, T.AMOUNT, " + ACCOUNT_LABEL + " AS ACCOUNT, "
+			+ "(SELECT TO_CHAR(L.DUE_DATE, " + DAY + ") FROM " + OCCURRENCES + " L WHERE L.TRANSACTION_ID = T.ID AND L.OBLIGATION_ID = CAST(? AS UUID) AND L.STATUS = 'paid' LIMIT 1) AS LINKED_ON FROM "
+			+ TRANSACTIONS + " T JOIN " + ACCOUNTS + " A ON A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND T.DUPLICATE_OF IS NULL AND COALESCE(T.REVIEW_STATUS, '') <> 'dismissed' "
+			+ "AND NOT EXISTS (SELECT 1 FROM " + OCCURRENCES + " X WHERE X.TRANSACTION_ID = T.ID AND (X.OBLIGATION_ID IS DISTINCT FROM CAST(? AS UUID) OR X.STATUS <> 'paid')) "
+			+ "AND T.OCCURRED_ON >= CAST(? AS DATE) AND T.KIND IN ('expense', 'investment') "
 			+ "ORDER BY (T.AMOUNT = CAST(? AS NUMERIC)) DESC NULLS LAST, T.OCCURRED_ON DESC, T.CREATED_AT DESC LIMIT 50";
+
+	// Frees a payment linked to a bill of this obligation, so it can be linked to the right bill.
+	public static final String RELEASE_PAYMENT = "UPDATE " + OCCURRENCES + " SET STATUS = 'skipped', TRANSACTION_ID = NULL, ACTUAL_AMOUNT = NULL, PAID_AT = NULL, UPDATED_AT = NOW() "
+			+ "WHERE USER_ID = CAST(? AS UUID) AND OBLIGATION_ID = CAST(? AS UUID) AND TRANSACTION_ID = CAST(? AS UUID) AND STATUS = 'paid'";
 
 	public static final String MARK_PAID = "UPDATE " + OCCURRENCES + " SET STATUS = 'paid', TRANSACTION_ID = CAST(? AS UUID), ACTUAL_AMOUNT = ?, PAID_AT = NOW(), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'planned'";

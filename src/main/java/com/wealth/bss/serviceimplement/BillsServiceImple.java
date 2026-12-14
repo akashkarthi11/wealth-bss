@@ -495,13 +495,20 @@ public class BillsServiceImple implements IfBillsService {
 		}
 		SubscriptionPaymentsDto result = new SubscriptionPaymentsDto();
 		String from = LocalDate.now(clock).minusDays(WealthServiceConstants.BILL_LINK_LOOKBACK_DAYS).toString();
-		for (WealthBillCandidateEntity candidate : billDao.findRecentPayments(userId, from, subscription.getAmount())) {
+		LocalDate due = "monthly".equals(subscription.getFrequency()) ? dayOf(subscription.getNextDueDate()) : null;
+		for (WealthBillCandidateEntity candidate : billDao.findRecentPayments(userId, from, subscription.getAmount(), obligationOf(userId, subscription))) {
+			// a monthly bill takes only payments within the buffer days either side of its date
+			LocalDate paidOn = dayOf(candidate.getDay());
+			if (due != null && (paidOn == null || Math.abs(ChronoUnit.DAYS.between(due, paidOn)) > WealthServiceConstants.BILL_MONTHLY_LINK_BUFFER_DAYS)) {
+				continue;
+			}
 			AlertCandidateDto item = new AlertCandidateDto();
 			item.setTransactionId(candidate.getTransactionId());
 			item.setDay(candidate.getDay());
 			item.setDescription(candidate.getDescription());
 			item.setAmount(candidate.getAmount());
 			item.setAccount(candidate.getAccount());
+			item.setLinkedOn(candidate.getLinkedOn());
 			result.getPayments().add(item);
 		}
 		return result;
@@ -524,8 +531,7 @@ public class BillsServiceImple implements IfBillsService {
 		if (found.isEmpty()) {
 			throw new KarthiException(BaseError.TRANSACTION_INVALID);
 		}
-		String obligation = subscription.getObligationId() != null ? subscription.getObligationId()
-				: billDao.findObligationId(userId, "mandate:" + subscription.getProviderKey() + ":" + subscription.getMandateKey());
+		String obligation = obligationOf(userId, subscription);
 		if (obligation == null) {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 		}
@@ -540,12 +546,21 @@ public class BillsServiceImple implements IfBillsService {
 		}
 		Map<String, WealthSubscriptionEntity> subscriptions = new HashMap<>();
 		subscriptions.put(subscription.getId(), subscription);
+		if (waiting != null) {
+			// a payment already linked to another bill of this subscription is moved here
+			billDao.releasePayment(userId, obligation, found.get(0).getId());
+		}
 		if (waiting == null || !link(userId, waiting, found.get(0).getId(), found.get(0).getAmount(), subscriptions)) {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return subscriptions();
+	}
+
+	private String obligationOf(String userId, WealthSubscriptionEntity subscription) {
+		return subscription.getObligationId() != null ? subscription.getObligationId()
+				: billDao.findObligationId(userId, "mandate:" + subscription.getProviderKey() + ":" + subscription.getMandateKey());
 	}
 
 	private static LocalDate dayOf(String text) {
