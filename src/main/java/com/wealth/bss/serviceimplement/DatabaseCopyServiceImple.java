@@ -442,7 +442,7 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 				Set<String> forced = new HashSet<>(newTables);
 				forced.addAll(result.columnsAdded.keySet());
 				forced.addAll(result.columnsDropped.keySet());
-				Set<String> keep = tablesToCopy(tables, keys, stats, lastStats.get(name), forced);
+				Set<String> keep = tablesToCopy(tables, keys, stats, lastStats.get(name), forced, sameAgentTables(source, standby, tables));
 				result.unchanged = tables.size() - keep.size();
 				tables = keep;
 				if (since != null && !newRowsOff.contains(name)) {
@@ -549,9 +549,14 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 
 	// Tables whose change counters moved since the last good copy, the AI agent tables, forced ones and tables never seen; plus every table below them by foreign key, as a truncate needs those too.
 	static Set<String> tablesToCopy(Set<String> tables, List<ForeignKey> keys, Map<String, String> now, Map<String, String> before, Set<String> forced) {
+		return tablesToCopy(tables, keys, now, before, forced, Set.of());
+	}
+
+	// An agent table that already holds the same rows on both sides (same count and newest stamps) is left alone; the daily full copy still resets it.
+	static Set<String> tablesToCopy(Set<String> tables, List<ForeignKey> keys, Map<String, String> now, Map<String, String> before, Set<String> forced, Set<String> same) {
 		Set<String> copy = new HashSet<>();
 		for (String table : tables) {
-			if (forced.contains(table) || !now.containsKey(table) || !now.get(table).equals(before.get(table)) || AGENT_TABLES.stream().anyMatch(a -> a[0].equals(table))) {
+			if (forced.contains(table) || !now.containsKey(table) || !now.get(table).equals(before.get(table)) || (!same.contains(table) && AGENT_TABLES.stream().anyMatch(a -> a[0].equals(table)))) {
 				copy.add(table);
 			}
 		}
@@ -565,6 +570,32 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			}
 		}
 		return copy;
+	}
+
+	// Agent tables whose row count and newest created/changed time are the same in the main and the standby; a failed check just means the table is copied.
+	private Set<String> sameAgentTables(Connection source, Connection standby, Set<String> tables) {
+		Set<String> same = new HashSet<>();
+		for (String[] table : AGENT_TABLES) {
+			if (!tables.contains(table[0])) {
+				continue;
+			}
+			try {
+				String mine = agentFingerprint(source, table);
+				if (mine != null && mine.equals(agentFingerprint(standby, table))) {
+					same.add(table[0]);
+				}
+			} catch (SQLException e) {
+				LOGGER.warn("Database copy: could not compare " + table[0] + " (" + e.getMessage() + "); it is copied");
+			}
+		}
+		return same;
+	}
+
+	private String agentFingerprint(Connection connection, String[] table) throws SQLException {
+		String sql = "SELECT count(*) || '/' || coalesce(extract(epoch FROM max(" + quote(table[1]) + "))::text, '') || '/' || coalesce(extract(epoch FROM max(" + quote(table[2]) + "))::text, '') FROM " + quote(table[0]);
+		try (Statement statement = connection.createStatement(); ResultSet rs = statement.executeQuery(sql)) {
+			return rs.next() ? rs.getString(1) : null;
+		}
 	}
 
 	// Big tables in this copy that the audit trigger stamps and no table points at: they send new rows only. An agent table or a forced one is always copied whole.

@@ -115,6 +115,14 @@ class DatabaseCopyServiceImpleTest {
 	}
 
 	@Test
+	void anAgentTableThatIsTheSameOnBothSidesIsLeftAlone() {
+		Set<String> tables = Set.of("wealth_stock_advisor_runs", "wealth_stock_advisor_messages", "users");
+		Map<String, String> stats = Map.of("wealth_stock_advisor_runs", "1/0/0/1", "wealth_stock_advisor_messages", "1/0/0/1", "users", "1/0/0/1");
+		assertEquals(Set.of("wealth_stock_advisor_messages"), DatabaseCopyServiceImple.tablesToCopy(tables, List.of(), stats, stats, Set.of(), Set.of("wealth_stock_advisor_runs")));
+		assertTrue(DatabaseCopyServiceImple.tablesToCopy(tables, List.of(), stats, stats, Set.of("wealth_stock_advisor_runs"), Set.of("wealth_stock_advisor_runs")).contains("wealth_stock_advisor_runs"));
+	}
+
+	@Test
 	void aBigStampedTableThatNothingPointsAtSendsNewRowsOnly() {
 		Set<String> copying = Set.of("prices", "instruments", "small", "wealth_stock_advisor_messages", "parent", "plain");
 		List<ForeignKey> keys = List.of(new ForeignKey("p_i", "prices", "instruments", "d1"), new ForeignKey("c_p", "child", "parent", "d2"));
