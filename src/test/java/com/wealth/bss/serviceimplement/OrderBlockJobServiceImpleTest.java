@@ -339,7 +339,7 @@ class OrderBlockJobServiceImpleTest {
 	}
 
 	private static final String AGENT_ANSWER = "{\"ok\":true,\"verdict\":\"caution\",\"confidence\":55,\"rationale\":\"Held.\",\"model\":\"m\",\"indicators\":[{\"name\":\"rsi14\",\"value\":55}],\"risks\":[\"gap\"],"
-			+ "\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\",\"text\":\"The business looks weak.\",\"facts\":[{\"name\":\"revenue_yoy\",\"value\":-10}],\"events\":[]}}";
+			+ "\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\",\"text\":\"The business looks weak.\",\"facts\":[{\"name\":\"revenue_yoy\",\"value\":-10}],\"events\":[]},\"patterns\":{\"available\":true,\"rating\":{\"stars\":4,\"label\":\"strong\"},\"patterns\":[]}}";
 
 	private static OrderBlockJobServiceImple verifier(IfWealthOrderBlockDao scans, com.wealth.bss.config.AiAgentClient agent, String... symbols) {
 		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
@@ -402,6 +402,7 @@ class OrderBlockJobServiceImpleTest {
 		// the agent's reading of the fundamentals is kept with the verdict
 		verify(scans).saveVerdict(org.mockito.ArgumentMatchers.eq("AAA"), org.mockito.ArgumentMatchers.eq("caution"), org.mockito.ArgumentMatchers.eq(55), org.mockito.ArgumentMatchers.eq("Held."),
 				org.mockito.ArgumentMatchers.contains("\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\""), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
+		verify(scans).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.contains("\"patterns\":{\"available\":true,\"rating\":{\"stars\":4"), any(), any());
 	}
 
 	@Test
@@ -521,5 +522,41 @@ class OrderBlockJobServiceImpleTest {
 		verify(scans).resolveCheck("id-DOWN", "2026-12-15", new BigDecimal("110.00"), new BigDecimal("-10.00"), new BigDecimal("-1.00"), new BigDecimal("-10.00"), false);
 		// the 15th has only 5 candles after it, and a share with no kept candles waits for a later scan
 		verify(scans, org.mockito.Mockito.times(2)).resolveCheck(any(), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+	}
+
+	@Test
+	void theIndexCandlesAreAskedOncePerDayAndGoWithTheRequest() {
+		com.wealth.bss.config.AngelOneClient angel = mock(com.wealth.bss.config.AngelOneClient.class);
+		List<com.wealth.bss.config.AngelOneClient.Bar> nifty = new ArrayList<>();
+		for (int d = 0; d < 150; d++) {
+			nifty.add(dayBar("2026-06-01", 100 + d, 101 + d, 99 + d, 100 + d, 0));
+		}
+		when(angel.bars(any(), any(), any(), org.mockito.ArgumentMatchers.eq("NSE"), org.mockito.ArgumentMatchers.eq("99926000"), org.mockito.ArgumentMatchers.eq("ONE_DAY"), any(), any())).thenReturn(nifty);
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, angel, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class),
+				mock(IfWealthOrderBlockDao.class), mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(clock);
+
+		job.loadIndex("u", null, "t", now);
+		job.loadIndex("u", null, "t", now);
+
+		verify(angel, org.mockito.Mockito.times(1)).bars(any(), any(), any(), any(), any(), any(), any(), any());
+		com.fasterxml.jackson.databind.node.ObjectNode request = job.verifyRequest(scanOf("AAA", 90, null), manyBars(100));
+		assertEquals(120, request.path("indexCloses").size(), "the latest 120 closes");
+		assertEquals(249.0, request.path("indexCloses").get(119).asDouble(), 0.001, "the newest is last");
+	}
+
+	@Test
+	void whenAngelOneRefusesTheIndexTheChecksGoOnWithoutIt() {
+		com.wealth.bss.config.AngelOneClient angel = mock(com.wealth.bss.config.AngelOneClient.class);
+		when(angel.bars(any(), any(), any(), any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("HTTP 403"));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, angel, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class),
+				mock(IfWealthOrderBlockDao.class), mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+
+		job.loadIndex("u", null, "t", java.time.ZonedDateTime.now(clock));
+
+		assertNull(job.index);
+		assertEquals(false, job.verifyRequest(scanOf("AAA", 90, null), manyBars(100)).has("indexCloses"));
 	}
 }

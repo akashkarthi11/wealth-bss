@@ -79,6 +79,9 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private static final int VERIFY_BARS = 260;
 	private static final int VERIFY_MIN_BARS = 60;
 	private static final int VERIFY_STOP_AFTER = 2;
+	// Nifty 50 on NSE, and how many of its latest daily closes go to the agent (it needs 61 for the 60-day reading).
+	private static final String INDEX_TOKEN = "99926000";
+	private static final int INDEX_SEND = 120;
 	// The score: up to 40 for the two directions agreeing, up to 20 for the block's state, up to 40 for how close the price is to it (none beyond FAR_PCT).
 	static final int AGREE_BOTH = 40;
 	static final int AGREE_ONE = 20;
@@ -106,6 +109,11 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
 	private final Map<String, String> tokens = new ConcurrentHashMap<>();
 	final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
+	// The Nifty 50 daily closes (asked once a day), sent with every check so the agent can measure a share's 60-day strength against the market.
+	volatile IndexKept index;
+
+	record IndexKept(LocalDate day, List<BigDecimal> closes) {
+	}
 
 	record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
 	}
@@ -245,10 +253,11 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
+		loadIndex(baseUrl, login, token, now);
 		try {
 			verifyTop(now);
-			} catch (RuntimeException e) {
-				LOGGER.warn("Order block verification stopped (" + e.getClass().getSimpleName() + ")");
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block verification stopped (" + e.getClass().getSimpleName() + ")");
 		}
 		try {
 			resolveChecks();
@@ -308,6 +317,10 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				// What the filed results, the promoter holding and the coming events say about the business: also worked out by the agent's code from what was sent here.
 				if (answer.path("fundamentals").isObject()) {
 					detail.set("fundamentals", answer.path("fundamentals"));
+				}
+				// The chart patterns found on the candles (recent, good quality only) and their rating, worked out by the agent's code.
+				if (answer.path("patterns").isObject()) {
+					detail.set("patterns", answer.path("patterns"));
 				}
 				scanDao.saveVerdict(scan.getSymbol(), verdict, answer.path("confidence").asInt(0), answer.path("rationale").asText(""), detail.toString(), answer.path("model").asText(""), today);
 				recordCheck(scan, answer, verdict, today);
@@ -375,6 +388,24 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 
 	private static BigDecimal pct(double value) {
 		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	// The index candles once a day; when Angel One refuses, the last ones stay (or none) and the checks go on without the strength reading.
+	void loadIndex(String baseUrl, Credentials login, String token, ZonedDateTime now) {
+		IndexKept kept = index;
+		if (kept != null && kept.day().equals(now.toLocalDate())) {
+			return;
+		}
+		try {
+			OrderBlockServiceImple.pace();
+			List<Bar> all = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, INDEX_TOKEN, DAILY, now.minusDays(DAILY_DAYS).withHour(9).withMinute(15).format(ASK), now.format(ASK));
+			List<BigDecimal> closes = all.stream().map(Bar::close).filter(close -> close != null && close.signum() > 0).toList();
+			if (closes.size() > VERIFY_MIN_BARS) {
+				index = new IndexKept(now.toLocalDate(), closes);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("The index candles could not be read for the order block checks (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	// The share's filed results are read from NSE once per new filing, so the agent has the quarters to compare. false when NSE is not answering: the rest of the round then uses what is stored.
@@ -445,6 +476,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			b.put("low", bar.low());
 			b.put("close", bar.close());
 			b.put("volume", bar.volume());
+		}
+		IndexKept market = index;
+		if (market != null) {
+			ArrayNode closes = request.putArray("indexCloses");
+			for (BigDecimal close : market.closes().subList(Math.max(0, market.closes().size() - INDEX_SEND), market.closes().size())) {
+				closes.add(close);
+			}
 		}
 		ObjectNode facts = request.putObject("facts");
 		facts.put("bias", scan.getBiasDay());
