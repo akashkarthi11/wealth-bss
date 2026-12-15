@@ -30,19 +30,23 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthDiscoveryDao;
 import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
+import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
 import com.wealth.bss.common.model.dao.IfWealthStockListDao;
 import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity;
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.config.AiAgentClient;
 import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.config.AngelOneClient.Credentials;
+import com.wealth.bss.config.NseFilingClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
+import com.wealth.bss.serviceinterface.IfDiscover2FinancialsService;
 import com.wealth.bss.serviceinterface.IfOrderBlockJobService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -97,6 +101,8 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private final AtomicBoolean running = new AtomicBoolean(false);
 	private final ObjectMapper mapper = new ObjectMapper();
 	private AiAgentClient agent;
+	private IfDiscover2FinancialsService financials;
+	private IfWealthResearchSourceDao sourceDao;
 	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
 	private final Map<String, String> tokens = new ConcurrentHashMap<>();
 	final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
@@ -134,6 +140,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	@Autowired(required = false)
 	void setAgent(AiAgentClient agent) {
 		this.agent = agent;
+	}
+
+	// Optional: with the filed-results reader and the stored evidence the agent also reads the share's fundamentals; without them (tests) the check is technical only.
+	@Autowired(required = false)
+	void setFundamentals(IfDiscover2FinancialsService financials, IfWealthResearchSourceDao sourceDao) {
+		this.financials = financials;
+		this.sourceDao = sourceDao;
 	}
 
 	@Override
@@ -256,6 +269,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		int position = 0;
 		int saved = 0;
 		int inARow = 0;
+		boolean nseAnswers = true;
 		for (WealthOrderBlockScanEntity scan : scanDao.findAll()) {
 			if (position++ >= VERIFY_TOP || inARow >= VERIFY_STOP_AFTER) {
 				break;
@@ -265,7 +279,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				continue;
 			}
 			try {
-				JsonNode answer = agent.verifyOrderBlock(row.getBaseUrl(), secret, verifyRequest(scan, kept.bars()));
+				ObjectNode request = verifyRequest(scan, kept.bars());
+				nseAnswers = nseAnswers && refreshHistory(scan);
+				ObjectNode fundamentals = fundamentals(scan.getSymbol());
+				if (fundamentals != null) {
+					request.set("fundamentals", fundamentals);
+				}
+				JsonNode answer = agent.verifyOrderBlock(row.getBaseUrl(), secret, request);
 				String verdict = answer.path("verdict").asText("");
 				if (verdict.isBlank()) {
 					throw new AiAgentClient.AgentFailure("BAD_RESPONSE", 0);
@@ -280,6 +300,10 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				if (answer.path("levels").isObject()) {
 					detail.set("levels", answer.path("levels"));
 				}
+				// What the filed results, the promoter holding and the coming events say about the business: also worked out by the agent's code from what was sent here.
+				if (answer.path("fundamentals").isObject()) {
+					detail.set("fundamentals", answer.path("fundamentals"));
+				}
 				scanDao.saveVerdict(scan.getSymbol(), verdict, answer.path("confidence").asInt(0), answer.path("rationale").asText(""), detail.toString(), answer.path("model").asText(""), today);
 				saved++;
 				inARow = 0;
@@ -289,6 +313,60 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block verification done | verified=" + saved);
+	}
+
+	// The share's filed results are read from NSE once per new filing, so the agent has the quarters to compare. false when NSE is not answering: the rest of the round then uses what is stored.
+	// A failure here never stops the check.
+	private boolean refreshHistory(WealthOrderBlockScanEntity scan) {
+		if (financials == null) {
+			return true;
+		}
+		try {
+			LOGGER.info("Filed results history before an order block check | symbol=" + scan.getSymbol() + " result=" + financials.collect(scan.getSymbol(), scan.getLastPrice()));
+			return true;
+		} catch (NseFilingClient.NotFound e) {
+			return true;
+		} catch (RuntimeException e) {
+			LOGGER.warn("The filed results history could not be read before an order block check | symbol=" + scan.getSymbol() + " (" + e.getClass().getSimpleName() + ")");
+			return !(e instanceof NseFilingClient.Unavailable);
+		}
+	}
+
+	// What is stored for the share: the filed results history, the newest shareholding pattern and the board meetings NSE lists. null when nothing is stored or the read fails: the check is then technical only.
+	ObjectNode fundamentals(String symbol) {
+		if (sourceDao == null) {
+			return null;
+		}
+		try {
+			ObjectNode out = mapper.createObjectNode();
+			ArrayNode meetings = mapper.createArrayNode();
+			for (WealthResearchSourceEntity source : sourceDao.findPackSources(symbol)) {
+				ObjectNode evidence = Discover2JobServiceImple.parseObject(source.getEvidence());
+				String type = source.getSourceType();
+				if (Discover2FinancialsServiceImple.TYPE.equals(type) && !out.has("history") && evidence.path("periods").isArray()) {
+					ObjectNode history = out.putObject("history");
+					history.put("basis", evidence.path("basis").asText(""));
+					history.set("periods", evidence.path("periods"));
+				} else if (WealthServiceConstants.SOURCE_TYPE_SHAREHOLDING.equals(type) && !out.has("shareholding") && evidence.path("last_quarters").isArray()) {
+					ObjectNode holding = out.putObject("shareholding");
+					holding.set("last_quarters", evidence.path("last_quarters"));
+					if (evidence.path("promoter_shares_pledged").isBoolean()) {
+						holding.put("promoter_shares_pledged", evidence.path("promoter_shares_pledged").asBoolean());
+					}
+				} else if (WealthServiceConstants.SOURCE_TYPE_BOARD_MEETING.equals(type) && !evidence.path("meeting_date").asText("").isBlank()) {
+					ObjectNode meeting = meetings.addObject();
+					meeting.put("meeting_date", evidence.path("meeting_date").asText(""));
+					meeting.put("purpose", evidence.path("purpose").asText(""));
+				}
+			}
+			if (!meetings.isEmpty()) {
+				out.set("board_meetings", meetings);
+			}
+			return out.isEmpty() ? null : out;
+		} catch (RuntimeException e) {
+			LOGGER.warn("The stored fundamentals could not be read for an order block check | symbol=" + symbol + " (" + e.getClass().getSimpleName() + ")");
+			return null;
+		}
 	}
 
 	ObjectNode verifyRequest(WealthOrderBlockScanEntity scan, List<Bar> days) {

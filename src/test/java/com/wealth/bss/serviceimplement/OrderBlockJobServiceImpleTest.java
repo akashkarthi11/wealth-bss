@@ -330,4 +330,127 @@ class OrderBlockJobServiceImpleTest {
 		assertEquals("bullish", request.path("facts").path("bias").asText());
 		assertEquals(150.0, request.path("facts").path("zoneLow").asDouble(), 0.001);
 	}
+
+	private static com.wealth.bss.common.model.entity.WealthResearchSourceEntity stored(String type, String evidence) {
+		com.wealth.bss.common.model.entity.WealthResearchSourceEntity row = new com.wealth.bss.common.model.entity.WealthResearchSourceEntity();
+		row.setSourceType(type);
+		row.setEvidence(evidence);
+		return row;
+	}
+
+	private static final String AGENT_ANSWER = "{\"ok\":true,\"verdict\":\"caution\",\"confidence\":55,\"rationale\":\"Held.\",\"model\":\"m\",\"indicators\":[{\"name\":\"rsi14\",\"value\":55}],\"risks\":[\"gap\"],"
+			+ "\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\",\"text\":\"The business looks weak.\",\"facts\":[{\"name\":\"revenue_yoy\",\"value\":-10}],\"events\":[]}}";
+
+	private static OrderBlockJobServiceImple verifier(IfWealthOrderBlockDao scans, com.wealth.bss.config.AiAgentClient agent, String... symbols) {
+		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		when(connections.findAll()).thenReturn(List.of(agentRow(cipher)));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), cipher, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.setAgent(agent);
+		for (String symbol : symbols) {
+			job.daily.put(symbol, new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 10), manyBars(300), null));
+		}
+		return job;
+	}
+
+	@Test
+	void theCheckSendsTheStoredFundamentalsAndKeepsTheAgentsReadingOfThem() throws Exception {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		WealthOrderBlockScanEntity scan = scanOf("AAA", 90, null);
+		scan.setLastPrice(new BigDecimal("412.50"));
+		when(scans.findAll()).thenReturn(List.of(scan));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper().readTree(AGENT_ANSWER));
+		com.wealth.bss.serviceinterface.IfDiscover2FinancialsService financials = mock(com.wealth.bss.serviceinterface.IfDiscover2FinancialsService.class);
+		when(financials.collect(any(), any())).thenReturn("history stored, 9 filings");
+		com.wealth.bss.common.model.dao.IfWealthResearchSourceDao sources = mock(com.wealth.bss.common.model.dao.IfWealthResearchSourceDao.class);
+		// as the DAO returns them: by type, the newest of each type first
+		when(sources.findPackSources("AAA")).thenReturn(List.of(
+				stored("board_meeting", "{\"meeting_date\":\"2026-12-18\",\"purpose\":\"Financial Results\",\"company\":\"AAA Ltd\"}"),
+				stored("board_meeting", "{\"meeting_date\":\"2026-11-02\",\"purpose\":\"Dividend\"}"),
+				stored("board_meeting", "{\"purpose\":\"no day\"}"),
+				stored("financial_history", "{\"basis\":\"Consolidated\",\"latest_period_end\":\"2026-09-30\",\"metrics\":{\"pe_ratio\":30},"
+						+ "\"periods\":[{\"period_end\":\"2026-09-30\",\"months\":3,\"revenue_cr\":900,\"net_profit_cr\":25},{\"period_end\":\"2025-09-30\",\"months\":3,\"revenue_cr\":1000,\"net_profit_cr\":150}]}"),
+				stored("financial_statement", "{\"revenue\":1}"),
+				stored("shareholding_pattern", "{\"promoter_shares_pledged\":true,\"company\":\"AAA Ltd\",\"last_quarters\":[{\"period_end\":\"2026-09-30\",\"promoter_percent\":47.0},{\"period_end\":\"2026-06-30\",\"promoter_percent\":50.0}]}"),
+				stored("shareholding_pattern", "{\"promoter_shares_pledged\":false,\"last_quarters\":[{\"period_end\":\"2026-06-30\",\"promoter_percent\":50.0}]}"),
+				stored("technical_indicator", "not json")));
+		OrderBlockJobServiceImple job = verifier(scans, agent, "AAA");
+		job.setFundamentals(financials, sources);
+
+		job.verifyTop(java.time.ZonedDateTime.now(Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"))));
+
+		// the filed results are refreshed first, with the price of the scan
+		verify(financials).collect("AAA", new BigDecimal("412.50"));
+		org.mockito.ArgumentCaptor<com.fasterxml.jackson.databind.node.ObjectNode> sent = org.mockito.ArgumentCaptor.forClass(com.fasterxml.jackson.databind.node.ObjectNode.class);
+		verify(agent).verifyOrderBlock(any(), any(), sent.capture());
+		com.fasterxml.jackson.databind.JsonNode fundamentals = sent.getValue().path("fundamentals");
+		assertEquals("Consolidated", fundamentals.path("history").path("basis").asText());
+		assertEquals(2, fundamentals.path("history").path("periods").size());
+		assertEquals(900, fundamentals.path("history").path("periods").get(0).path("revenue_cr").asInt());
+		assertEquals(false, fundamentals.path("history").has("metrics"), "only the filed periods are sent; the agent works the figures out itself");
+		assertEquals(2, fundamentals.path("shareholding").path("last_quarters").size(), "the newest shareholding pattern only");
+		assertEquals(true, fundamentals.path("shareholding").path("promoter_shares_pledged").asBoolean());
+		assertEquals(false, fundamentals.path("shareholding").has("company"));
+		assertEquals(2, fundamentals.path("board_meetings").size(), "a meeting without a day is left out");
+		assertEquals("2026-12-18", fundamentals.path("board_meetings").get(0).path("meeting_date").asText());
+		assertEquals("Financial Results", fundamentals.path("board_meetings").get(0).path("purpose").asText());
+		assertEquals(false, fundamentals.path("board_meetings").get(0).has("company"));
+		assertEquals(412.5, sent.getValue().path("facts").path("lastPrice").asDouble(), 0.001);
+		// the agent's reading of the fundamentals is kept with the verdict
+		verify(scans).saveVerdict(org.mockito.ArgumentMatchers.eq("AAA"), org.mockito.ArgumentMatchers.eq("caution"), org.mockito.ArgumentMatchers.eq(55), org.mockito.ArgumentMatchers.eq("Held."),
+				org.mockito.ArgumentMatchers.contains("\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\""), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
+	}
+
+	@Test
+	void whenNseIsNotAnsweringTheChecksStillRunOnWhatIsStoredAndNseIsNotAskedAgainThisRound() throws Exception {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null), scanOf("BBB", 80, null), scanOf("CCC", 70, null), scanOf("DDD", 60, null)));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper().readTree(AGENT_ANSWER));
+		com.wealth.bss.serviceinterface.IfDiscover2FinancialsService financials = mock(com.wealth.bss.serviceinterface.IfDiscover2FinancialsService.class);
+		// AAA: one filing is gone but NSE answers; BBB: NSE refuses; CCC and DDD are then not asked for
+		when(financials.collect(org.mockito.ArgumentMatchers.eq("AAA"), any())).thenThrow(new com.wealth.bss.config.NseFilingClient.NotFound("HTTP 404"));
+		when(financials.collect(org.mockito.ArgumentMatchers.eq("BBB"), any())).thenThrow(new com.wealth.bss.config.NseFilingClient.Unavailable("HTTP 403"));
+		com.wealth.bss.common.model.dao.IfWealthResearchSourceDao sources = mock(com.wealth.bss.common.model.dao.IfWealthResearchSourceDao.class);
+		when(sources.findPackSources("AAA")).thenReturn(List.of());
+		when(sources.findPackSources("BBB")).thenReturn(List.of(stored("shareholding_pattern", "{\"last_quarters\":[{\"period_end\":\"2026-09-30\",\"promoter_percent\":47.0}]}")));
+		when(sources.findPackSources("CCC")).thenThrow(new IllegalStateException("database down"));
+		when(sources.findPackSources("DDD")).thenReturn(List.of(stored("financial_history", "{\"basis\":\"Standalone\"}"), stored("shareholding_pattern", "")));
+		OrderBlockJobServiceImple job = verifier(scans, agent, "AAA", "BBB", "CCC", "DDD");
+		job.setFundamentals(financials, sources);
+
+		job.verifyTop(java.time.ZonedDateTime.now(Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"))));
+
+		verify(financials).collect(org.mockito.ArgumentMatchers.eq("AAA"), any());
+		verify(financials).collect(org.mockito.ArgumentMatchers.eq("BBB"), any());
+		verify(financials, never()).collect(org.mockito.ArgumentMatchers.eq("CCC"), any());
+		verify(financials, never()).collect(org.mockito.ArgumentMatchers.eq("DDD"), any());
+		org.mockito.ArgumentCaptor<com.fasterxml.jackson.databind.node.ObjectNode> sent = org.mockito.ArgumentCaptor.forClass(com.fasterxml.jackson.databind.node.ObjectNode.class);
+		verify(agent, org.mockito.Mockito.times(4)).verifyOrderBlock(any(), any(), sent.capture());
+		assertEquals(false, sent.getAllValues().get(0).has("fundamentals"), "nothing stored: a technical check");
+		assertEquals(false, sent.getAllValues().get(1).path("fundamentals").has("history"));
+		assertEquals(1, sent.getAllValues().get(1).path("fundamentals").path("shareholding").path("last_quarters").size());
+		assertEquals(false, sent.getAllValues().get(1).path("fundamentals").path("shareholding").has("promoter_shares_pledged"), "a pledge declaration that was not read is not sent as a no");
+		assertEquals(false, sent.getAllValues().get(2).has("fundamentals"), "a failed read never stops the check");
+		assertEquals(false, sent.getAllValues().get(3).has("fundamentals"), "a history without periods and an empty pattern are nothing");
+		verify(scans, org.mockito.Mockito.times(4)).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any());
+	}
+
+	@Test
+	void anAgentAnswerWithoutFundamentalsIsSavedAsBefore() throws Exception {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null)));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"verdict\":\"confirm\",\"confidence\":70,\"rationale\":\"Ok.\",\"model\":\"m\",\"indicators\":[],\"risks\":[]}"));
+		OrderBlockJobServiceImple job = verifier(scans, agent, "AAA");
+
+		job.verifyTop(java.time.ZonedDateTime.now(Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"))));
+
+		verify(scans).saveVerdict(org.mockito.ArgumentMatchers.eq("AAA"), org.mockito.ArgumentMatchers.eq("confirm"), org.mockito.ArgumentMatchers.eq(70), org.mockito.ArgumentMatchers.eq("Ok."),
+				org.mockito.ArgumentMatchers.eq("{\"indicators\":[],\"risks\":[]}"), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
+		assertNull(job.fundamentals("AAA"), "no evidence reader: no fundamentals");
+	}
 }
