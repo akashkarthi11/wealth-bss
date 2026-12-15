@@ -81,6 +81,16 @@ public class NseFilingClient {
 		}
 	}
 
+	// NSE answered that this one document does not exist (HTTP 404): NSE itself is reachable, so a caller may go on with another document.
+	public static class NotFound extends Unavailable {
+
+		private static final long serialVersionUID = 1L;
+
+		public NotFound(String message) {
+			super(message);
+		}
+	}
+
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final IfApiUsageService usage;
@@ -151,12 +161,22 @@ public class NseFilingClient {
 	// Every financial filing NSE lists for the symbol (up to its first 50 rows), one per reporting period (the consolidated one when both exist, else the latest revision), newest period first. Used by AI Discover 2
 	// to read the history of the filed figures. Empty for a fund; IllegalStateException when NSE cannot be reached or answers with another shape than expected.
 	public List<Filing> filings(String symbol) {
+		List<Filing> first = new ArrayList<>();
+		for (List<Filing> period : filingsByPeriod(symbol)) {
+			first.add(period.get(0));
+		}
+		return first;
+	}
+
+	// The same filings with every choice kept: newest period first, and inside a period the consolidated filings before the standalone ones, the latest revision first. NSE lists revisions whose
+	// document no longer exists, so a reader needs the next choice of the same period.
+	public List<List<Filing>> filingsByPeriod(String symbol) {
 		String query = "?index=equities&type=" + enc(FILING_TYPE) + "&page=1&size=50&period_ended=all&symbol=" + enc(symbol);
 		JsonNode rows = json(indexAddress + query).path("data");
 		if (!rows.isArray()) {
 			throw new IllegalStateException("NSE answered with another shape than expected (no data list)");
 		}
-		java.util.Map<LocalDate, Filing> byPeriod = new java.util.TreeMap<>(Comparator.reverseOrder());
+		java.util.Map<LocalDate, List<Filing>> byPeriod = new java.util.TreeMap<>(Comparator.reverseOrder());
 		for (JsonNode row : rows) {
 			if (!symbol.equalsIgnoreCase(row.path("symbol").asText("").trim()) || !FILING_TYPE.equals(row.path("type").asText(""))) {
 				continue;
@@ -170,16 +190,16 @@ public class NseFilingClient {
 			String filed = stamp(row.path("revised_Date").asText("")) != null ? stamp(row.path("revised_Date").asText("")) : stamp(row.path("creation_Date").asText(""));
 			Filing filing = new Filing(symbol.toUpperCase(Locale.ROOT), company, periodEnd.toString().substring(0, 7), periodEnd, xbrl, filed, row.path("consolidated").asText(""), row.path("audited").asText(""),
 					row.path("seq_Id").asText(""), row.path("type_Sub").asText(""), row.path("revision_Remark").asText(""));
-			byPeriod.merge(periodEnd, filing, (old, added) -> {
-				boolean oldConsolidated = "consolidated".equalsIgnoreCase(old.consolidated());
-				boolean addedConsolidated = "consolidated".equalsIgnoreCase(added.consolidated());
-				if (oldConsolidated != addedConsolidated) {
-					return addedConsolidated ? added : old;
-				}
-				return (added.filedAt() == null ? "" : added.filedAt()).compareTo(old.filedAt() == null ? "" : old.filedAt()) > 0 ? added : old;
-			});
+			byPeriod.computeIfAbsent(periodEnd, key -> new ArrayList<>()).add(filing);
 		}
-		return new ArrayList<>(byPeriod.values());
+		Comparator<Filing> best = Comparator.comparing((Filing f) -> "consolidated".equalsIgnoreCase(f.consolidated()) ? 0 : 1)
+				.thenComparing(f -> f.filedAt() == null ? "" : f.filedAt(), Comparator.reverseOrder());
+		List<List<Filing>> periods = new ArrayList<>();
+		for (List<Filing> choices : byPeriod.values()) {
+			choices.sort(best);
+			periods.add(choices);
+		}
+		return periods;
 	}
 
 	// What NSE lists for the symbol between two days (both included), newest first, with only the rows that name this symbol and carry a date and an NSE-hosted document. An empty list for a fund or a
@@ -336,6 +356,10 @@ public class NseFilingClient {
 		try {
 			HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(SECONDS)).header("User-Agent", AGENT).header("Accept", accept).header("Referer", REFERER).GET().build();
 			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			if (response.statusCode() == 404) {
+				LOGGER.warn("NSE does not have a document it lists: HTTP 404");
+				throw new NotFound("NSE does not have that document (HTTP 404)");
+			}
 			if (response.statusCode() < 200 || response.statusCode() >= 300) {
 				LOGGER.warn("NSE refused a request: HTTP " + response.statusCode());
 				throw new Unavailable("NSE refused the request (HTTP " + response.statusCode() + ")");

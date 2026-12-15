@@ -177,6 +177,26 @@ class StockAdvisorServiceImpleTest {
 	}
 
 	@Test
+	void theFiledResultsHistoryIsReadBeforeTheFirstStepAndAFailureThereNeverStopsTheDebate() {
+		agentOn();
+		com.wealth.bss.serviceinterface.IfDiscover2FinancialsService financials = mock(com.wealth.bss.serviceinterface.IfDiscover2FinancialsService.class);
+		when(financials.collect("HAL", null)).thenThrow(new com.wealth.bss.config.NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+		service.useFinancials(financials);
+		when(agent.run("https://ai-agent.test", "agent-secret", USER, "HAL")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"created\":true,\"status\":\"queued\",\"nextStep\":0}"));
+		when(advisor.findRun(RUN)).thenReturn(row("HAL", RUN, "queued", 0, null));
+		when(agent.advance("https://ai-agent.test", "agent-secret", RUN)).thenReturn(json("{\"ok\":true,\"status\":\"completed\",\"done\":true,\"decision\":\"HOLD\"}"));
+
+		service.run(request("hal", null));
+		verify(financials, never()).collect(anyString(), any());
+
+		queued.get(0).run();
+
+		org.mockito.InOrder order = org.mockito.Mockito.inOrder(financials, agent);
+		order.verify(financials).collect("HAL", null);
+		order.verify(agent).advance("https://ai-agent.test", "agent-secret", RUN);
+	}
+
+	@Test
 	void startingARunAsksTheAgentForTheUserAndTheStockAndAdvancesItInTheBackgroundUntilItEnds() {
 		agentOn();
 		when(agent.run("https://ai-agent.test", "agent-secret", USER, "HAL")).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"created\":true,\"status\":\"queued\",\"nextStep\":0}"));

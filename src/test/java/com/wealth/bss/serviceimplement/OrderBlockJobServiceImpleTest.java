@@ -276,7 +276,8 @@ class OrderBlockJobServiceImpleTest {
 		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
 		com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
 		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(mapper.readTree(
-				"{\"ok\":true,\"verdict\":\"confirm\",\"confidence\":72,\"rationale\":\"Trend agrees.\",\"model\":\"m\",\"indicators\":[{\"name\":\"rsi14\",\"value\":55}],\"risks\":[\"gap\"]}"));
+				"{\"ok\":true,\"verdict\":\"confirm\",\"confidence\":72,\"rationale\":\"Trend agrees.\",\"model\":\"m\",\"indicators\":[{\"name\":\"rsi14\",\"value\":55}],\"risks\":[\"gap\"],"
+						+ "\"tested\":{\"group\":\"buy_strong\",\"text\":\"Past buy-side blocks rose in 52 to 57 of 100 cases.\"},\"levels\":{\"stop\":91.5,\"target\":120}}"));
 		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
 		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), cipher, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
 				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
@@ -291,6 +292,9 @@ class OrderBlockJobServiceImpleTest {
 		verify(agent, org.mockito.Mockito.times(1)).verifyOrderBlock(org.mockito.ArgumentMatchers.eq("https://agent.example.test"), org.mockito.ArgumentMatchers.eq("agent-secret"), any());
 		verify(scans).saveVerdict(org.mockito.ArgumentMatchers.eq("AAA"), org.mockito.ArgumentMatchers.eq("confirm"), org.mockito.ArgumentMatchers.eq(72), org.mockito.ArgumentMatchers.eq("Trend agrees."),
 				org.mockito.ArgumentMatchers.contains("rsi14"), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
+		// the past-test group and the levels the agent worked out are kept with the verdict
+		verify(scans).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.contains("\"tested\":{\"group\":\"buy_strong\""), any(), any());
+		verify(scans).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), org.mockito.ArgumentMatchers.contains("\"levels\":{\"stop\":91.5"), any(), any());
 	}
 
 	@Test

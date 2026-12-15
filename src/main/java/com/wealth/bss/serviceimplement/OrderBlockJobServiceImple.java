@@ -240,7 +240,8 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 
-	// The AI agent checks the ten best-scored shares once a day: it picks indicators computed from the daily candles and gives a verdict with its rationale. A failure never touches the scan; two refusals in a row stop it for this round.
+	// The AI agent checks the ten best-scored shares once a day: it picks indicators computed from the daily candles and gives a verdict inside the limits a replay of past blocks sets, with its rationale.
+	// A failure never touches the scan; two refusals in a row stop it for this round.
 	void verifyTop(ZonedDateTime now) {
 		if (agent == null) {
 			return;
@@ -272,6 +273,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				ObjectNode detail = mapper.createObjectNode();
 				detail.set("indicators", answer.path("indicators"));
 				detail.set("risks", answer.path("risks"));
+				// What a replay of past blocks found for setups like this one, and where this setup stops holding: worked out by the agent's code, not by the model.
+				if (answer.path("tested").isObject()) {
+					detail.set("tested", answer.path("tested"));
+				}
+				if (answer.path("levels").isObject()) {
+					detail.set("levels", answer.path("levels"));
+				}
 				scanDao.saveVerdict(scan.getSymbol(), verdict, answer.path("confidence").asInt(0), answer.path("rationale").asText(""), detail.toString(), answer.path("model").asText(""), today);
 				saved++;
 				inARow = 0;

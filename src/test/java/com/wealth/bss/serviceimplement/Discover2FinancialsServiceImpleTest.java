@@ -112,7 +112,7 @@ class Discover2FinancialsServiceImpleTest {
 		NseFilingClient nse = mock(NseFilingClient.class);
 		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
 		Filing filing = new Filing("AAA", "AAA Ltd", "2026-09", LocalDate.of(2026, 9, 30), "https://nse.test/a.xml", "2026-11-01T00:00:00Z", "consolidated", "", "1", "", "");
-		when(nse.filings("AAA")).thenReturn(List.of(filing));
+		when(nse.filingsByPeriod("AAA")).thenReturn(List.of(List.of(filing)));
 		WealthResearchSourceEntity stored = new WealthResearchSourceEntity();
 		stored.setSourceType("financial_history");
 		stored.setEvidence("{\"latest_period_end\": \"2026-09-30\", \"periods\": []}");
@@ -125,11 +125,59 @@ class Discover2FinancialsServiceImpleTest {
 		verify(sourceDao, never()).saveShared(anyString(), any());
 	}
 
+	private static final String XBRL = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xbrli:xbrl xmlns:xbrli=\"http://www.xbrl.org/2003/instance\" xmlns:in-capmkt=\"http://www.sebi.gov.in/xbrl/in-capmkt\">"
+			+ "<xbrli:context id=\"OneD\"><xbrli:entity><xbrli:identifier scheme=\"x\">X</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate>"
+			+ "<xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period></xbrli:context>"
+			+ "<in-capmkt:RevenueFromOperations contextRef=\"OneD\" unitRef=\"INR\">1200000000</in-capmkt:RevenueFromOperations>"
+			+ "<in-capmkt:ProfitLossForPeriod contextRef=\"OneD\" unitRef=\"INR\">120000000</in-capmkt:ProfitLossForPeriod></xbrli:xbrl>";
+
+	private static Filing filing(String address, String basis) {
+		return new Filing("AAA", "AAA Ltd", "2026-09", LocalDate.of(2026, 9, 30), address, "2026-11-01T00:00:00Z", basis, "", "1", "", "");
+	}
+
+	// What LT showed on 2026-12-14: NSE lists a revision whose document answers 404, and the original of the same period is still there.
+	@Test
+	void aRevisionNseNoLongerHasGivesWayToTheNextFilingOfThatPeriodOnTheSameBasis() {
+		NseFilingClient nse = mock(NseFilingClient.class);
+		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
+		when(nse.filingsByPeriod("AAA")).thenReturn(List.of(List.of(filing("https://nse.test/revision.xml", "Consolidated"), filing("https://nse.test/original.xml", "Consolidated"),
+				filing("https://nse.test/standalone.xml", "Standalone"))));
+		when(sourceDao.findPackSources("AAA")).thenReturn(List.of());
+		when(nse.xbrl("https://nse.test/revision.xml")).thenThrow(new NseFilingClient.NotFound("NSE does not have that document (HTTP 404)"));
+		when(nse.xbrl("https://nse.test/original.xml")).thenReturn(XBRL);
+
+		assertEquals("history stored, 1 filings", new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("AAA", null));
+
+		verify(nse, never()).xbrl("https://nse.test/standalone.xml");
+		ArgumentCaptor<WealthResearchSourceEntity> row = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sourceDao).saveShared(anyString(), row.capture());
+		JsonNode evidence = Discover2JobServiceImple.parseObject(row.getValue().getEvidence());
+		assertEquals("Consolidated", evidence.path("basis").asText());
+		assertEquals(120.0, evidence.path("periods").get(0).path("revenue_cr").asDouble(), 0.001);
+		assertEquals("verified", row.getValue().getVerificationStatus());
+	}
+
+	@Test
+	void aPeriodFiledOnlyOnAnotherBasisIsLeftOutAndARealRefusalIsPassedOn() {
+		NseFilingClient nse = mock(NseFilingClient.class);
+		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
+		Filing older = new Filing("AAA", "AAA Ltd", "2026-06", LocalDate.of(2026, 6, 30), "https://nse.test/june-standalone.xml", "2026-08-01T00:00:00Z", "Standalone", "", "1", "", "");
+		when(nse.filingsByPeriod("AAA")).thenReturn(List.of(List.of(filing("https://nse.test/sept.xml", "Consolidated")), List.of(older)));
+		when(sourceDao.findPackSources("AAA")).thenReturn(List.of());
+		when(nse.xbrl("https://nse.test/sept.xml")).thenReturn(XBRL);
+
+		assertEquals("history stored, 1 filings", new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("AAA", null));
+		verify(nse, never()).xbrl("https://nse.test/june-standalone.xml");
+
+		when(nse.xbrl("https://nse.test/sept.xml")).thenThrow(new NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+		org.junit.jupiter.api.Assertions.assertThrows(NseFilingClient.Unavailable.class, () -> new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("AAA", null));
+	}
+
 	@Test
 	void aShareWithNoFilingsStoresNothing() {
 		NseFilingClient nse = mock(NseFilingClient.class);
 		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
-		when(nse.filings("ETF")).thenReturn(List.of());
+		when(nse.filingsByPeriod("ETF")).thenReturn(List.of());
 		assertEquals("no filings", new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("ETF", null));
 		ArgumentCaptor<WealthResearchSourceEntity> row = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
 		verify(sourceDao, never()).saveShared(anyString(), row.capture());

@@ -33,6 +33,7 @@ import com.wealth.bss.config.AiAgentClient;
 import com.wealth.bss.config.AiAgentClient.AgentFailure;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfDiscover2FinancialsService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.common.generic.KarthiException;
@@ -75,10 +76,18 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private final Set<String> waiting = ConcurrentHashMap.newKeySet();
 	// How many times this server has taken up each stalled run again.
 	private final Map<String, Integer> resumes = new ConcurrentHashMap<>();
+	// Reads a share's earlier filed results before its debate, so the agent can compare periods; null in tests that do not need it.
+	private IfDiscover2FinancialsService financials;
 
 	@Autowired
-	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent) {
+	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
+			IfDiscover2FinancialsService financials) {
 		this(requestContextService, advisorDao, connectionDao, cipher, agent, pool("stock-advisor", PARALLEL_DEBATES), pool("stock-discovery", PARALLEL_DEBATES), StockAdvisorServiceImple::sleep);
+		this.financials = financials;
+	}
+
+	void useFinancials(IfDiscover2FinancialsService financials) {
+		this.financials = financials;
 	}
 
 	StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
@@ -161,7 +170,10 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			return note(symbol, "The AI agent did not start a run.");
 		}
 		if (!TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
-			worker.execute(() -> drive(runId, base, key));
+			worker.execute(() -> {
+				ensureHistory(symbol);
+				drive(runId, base, key);
+			});
 		}
 		AdvisorRunDto dto = toRun(advisorDao.findRun(runId), symbol);
 		dto.setRunning(driving.contains(runId));
@@ -255,7 +267,10 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 				return null;
 			}
 			if (!TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
-				discoveryWorker.execute(() -> drive(runId, base, key));
+				discoveryWorker.execute(() -> {
+					ensureHistory(symbol);
+					drive(runId, base, key);
+				});
 			}
 			return runId;
 		} catch (AgentFailure failure) {
@@ -432,12 +447,26 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 			JsonNode started = start(base, key, userId, symbol, latest);
 			String runId = started.path("runId").asText("");
 			if (UUID.matcher(runId).matches() && !TERMINAL.contains(started.path("status").asText("")) && driving.add(runId)) {
+				ensureHistory(symbol);
 				drive(runId, base, key);
 			}
 		} catch (AgentFailure failure) {
 			LOGGER.warn("A queued Stock Advisor run could not start: " + failure.getCode());
 		} finally {
 			waiting.remove(symbol);
+		}
+	}
+
+	// Before the first step of a debate: the share's earlier filed results are read from NSE once per new filing (nothing is asked again while the stored history is up to date), so the agent
+	// has last year's and last quarter's figures to compare with. A failure here never stops the debate: the agent then says that no comparison is possible.
+	private void ensureHistory(String symbol) {
+		if (financials == null) {
+			return;
+		}
+		try {
+			LOGGER.info("Filed results history before a debate | symbol=" + symbol + " result=" + financials.collect(symbol, null));
+		} catch (RuntimeException e) {
+			LOGGER.warn("The filed results history could not be read before a debate | symbol=" + symbol + " (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 

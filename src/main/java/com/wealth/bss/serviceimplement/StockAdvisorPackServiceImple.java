@@ -163,7 +163,7 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		}
 		long hours = switch (type) {
 		case "market_price", "technical_indicator" -> 36;
-		case "financial_statement", "segment_results", "exchange_filing", "company_filing" -> 24 * 400;
+		case "financial_statement", "segment_results", "financial_history", "exchange_filing", "company_filing" -> 24 * 400;
 		case "news" -> 24 * 14;
 		case "corporate_announcement" -> 24 * 120;
 		case "shareholding_pattern" -> 24 * 150;

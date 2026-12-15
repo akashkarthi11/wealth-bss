@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -35,6 +36,7 @@ class NseFilingClientTest {
 	private volatile String indexAnswer = "{\"data\":[]}";
 	private volatile int indexCode = 200;
 	private volatile String xbrlAnswer = "<xbrl/>";
+	private volatile int xbrlCode = 200;
 	private final AtomicReference<String> annQuery = new AtomicReference<>();
 	private volatile String annAnswer = "[]";
 	private IfApiUsageService usage;
@@ -55,7 +57,7 @@ class NseFilingClientTest {
 			agent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
 			reply(exchange, indexCode, indexAnswer);
 		});
-		server.createContext("/xbrl", exchange -> reply(exchange, 200, xbrlAnswer));
+		server.createContext("/xbrl", exchange -> reply(exchange, xbrlCode, xbrlAnswer));
 		server.createContext("/old/api/corporate-announcements", exchange -> {
 			exchange.getResponseHeaders().add("Location", base + "/new/api/corporate-announcements?" + exchange.getRequestURI().getRawQuery());
 			exchange.sendResponseHeaders(301, -1);
@@ -296,6 +298,28 @@ class NseFilingClientTest {
 		assertEquals("SYMBOL, SERIES\nHAL, EQ\n", client.csv(base + "/xbrl/prices.csv"));
 		assertEquals("The file address is not an NSE https address", assertThrows(IllegalStateException.class, () -> client.csv("https://evil.example.com/x.csv")).getMessage());
 		assertEquals("The file address is not valid", assertThrows(IllegalStateException.class, () -> client.csv("a b c")).getMessage());
+	}
+
+	@Test
+	void everyFilingOfAPeriodIsKeptBestFirstAndAMissingDocumentIsToldApartFromARefusal() {
+		indexAnswer = "{\"data\":[" + row("HAL", "31-MAR-2026", "Non-Consolidated", "05-May-2026 10:00:00", null, base + "/xbrl/march-standalone.xml") + ","
+				+ row("HAL", "31-MAR-2026", "Consolidated", "05-May-2026 09:00:00", null, base + "/xbrl/march-original.xml") + ","
+				+ row("HAL", "31-MAR-2026", "Consolidated", "05-May-2026 09:00:00", "03-Jul-2026 07:36:21", base + "/xbrl/march-revision.xml") + ","
+				+ row("HAL", "30-SEP-2026", "Consolidated", "12-Nov-2026 15:38:17", null, base + "/xbrl/sept.xml") + "]}";
+
+		List<List<NseFilingClient.Filing>> periods = client.filingsByPeriod("HAL");
+
+		assertEquals(2, periods.size());
+		assertEquals(List.of(base + "/xbrl/sept.xml"), periods.get(0).stream().map(NseFilingClient.Filing::xbrlUrl).toList());
+		assertEquals(List.of(base + "/xbrl/march-revision.xml", base + "/xbrl/march-original.xml", base + "/xbrl/march-standalone.xml"), periods.get(1).stream().map(NseFilingClient.Filing::xbrlUrl).toList());
+		assertEquals(List.of(base + "/xbrl/sept.xml", base + "/xbrl/march-revision.xml"), client.filings("HAL").stream().map(NseFilingClient.Filing::xbrlUrl).toList());
+
+		xbrlCode = 404;
+		NseFilingClient.NotFound gone = assertThrows(NseFilingClient.NotFound.class, () -> client.xbrl(base + "/xbrl/march-revision.xml"));
+		assertEquals("NSE does not have that document (HTTP 404)", gone.getMessage());
+		xbrlCode = 503;
+		NseFilingClient.Unavailable refused = assertThrows(NseFilingClient.Unavailable.class, () -> client.xbrl(base + "/xbrl/march-revision.xml"));
+		assertFalse(refused instanceof NseFilingClient.NotFound, "a refusal is not a missing document");
 	}
 
 	@Test

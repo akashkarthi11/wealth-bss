@@ -31,7 +31,8 @@ import com.wealth.common.logger.KarthiLogger;
 // AI Discover 2: the stored evidence only held a share's newest statement, so growth, margins, return on equity and valuation were "not available". This reads up to 12 recent filings NSE lists for the share
 // (each an XBRL document with that period's filed figures) and works the figures out from them: growth against the same quarter a year before, the last four quarters against the four before, a 2-year
 // compound rate, margin, return on equity, cash flow against profit, P/E and P/B. Nothing is estimated: a figure that the filings do not allow is simply absent, and what cannot be worked out at all is
-// listed under not_computable. Stored as one shared evidence row per share (type financial_history), updated in place when a newer filing appears.
+// listed under not_computable. Stored as one shared evidence row per share (type financial_history), updated in place when a newer filing appears. Every period is read on the basis of the
+// newest one (consolidated or standalone), so two periods are never compared across bases; a filing whose document NSE no longer has gives way to the next filing of that period.
 @Service
 public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsService {
 
@@ -65,33 +66,29 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 
 	@Override
 	public String collect(String symbol, BigDecimal close) {
-		List<Filing> filings = nse.filings(symbol);
+		List<List<Filing>> filings = nse.filingsByPeriod(symbol);
 		if (filings.isEmpty()) {
 			return "no filings";
 		}
-		String newest = filings.get(0).periodEnd().toString();
+		String newest = filings.get(0).get(0).periodEnd().toString();
+		String basis = filings.get(0).get(0).consolidated();
 		for (WealthResearchSourceEntity row : sourceDao.findPackSources(symbol)) {
 			if (TYPE.equals(row.getSourceType()) && newest.equals(Discover2JobServiceImple.parseObject(row.getEvidence()).path("latest_period_end").asText(""))) {
 				return "history up to date";
 			}
 		}
 		List<Period> periods = new ArrayList<>();
-		for (Filing filing : filings.subList(0, Math.min(MAX_FILINGS, filings.size()))) {
-			try {
-				Statement statement = NseXbrlParser.parse(nse.xbrl(filing.xbrlUrl()));
-				Period period = period(statement);
-				if (period != null) {
-					periods.add(period);
-				}
-			} catch (IllegalArgumentException e) {
-				LOGGER.warn("A filing of one share could not be read for the history: " + e.getMessage());
+		for (List<Filing> choices : filings.subList(0, Math.min(MAX_FILINGS, filings.size()))) {
+			Period period = read(choices, basis);
+			if (period != null) {
+				periods.add(period);
 			}
-			pause();
 		}
 		if (periods.isEmpty()) {
 			return "no readable filings";
 		}
 		ObjectNode evidence = evidence(periods, close, newest);
+		evidence.put("basis", basis == null ? "" : basis);
 		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
 		row.setTicker(symbol);
 		row.setSourceType(TYPE);
@@ -104,6 +101,28 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 		row.setVerificationStatus(WealthServiceConstants.SOURCE_VERIFIED);
 		sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, row);
 		return "history stored, " + periods.size() + " filings";
+	}
+
+	// One period from the first of its filings on the wanted basis that NSE still has and that can be read; null when none is. Another refusal than "not found" is passed on: NSE is then not answering at all.
+	private Period read(List<Filing> choices, String basis) {
+		for (Filing filing : choices) {
+			if (!String.valueOf(basis).equalsIgnoreCase(String.valueOf(filing.consolidated()))) {
+				continue;
+			}
+			try {
+				Period period = period(NseXbrlParser.parse(nse.xbrl(filing.xbrlUrl())));
+				pause();
+				if (period != null) {
+					return period;
+				}
+			} catch (NseFilingClient.NotFound e) {
+				pause();
+			} catch (IllegalArgumentException e) {
+				LOGGER.warn("A filing of one share could not be read for the history: " + e.getMessage());
+				pause();
+			}
+		}
+		return null;
 	}
 
 	private void pause() {
