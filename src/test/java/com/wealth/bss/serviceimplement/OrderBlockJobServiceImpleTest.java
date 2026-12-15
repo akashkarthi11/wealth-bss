@@ -453,4 +453,73 @@ class OrderBlockJobServiceImpleTest {
 				org.mockito.ArgumentMatchers.eq("{\"indicators\":[],\"risks\":[]}"), org.mockito.ArgumentMatchers.eq("m"), org.mockito.ArgumentMatchers.eq("2026-12-10"));
 		assertNull(job.fundamentals("AAA"), "no evidence reader: no fundamentals");
 	}
+
+	// days 1 to 20 of December 2026; the close of day d is 100 + d - 5, so the 5th closes at 100 and the 15th at 110
+	private static List<com.wealth.bss.config.AngelOneClient.Bar> december() {
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = new ArrayList<>();
+		for (int d = 1; d <= 20; d++) {
+			double close = 100 + d - 5;
+			bars.add(dayBar(String.format("2026-12-%02d", d), close, close + 1, close - 1, close, 1000));
+		}
+		return bars;
+	}
+
+	private static IfWealthOrderBlockDao.OpenCheck open(String symbol, String day, String bias) {
+		return new IfWealthOrderBlockDao.OpenCheck("id-" + symbol, symbol, day, bias, new BigDecimal("100.00"), 10);
+	}
+
+	@Test
+	void aVerdictIsKeptForTheOutcomeRecord() throws Exception {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		WealthOrderBlockScanEntity scan = scanOf("AAA", 90, null);
+		scan.setLastPrice(new BigDecimal("412.50"));
+		WealthOrderBlockScanEntity noPrice = scanOf("BBB", 80, null);
+		when(scans.findAll()).thenReturn(List.of(scan, noPrice));
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+				"{\"verdict\":\"caution\",\"confidence\":55,\"rationale\":\"Held.\",\"model\":\"m\",\"indicators\":[],\"risks\":[],\"tested\":{\"group\":\"buy_plain\",\"text\":\"t\"},"
+						+ "\"fundamentals\":{\"available\":true,\"business\":\"weak\",\"fit\":\"against\"}}"));
+		OrderBlockJobServiceImple job = verifier(scans, agent, "AAA", "BBB");
+
+		job.verifyTop(java.time.ZonedDateTime.now(Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"))));
+
+		verify(scans).recordCheck("AAA", "2026-12-10", "bullish", "caution", 55, "buy_plain", "weak", "against", new BigDecimal("412.50"), new BigDecimal("150.00"), new BigDecimal("153.00"));
+		verify(scans, never()).recordCheck(org.mockito.ArgumentMatchers.eq("BBB"), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(), any(), any());
+		verify(scans, org.mockito.Mockito.times(2)).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any());
+	}
+
+	@Test
+	void aFailureToKeepTheRecordNeverStopsTheCheck() throws Exception {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		WealthOrderBlockScanEntity scan = scanOf("AAA", 90, null);
+		scan.setLastPrice(new BigDecimal("412.50"));
+		when(scans.findAll()).thenReturn(List.of(scan, scanOf("BBB", 80, null)));
+		org.mockito.Mockito.doThrow(new IllegalStateException("table missing")).when(scans).recordCheck(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any(), any(), any());
+		com.wealth.bss.config.AiAgentClient agent = mock(com.wealth.bss.config.AiAgentClient.class);
+		when(agent.verifyOrderBlock(any(), any(), any())).thenReturn(new com.fasterxml.jackson.databind.ObjectMapper().readTree("{\"verdict\":\"confirm\",\"confidence\":70,\"rationale\":\"Ok.\",\"model\":\"m\"}"));
+		OrderBlockJobServiceImple job = verifier(scans, agent, "AAA", "BBB");
+
+		job.verifyTop(java.time.ZonedDateTime.now(Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"))));
+
+		verify(scans, org.mockito.Mockito.times(2)).saveVerdict(any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any(), any());
+	}
+
+	@Test
+	void theResultIsFilledInTenTradingDaysLaterInTheDirectionOfTheSetup() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findOpenChecks()).thenReturn(List.of(open("UP", "2026-12-05", "bullish"), open("DOWN", "2026-12-05", "bearish"), open("TOOSOON", "2026-12-15", "bullish"), open("NOCANDLES", "2026-12-05", "bullish")));
+		OrderBlockJobServiceImple job = verifier(scans, mock(com.wealth.bss.config.AiAgentClient.class));
+		for (String symbol : List.of("UP", "DOWN", "TOOSOON")) {
+			job.daily.put(symbol, new OrderBlockJobServiceImple.DailyKept(java.time.LocalDate.of(2026, 12, 20), december(), null));
+		}
+
+		job.resolveChecks();
+
+		// bought at 100 on the 5th: the 15th closes at 110, the best close on the way is 110 (+10), the worst 101 (+1)
+		verify(scans).resolveCheck("id-UP", "2026-12-15", new BigDecimal("110.00"), new BigDecimal("10.00"), new BigDecimal("10.00"), new BigDecimal("1.00"), true);
+		// the same prices for a sell-side block are a loss
+		verify(scans).resolveCheck("id-DOWN", "2026-12-15", new BigDecimal("110.00"), new BigDecimal("-10.00"), new BigDecimal("-1.00"), new BigDecimal("-10.00"), false);
+		// the 15th has only 5 candles after it, and a share with no kept candles waits for a later scan
+		verify(scans, org.mockito.Mockito.times(2)).resolveCheck(any(), any(), any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+	}
 }

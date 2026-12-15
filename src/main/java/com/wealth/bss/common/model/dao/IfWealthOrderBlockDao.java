@@ -1,5 +1,6 @@
 package com.wealth.bss.common.model.dao;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
@@ -17,4 +18,16 @@ public interface IfWealthOrderBlockDao {
 
 	// How many shares have a scan.
 	long count();
+
+	// One check of a share kept for the outcome record (one per share per day): what the AI said and the price at that moment. business and fit are the fundamentals reading, null when there was none.
+	void recordCheck(String symbol, String day, String bias, String verdict, int confidence, String group, String business, String fit, BigDecimal basePrice, BigDecimal zoneLow, BigDecimal zoneHigh);
+
+	// The checks whose result is not known yet, oldest first.
+	List<OpenCheck> findOpenChecks();
+
+	// Fills the result of one check (direction-adjusted percentages); a check already resolved is left as it is.
+	void resolveCheck(String id, String day, BigDecimal endPrice, BigDecimal returnPct, BigDecimal bestPct, BigDecimal worstPct, boolean worked);
+
+	record OpenCheck(String id, String symbol, String checkedOn, String bias, BigDecimal basePrice, int horizonDays) {
+	}
 }

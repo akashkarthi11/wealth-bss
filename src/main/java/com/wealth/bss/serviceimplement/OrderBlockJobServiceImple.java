@@ -247,8 +247,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
 		try {
 			verifyTop(now);
+			} catch (RuntimeException e) {
+				LOGGER.warn("Order block verification stopped (" + e.getClass().getSimpleName() + ")");
+		}
+		try {
+			resolveChecks();
 		} catch (RuntimeException e) {
-			LOGGER.warn("Order block verification stopped (" + e.getClass().getSimpleName() + ")");
+			LOGGER.warn("Order block outcomes could not be filled in (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 
@@ -305,6 +310,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 					detail.set("fundamentals", answer.path("fundamentals"));
 				}
 				scanDao.saveVerdict(scan.getSymbol(), verdict, answer.path("confidence").asInt(0), answer.path("rationale").asText(""), detail.toString(), answer.path("model").asText(""), today);
+				recordCheck(scan, answer, verdict, today);
 				saved++;
 				inARow = 0;
 			} catch (AiAgentClient.AgentFailure e) {
@@ -313,6 +319,62 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block verification done | verified=" + saved);
+	}
+
+	// Keeps what was said and the price at that moment, so the result can be filled in 10 trading days later. Never stops a check.
+	private void recordCheck(WealthOrderBlockScanEntity scan, JsonNode answer, String verdict, String today) {
+		String bias = scan.getBiasDay();
+		if (scan.getLastPrice() == null || !("bullish".equals(bias) || "bearish".equals(bias))) {
+			return;
+		}
+		try {
+			JsonNode fundamentals = answer.path("fundamentals");
+			String business = fundamentals.path("available").asBoolean(false) ? fundamentals.path("business").asText(null) : null;
+			String fit = fundamentals.path("available").asBoolean(false) ? fundamentals.path("fit").asText(null) : null;
+			scanDao.recordCheck(scan.getSymbol(), today, bias, verdict, answer.path("confidence").asInt(0), answer.path("tested").path("group").asText(null), business, fit, scan.getLastPrice(),
+					scan.getZoneLow(), scan.getZoneHigh());
+		} catch (RuntimeException e) {
+			LOGGER.warn("The order block check could not be kept for the outcome record | symbol=" + scan.getSymbol() + " (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// Fills in the result of every open check that is HORIZON trading days old, from the daily candles kept for the share: the close that many candles after the check day, and the best and worst
+	// close on the way, all in the direction of the setup. A share with no kept candles, or too few after the check, waits for a later scan.
+	void resolveChecks() {
+		for (IfWealthOrderBlockDao.OpenCheck open : scanDao.findOpenChecks()) {
+			DailyKept kept = daily.get(open.symbol());
+			if (kept == null || open.basePrice() == null || open.basePrice().signum() <= 0) {
+				continue;
+			}
+			List<Bar> bars = kept.bars();
+			int start = -1;
+			for (int i = 0; i < bars.size(); i++) {
+				if (bars.get(i).time().substring(0, 10).compareTo(open.checkedOn()) <= 0) {
+					start = i;
+				} else {
+					break;
+				}
+			}
+			if (start < 0 || start + open.horizonDays() >= bars.size()) {
+				continue;
+			}
+			double sign = "bearish".equals(open.bias()) ? -1 : 1;
+			double base = open.basePrice().doubleValue();
+			double best = -1e9;
+			double worst = 1e9;
+			double last = 0;
+			for (int i = start + 1; i <= start + open.horizonDays(); i++) {
+				last = sign * (bars.get(i).close().doubleValue() - base) / base * 100;
+				best = Math.max(best, last);
+				worst = Math.min(worst, last);
+			}
+			Bar end = bars.get(start + open.horizonDays());
+			scanDao.resolveCheck(open.id(), end.time().substring(0, 10), end.close().setScale(2, RoundingMode.HALF_UP), pct(last), pct(best), pct(worst), last > 0);
+		}
+	}
+
+	private static BigDecimal pct(double value) {
+		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
 	}
 
 	// The share's filed results are read from NSE once per new filing, so the agent has the quarters to compare. false when NSE is not answering: the rest of the round then uses what is stored.

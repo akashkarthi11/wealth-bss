@@ -1,5 +1,6 @@
 package com.wealth.bss.daoimplement;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
@@ -37,6 +38,24 @@ public class WealthOrderBlockDaoImple extends WealthBaseDaoImple implements IfWe
 	@Transactional
 	public void saveVerdict(String symbol, String verdict, int confidence, String rationale, String detail, String model, String day) {
 		jdbcTemplate.update(OrderBlockQueryConstants.UPDATE_VERDICT, verdict, confidence, rationale, detail, model, day, symbol);
+	}
+
+	@Override
+	@Transactional
+	public void recordCheck(String symbol, String day, String bias, String verdict, int confidence, String group, String business, String fit, BigDecimal basePrice, BigDecimal zoneLow, BigDecimal zoneHigh) {
+		jdbcTemplate.update(OrderBlockQueryConstants.UPSERT_OUTCOME, symbol, day, bias, verdict, confidence, group, business, fit, basePrice, zoneLow, zoneHigh);
+	}
+
+	@Override
+	public List<OpenCheck> findOpenChecks() {
+		return jdbcTemplate.query(OrderBlockQueryConstants.FIND_OPEN_OUTCOMES,
+				(rs, row) -> new OpenCheck(rs.getString("ID"), rs.getString("SYMBOL"), rs.getString("CHECKED_ON"), rs.getString("BIAS"), rs.getBigDecimal("BASE_PRICE"), rs.getInt("HORIZON_DAYS")));
+	}
+
+	@Override
+	@Transactional
+	public void resolveCheck(String id, String day, BigDecimal endPrice, BigDecimal returnPct, BigDecimal bestPct, BigDecimal worstPct, boolean worked) {
+		jdbcTemplate.update(OrderBlockQueryConstants.RESOLVE_OUTCOME, day, endPrice, returnPct, bestPct, worstPct, worked, id);
 	}
 
 	@Override
