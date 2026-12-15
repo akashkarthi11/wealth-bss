@@ -155,6 +155,7 @@ class Discover2FinancialsServiceImpleTest {
 		assertEquals("Consolidated", evidence.path("basis").asText());
 		assertEquals(120.0, evidence.path("periods").get(0).path("revenue_cr").asDouble(), 0.001);
 		assertEquals("verified", row.getValue().getVerificationStatus());
+		assertEquals("https://www.nseindia.com/companies-listing/corporate-integrated-filing?symbol=AAA#results-history", row.getValue().getUrl(), "the table refuses anything but a web address");
 	}
 
 	@Test

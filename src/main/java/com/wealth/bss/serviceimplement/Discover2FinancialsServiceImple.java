@@ -3,6 +3,8 @@ package com.wealth.bss.serviceimplement;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -39,7 +41,9 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 	private static final KarthiLogger LOGGER = new KarthiLogger(Discover2FinancialsServiceImple.class);
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 	static final String TYPE = "financial_history";
-	private static final String URL_PREFIX = "wealth:financial-history:";
+	// The table takes web addresses only (its url check): NSE's own filings page of the share, marked as the computed history.
+	private static final String URL_PREFIX = "https://www.nseindia.com/companies-listing/corporate-integrated-filing?symbol=";
+	private static final String URL_MARK = "#results-history";
 	private static final int MAX_FILINGS = 12;
 	private static final long PAUSE_MILLIS = 1500L;
 	private static final BigDecimal CRORE = BigDecimal.valueOf(10_000_000L);
@@ -93,7 +97,7 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 		row.setTicker(symbol);
 		row.setSourceType(TYPE);
 		row.setTitle("Filed results history (computed by Wealth from NSE filings) - " + symbol);
-		row.setUrl(URL_PREFIX + symbol);
+		row.setUrl(URL_PREFIX + URLEncoder.encode(symbol, StandardCharsets.UTF_8) + URL_MARK);
 		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
 		row.setPublishedAt(Timestamp.from(Instant.now()));
 		row.setExcerpt(periods.size() + " filed periods up to " + newest + "; growth, margin, return on equity and valuation figures worked out from them.");
