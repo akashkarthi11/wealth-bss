@@ -298,6 +298,25 @@ class OrderBlockJobServiceImpleTest {
 	}
 
 	@Test
+	void theTopSharesCandlesAreReadFirstAndARefusalIsRetriedAfterAPause() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null), scanOf("BBB", 80, "2026-12-10")));
+		com.wealth.bss.config.AngelOneClient angel = mock(com.wealth.bss.config.AngelOneClient.class);
+		when(angel.shareToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq("AAA"))).thenReturn("111");
+		when(angel.bars(any(), any(), any(), any(), org.mockito.ArgumentMatchers.eq("111"), any(), any(), any())).thenThrow(new IllegalStateException("slow down")).thenReturn(manyBars(300));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, angel, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.cooldownMillis = 0;
+
+		job.loadTopCandles("https://angel.example.test", null, "jwt", java.time.ZonedDateTime.now(clock));
+
+		assertNotNull(job.daily.get("AAA"));
+		assertNull(job.daily.get("BBB"));
+		verify(angel, org.mockito.Mockito.times(2)).bars(any(), any(), any(), any(), any(), any(), any(), any());
+	}
+
+	@Test
 	void twoRefusalsInARowStopTheRoundAndNothingIsSaved() {
 		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
 		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);

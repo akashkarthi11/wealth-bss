@@ -74,6 +74,9 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private static final int INTRADAY_DAYS = 10;
 	// After this many shares in a row that Angel One refuses, the scan stops: a throttled Angel One stays shut for a while and more calls only prolong it.
 	private static final int STOP_AFTER_FAILURES = 3;
+	// A throttled Angel One opens again after a short wait: each time STOP_AFTER_FAILURES refusals come in a row the scan waits COOLDOWN_MILLIS and goes on, at most MAX_PAUSES times in a round.
+	private static final int MAX_PAUSES = 6;
+	private static final long COOLDOWN_MILLIS = 60_000;
 	// The AI agent verifies the best VERIFY_TOP shares once a day from the last VERIFY_BARS daily candles (at least VERIFY_MIN_BARS), and stops after VERIFY_STOP_AFTER refusals in a row.
 	private static final int VERIFY_TOP = 10;
 	private static final int VERIFY_BARS = 260;
@@ -111,6 +114,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
 	// The Nifty 50 daily closes (asked once a day), sent with every check so the agent can measure a share's 60-day strength against the market.
 	volatile IndexKept index;
+	long cooldownMillis = COOLDOWN_MILLIS;
 
 	record IndexKept(LocalDate day, List<BigDecimal> closes) {
 	}
@@ -221,6 +225,12 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		int failed = 0;
 		int skipped = 0;
 		int inARow = 0;
+		int pauses = 0;
+		try {
+			loadTopCandles(baseUrl, login, token, now);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block candles of the top shares could not be read first (" + e.getClass().getSimpleName() + ")");
+		}
 		for (WealthDiscoveryStockEntity stock : universe) {
 			try {
 				String symbolToken = tokenOf(baseUrl, login, token, stock.getSymbol());
@@ -247,8 +257,14 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				failed++;
 				inARow++;
 				if (inARow >= STOP_AFTER_FAILURES) {
-					LOGGER.warn("Order block scan stopped after " + inARow + " refusals in a row: " + e.getMessage());
-					break;
+					if (pauses >= MAX_PAUSES) {
+						LOGGER.warn("Order block scan stopped after " + inARow + " refusals in a row and " + pauses + " pauses: " + e.getMessage());
+						break;
+					}
+					pauses++;
+					LOGGER.warn("Order block scan pauses " + cooldownMillis / 1000 + " s after " + inARow + " refusals in a row (" + pauses + "/" + MAX_PAUSES + "): " + e.getMessage());
+					cooldown();
+					inARow = 0;
 				}
 			}
 		}
@@ -332,6 +348,46 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block verification done | verified=" + saved);
+	}
+
+	void cooldown() {
+		try {
+			Thread.sleep(cooldownMillis);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	// Before the long walk through the list, the daily candles of the best-scored shares still to be checked today are read first, so a throttled round still lets the check run. One pause and one retry per share.
+	void loadTopCandles(String baseUrl, Credentials login, String token, ZonedDateTime now) {
+		String today = now.toLocalDate().toString();
+		int position = 0;
+		int inARow = 0;
+		for (WealthOrderBlockScanEntity scan : scanDao.findAll()) {
+			if (position++ >= VERIFY_TOP || inARow >= VERIFY_STOP_AFTER) {
+				break;
+			}
+			DailyKept kept = daily.get(scan.getSymbol());
+			if (today.equals(scan.getAiVerifiedOn()) || (kept != null && kept.day().equals(now.toLocalDate()))) {
+				continue;
+			}
+			boolean loaded = false;
+			for (int attempt = 0; attempt < 2 && !loaded; attempt++) {
+				try {
+					String symbolToken = tokenOf(baseUrl, login, token, scan.getSymbol());
+					if (symbolToken != null) {
+						dailyKept(baseUrl, login, token, scan.getSymbol(), symbolToken, now);
+					}
+					loaded = true;
+				} catch (IllegalStateException e) {
+					if (attempt == 0) {
+						LOGGER.warn("Order block candles of a top share refused, pausing | symbol=" + scan.getSymbol() + ": " + e.getMessage());
+						cooldown();
+					}
+				}
+			}
+			inARow = loaded ? 0 : inARow + 1;
+		}
 	}
 
 	// Keeps what was said and the price at that moment, so the result can be filled in 10 trading days later. Never stops a check.
