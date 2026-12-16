@@ -639,7 +639,7 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		String methodName = "gmailJobsUpdate";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_ENVIRONMENT);
-		GmailJobSettings.Values values = request == null ? null : new GmailJobSettings.Values(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes());
+		GmailJobSettings.Values values = request == null ? null : GmailJobSettings.of(request.isEnabled(), request.getDefaultMinutes(), request.getMinutes(), request.getStatementDefaultMinutes(), request.getStatementMinutes());
 		if (!GmailJobSettings.valid(values)) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -663,6 +663,8 @@ public class EnvironmentServiceImple implements IfEnvironmentService {
 		dto.setEnabled(now.enabled());
 		dto.setDefaultMinutes(now.defaultMinutes());
 		dto.setMinutes(now.minutes());
+		dto.setStatementDefaultMinutes(now.statementDefaultMinutes());
+		dto.setStatementMinutes(now.statementMinutes());
 		dto.setCustomised(gmailJobs.isCustomised());
 		return dto;
 	}

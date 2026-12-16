@@ -4,8 +4,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -48,6 +49,9 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 	private static final String KEY_KIND = "kind";
 	private static final String KEY_ALERTS = "alerts";
 	private static final String KEY_STATEMENTS = "statements";
+	// When each part was last started, kept in the saved result (milliseconds), so the timed read can tell which part is due.
+	private static final String KEY_ALERTS_AT = "alertsAt";
+	private static final String KEY_STATEMENTS_AT = "statementsAt";
 	private static final String NOTE_STOPPED = "The read stopped before it finished. Read again.";
 	private static final String NOTE_BROKEN = "The read could not finish. Read again.";
 
@@ -174,14 +178,17 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 			return 0;
 		}
 		long now = clock.millis();
-		List<String> due = new ArrayList<>();
+		Map<String, String> due = new LinkedHashMap<>();
 		for (IfGmailService.AutoFetch auto : gmail.autoFetchUsers()) {
 			WealthUserSyncEntity row = userDao.findSync(auto.userId(), WealthServiceConstants.GMAIL_USER, WealthServiceConstants.SYNC_STALE_SECONDS);
 			boolean running = row != null && row.getSyncStage() != null && isActive(row.getSyncStage()) && !row.isStale();
-			boolean elapsed = row == null || row.getSyncStartedAt() == null
-					|| now - row.getSyncStartedAt().getTime() >= auto.intervalMinutes() * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS;
-			if (!running && elapsed) {
-				due.add(auto.userId());
+			if (running) {
+				continue;
+			}
+			boolean alertsDue = elapsed(row, KEY_ALERTS_AT, auto.intervalMinutes(), now);
+			boolean statementsDue = elapsed(row, KEY_STATEMENTS_AT, auto.statementIntervalMinutes(), now);
+			if (alertsDue || statementsDue) {
+				due.put(auto.userId(), alertsDue && statementsDue ? WealthServiceConstants.SYNC_KIND_ALL : alertsDue ? WealthServiceConstants.SYNC_KIND_ALERTS : WealthServiceConstants.SYNC_KIND_STATEMENTS);
 			}
 		}
 		if (due.isEmpty()) {
@@ -190,14 +197,40 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 		LOGGER.info(WealthServiceConstants.ENTERING + "startDue | due=" + due.size());
 		int[] started = { 0 };
 		usage.runJob(WealthServiceConstants.USAGE_JOB_GMAIL_FETCH, () -> {
-			for (String userId : due) {
-				if (begin(userId, WealthServiceConstants.SYNC_KIND_ALL)) {
+			for (Map.Entry<String, String> one : due.entrySet()) {
+				if (begin(one.getKey(), one.getValue())) {
 					started[0]++;
 				}
 			}
 			return true;
 		});
 		return started[0];
+	}
+
+	// A part is due when its own interval has passed since it last started. A read saved before the times were kept falls back to when the last read began; a part with no time while the other has one is due.
+	private boolean elapsed(WealthUserSyncEntity row, String key, int intervalMinutes, long now) {
+		long last = lastStartedAt(row, key);
+		return last < 0 || now - last >= intervalMinutes * 60_000L - WealthServiceConstants.BROKER_DUE_TOLERANCE_MILLIS;
+	}
+
+	// Milliseconds the part last started; -1 when there is no read yet.
+	private long lastStartedAt(WealthUserSyncEntity row, String key) {
+		if (row == null || row.getSyncStartedAt() == null) {
+			return -1;
+		}
+		try {
+			if (row.getSyncResult() != null && MAPPER.readTree(row.getSyncResult()) instanceof ObjectNode saved) {
+				if (saved.hasNonNull(key)) {
+					return saved.get(key).asLong(-1);
+				}
+				if (saved.hasNonNull(KEY_ALERTS_AT) || saved.hasNonNull(KEY_STATEMENTS_AT)) {
+					return -1;
+				}
+			}
+		} catch (Exception e) {
+			LOGGER.warn("The saved Gmail read times could not be read (" + e.getClass().getSimpleName() + ")");
+		}
+		return row.getSyncStartedAt().getTime();
 	}
 
 	@Override
@@ -250,6 +283,7 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 		try {
 			if (!WealthServiceConstants.SYNC_KIND_STATEMENTS.equals(kind)) {
 				userDao.setSyncStage(userId, provider, WealthServiceConstants.SYNC_READING_ALERTS);
+				result.put(KEY_ALERTS_AT, clock.millis());
 				result.remove(KEY_ALERTS);
 				try {
 					GmailFetchResultDto alerts = withRetries(gmail::fetch, KEY_ALERTS);
@@ -260,6 +294,7 @@ public class GmailSyncServiceImple implements IfGmailSyncService {
 			}
 			if (!WealthServiceConstants.SYNC_KIND_ALERTS.equals(kind)) {
 				userDao.setSyncStage(userId, provider, WealthServiceConstants.SYNC_READING_STATEMENTS);
+				result.put(KEY_STATEMENTS_AT, clock.millis());
 				result.remove(KEY_STATEMENTS);
 				try {
 					GmailStatementResultDto statements = withRetries(gmail::statements, KEY_STATEMENTS);

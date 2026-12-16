@@ -718,6 +718,34 @@ class GmailServiceImpleTest {
 	}
 
 	@Test
+	void theStatementsHaveTheirOwnIntervalThatFollowsTheAlertsUntilTheUserPicksOne() {
+		connected();
+		service.autoSave(auto(true, 30));
+		assertEquals(30, service.autoFetchUsers().get(0).statementIntervalMinutes(), "follows the alerts interval");
+		com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto request = new com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto();
+		request.setStatementIntervalMinutes(60);
+		assertEquals(60, service.autoSave(request).getStatementIntervalMinutes());
+		assertEquals(30, service.status().getIntervalMinutes(), "the alerts interval is untouched");
+		assertEquals(60, service.autoFetchUsers().get(0).statementIntervalMinutes());
+		assertEquals(List.of(5, 15, 30, 60), service.status().getStatementIntervalOptions());
+	}
+
+	@Test
+	void theAdminsStatementIntervalsAreSeparateFromTheAlertOnes() {
+		connected();
+		jobs.set(new com.wealth.bss.config.GmailJobSettings.Values(true, 5, List.of(5, 15), 60, List.of(30, 60)));
+		assertEquals(List.of(5, 15), service.status().getIntervalOptions());
+		assertEquals(List.of(30, 60), service.status().getStatementIntervalOptions());
+		com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto request = new com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto();
+		request.setStatementIntervalMinutes(5);
+		assertEquals(BaseError.GMAIL_REQUEST_INVALID, codeOf(() -> service.autoSave(request)), "5 is allowed for alerts, not for statements");
+		service.autoSave(auto(true, 15));
+		assertEquals(60, service.autoFetchUsers().get(0).statementIntervalMinutes(), "15 is not a statement interval: the statements default");
+		assertTrue(com.wealth.bss.config.GmailJobSettings.valid(jobs.current()));
+		assertFalse(com.wealth.bss.config.GmailJobSettings.valid(new com.wealth.bss.config.GmailJobSettings.Values(true, 5, List.of(5), 60, List.of(30))), "the statements default must be one of their intervals");
+	}
+
+	@Test
 	void nobodyIsListedWhileTheGoogleClientIsNotSetUpOrTheMailboxWasDisconnected() {
 		connected();
 		service.autoSave(auto(true, 15));

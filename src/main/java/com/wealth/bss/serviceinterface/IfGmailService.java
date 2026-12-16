@@ -56,7 +56,12 @@ public interface IfGmailService {
 	GmailStatusDto autoSave(GmailAutoSaveRequestDto request);
 
 	// One user with the timed read on and the interval that applies to them.
-	record AutoFetch(String userId, int intervalMinutes) {
+	// intervalMinutes is for the bank alerts read, statementIntervalMinutes for the statements read.
+	record AutoFetch(String userId, int intervalMinutes, int statementIntervalMinutes) {
+
+		public AutoFetch(String userId, int intervalMinutes) {
+			this(userId, intervalMinutes, intervalMinutes);
+		}
 	}
 
 	// Every connected user with the timed read on (empty while the Google client is not set up). For the timed job, not for a screen.

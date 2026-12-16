@@ -125,7 +125,7 @@ public class EnvironmentSettings {
 				return;
 			}
 			GmailJobSettingsDto saved = JSON.readValue(row.get().getSettingValue(), GmailJobSettingsDto.class);
-			GmailJobSettings.Values values = new GmailJobSettings.Values(saved.isEnabled(), saved.getDefaultMinutes(), saved.getMinutes());
+			GmailJobSettings.Values values = GmailJobSettings.of(saved.isEnabled(), saved.getDefaultMinutes(), saved.getMinutes(), saved.getStatementDefaultMinutes(), saved.getStatementMinutes());
 			if (GmailJobSettings.valid(values)) {
 				gmailJobs.set(values);
 			} else {
@@ -406,6 +406,8 @@ public class EnvironmentSettings {
 		dto.setEnabled(values.enabled());
 		dto.setDefaultMinutes(values.defaultMinutes());
 		dto.setMinutes(values.minutes());
+		dto.setStatementDefaultMinutes(values.statementDefaultMinutes());
+		dto.setStatementMinutes(values.statementMinutes());
 		try {
 			return JSON.writeValueAsString(dto);
 		} catch (JsonProcessingException e) {

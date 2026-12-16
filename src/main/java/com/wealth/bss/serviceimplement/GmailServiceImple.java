@@ -112,6 +112,7 @@ public class GmailServiceImple implements IfGmailService {
 	// the user's timed read: the switch ("true") and the interval in minutes, in the same encrypted block
 	private static final String KEY_AUTO = "autoFetch";
 	private static final String KEY_INTERVAL = "intervalMinutes";
+	private static final String KEY_STATEMENT_INTERVAL = "statementIntervalMinutes";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	// The Google client as saved: both values, the API address from the main row, and how far back and how many mails a read looks at.
@@ -215,7 +216,9 @@ public class GmailServiceImple implements IfGmailService {
 			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
 		}
 		Integer minutes = request == null ? null : request.getIntervalMinutes();
-		if (request == null || (request.getAutoFetch() == null && minutes == null) || (minutes != null && !jobs.allowed(minutes))) {
+		Integer statementMinutes = request == null ? null : request.getStatementIntervalMinutes();
+		if (request == null || (request.getAutoFetch() == null && minutes == null && statementMinutes == null) || (minutes != null && !jobs.allowed(minutes))
+				|| (statementMinutes != null && !jobs.allowedForStatements(statementMinutes))) {
 			throw new KarthiException(BaseError.GMAIL_REQUEST_INVALID);
 		}
 		Map<String, String> values = unpack(row.getCredentialEnc());
@@ -224,6 +227,9 @@ public class GmailServiceImple implements IfGmailService {
 		}
 		if (minutes != null) {
 			values.put(KEY_INTERVAL, String.valueOf(minutes));
+		}
+		if (statementMinutes != null) {
+			values.put(KEY_STATEMENT_INTERVAL, String.valueOf(statementMinutes));
 		}
 		userDao.saveCredential(userId, WealthServiceConstants.GMAIL_USER, cipher.encrypt(pack(values)));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
@@ -240,7 +246,7 @@ public class GmailServiceImple implements IfGmailService {
 		for (WealthUserConnectionEntity row : userDao.findByProvider(WealthServiceConstants.GMAIL_USER)) {
 			Map<String, String> values = unpack(row.getCredentialEnc());
 			if ("true".equals(values.get(KEY_AUTO)) && !mailboxes(row.getUserId()).isEmpty()) {
-				users.add(new AutoFetch(row.getUserId(), intervalOf(values)));
+				users.add(new AutoFetch(row.getUserId(), intervalOf(values), statementIntervalOf(values)));
 			}
 		}
 		return users;
@@ -251,6 +257,15 @@ public class GmailServiceImple implements IfGmailService {
 			return jobs.intervalOr(Integer.parseInt(values.getOrDefault(KEY_INTERVAL, "")));
 		} catch (NumberFormatException e) {
 			return jobs.current().defaultMinutes();
+		}
+	}
+
+	// The user's own statements interval; until they pick one it follows their alerts interval (as the single interval did before).
+	private int statementIntervalOf(Map<String, String> values) {
+		try {
+			return jobs.statementIntervalOr(Integer.parseInt(values.getOrDefault(KEY_STATEMENT_INTERVAL, "")));
+		} catch (NumberFormatException e) {
+			return jobs.statementIntervalOr(intervalOf(values));
 		}
 	}
 
@@ -1486,8 +1501,10 @@ public class GmailServiceImple implements IfGmailService {
 			dto.setCheckedAt(boxes.isEmpty() ? row.getLastCheckedAt() : boxes.get(0).row().getLastCheckedAt());
 			dto.setAutoFetch("true".equals(values.get(KEY_AUTO)));
 			dto.setIntervalMinutes(intervalOf(values));
+			dto.setStatementIntervalMinutes(statementIntervalOf(values));
 		}
 		dto.setIntervalOptions(new ArrayList<>(jobs.current().minutes()));
+		dto.setStatementIntervalOptions(new ArrayList<>(jobs.current().statementMinutes()));
 		dto.setJobOn(jobs.current().enabled());
 		return dto;
 	}

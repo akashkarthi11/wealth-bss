@@ -340,6 +340,60 @@ class GmailSyncServiceImpleTest {
 		assertEquals(2, service.startDue(SERVICE_KEY), "an hour for the other one");
 	}
 
+	private WealthUserSyncEntity readAt(long alertsMinutesAgo, long statementsMinutesAgo) {
+		WealthUserSyncEntity row = row("done", false);
+		row.setSyncStartedAt(new Timestamp(moving.millis()));
+		row.setSyncResult("{\"alertsAt\":" + (moving.millis() - alertsMinutesAgo * 60_000L) + ",\"statementsAt\":" + (moving.millis() - statementsMinutesAgo * 60_000L) + "}");
+		return row;
+	}
+
+	@Test
+	void alertsAndStatementsEachStartOnTheirOwnIntervalAndBothTogetherWhenBothAreDue() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15, 60));
+		when(dao.claimSync(eq(USER), eq(GMAIL), anyString(), eq(STALE))).thenReturn(true);
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(readAt(10, 10));
+		assertEquals(0, service.startDue(SERVICE_KEY), "neither part is due after 10 minutes");
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(readAt(15, 15));
+		assertEquals(1, service.startDue(SERVICE_KEY));
+		verify(dao).claimSync(USER, GMAIL, "alerts", STALE);
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(readAt(15, 60));
+		assertEquals(1, service.startDue(SERVICE_KEY));
+		verify(dao).claimSync(USER, GMAIL, "all", STALE);
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(readAt(5, 60));
+		assertEquals(1, service.startDue(SERVICE_KEY));
+		verify(dao).claimSync(USER, GMAIL, "statements", STALE);
+	}
+
+	@Test
+	void aPartWithNoSavedTimeWhileTheOtherHasOneIsDueAndAnOldResultFallsBackToTheLastReadStart() {
+		withAutoUsers(new IfGmailService.AutoFetch(USER, 15, 60));
+		when(dao.claimSync(eq(USER), eq(GMAIL), anyString(), eq(STALE))).thenReturn(true);
+		WealthUserSyncEntity half = row("done", false);
+		half.setSyncStartedAt(new Timestamp(moving.millis()));
+		half.setSyncResult("{\"alertsAt\":" + moving.millis() + "}");
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(half);
+		assertEquals(1, service.startDue(SERVICE_KEY));
+		verify(dao).claimSync(USER, GMAIL, "statements", STALE);
+
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(startedAgo("done", false, 10));
+		assertEquals(0, service.startDue(SERVICE_KEY), "an old result: the last read start counts for both parts");
+	}
+
+	@Test
+	void aReadKeepsTheTimeEachPartStartedForTheNextCheck() {
+		when(dao.findSync(USER, GMAIL, STALE)).thenReturn(null);
+		when(gmail.fetch()).thenReturn(new GmailFetchResultDto());
+		service.run(USER, "alerts");
+		ArgumentCaptor<String> saved = ArgumentCaptor.forClass(String.class);
+		verify(dao).finishSync(eq(USER), eq(GMAIL), eq("done"), eq(null), saved.capture());
+		assertTrue(saved.getValue().contains("\"alertsAt\":" + moving.millis()));
+		assertFalse(saved.getValue().contains("statementsAt"));
+	}
+
 	@Test
 	void aReadAlreadyInProgressIsNeverStartedAgainButOneThatStoppedMovingIs() {
 		withAutoUsers(new IfGmailService.AutoFetch(USER, 5));
