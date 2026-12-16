@@ -47,6 +47,7 @@ class AngelOneClientTest {
 
 	@BeforeEach
 	void start() throws IOException {
+		AngelOneClient.resetGate(0);
 		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		server.createContext("/rest/auth/angelbroking/user/v1/loginByPassword", exchange -> {
 			loginBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
@@ -273,14 +274,27 @@ class AngelOneClientTest {
 	}
 
 	@Test
+	void afterASlowDownRefusalEveryCallIsKeptQuietWithoutReachingAngelOne() {
+		candleAnswer = "Access denied because of exceeding access rate";
+		candleCode = 403;
+		assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)));
+		candleCode = 200;
+		String message = assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage();
+		assertEquals(true, message.startsWith("Angel One asked to slow down (kept quiet"));
+		AngelOneClient.resetGate(0);
+	}
+
+	@Test
 	void aBare403Or429MeansSlowDownAndAnythingElseKeepsItsOwnWording() {
 		candleAnswer = "Access denied because of exceeding access rate";
 		candleCode = 403;
 		assertEquals("Angel One asked to slow down (HTTP 403)", assertThrows(IllegalStateException.class,
 				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+		AngelOneClient.resetGate(0);
 		candleCode = 429;
 		assertEquals("Angel One asked to slow down (HTTP 429)", assertThrows(IllegalStateException.class,
 				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage());
+		AngelOneClient.resetGate(0);
 		candleAnswer = "{\"status\":false,\"message\":\"Invalid Token\"}";
 		candleCode = 403;
 		assertEquals("Invalid Token", assertThrows(IllegalStateException.class,

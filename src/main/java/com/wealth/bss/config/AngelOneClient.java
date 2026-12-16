@@ -46,6 +46,12 @@ public class AngelOneClient {
 	private static final long SESSION_MILLIS = 6L * 60 * 60 * 1000;
 	private static final int TOTP_STEP_SECONDS = 30;
 	private static final int TOTP_DIGITS = 6;
+	// Every call from every job goes through one gate: at least GAP_MILLIS apart, and none at all for QUIET_MILLIS after Angel One refuses one as too fast, so the jobs do not keep a block alive.
+	static final long GAP_MILLIS = 600;
+	private static long gap = GAP_MILLIS;
+	static final long QUIET_MILLIS = 5L * 60 * 1000;
+	private static long lastCall;
+	private static volatile long quietUntil;
 
 	// The values Angel One needs to sign in.
 	public record Credentials(String apiKey, String clientCode, String pin, String totpSecret, String macAddress) {
@@ -323,7 +329,16 @@ public class AngelOneClient {
 		long started = System.nanoTime();
 		boolean worked = false;
 		try {
-			JsonNode answer = exchange(request);
+			gate();
+			JsonNode answer;
+			try {
+				answer = exchange(request);
+			} catch (IllegalStateException e) {
+				if (String.valueOf(e.getMessage()).startsWith(SLOW)) {
+					quietUntil = System.currentTimeMillis() + QUIET_MILLIS;
+				}
+				throw e;
+			}
 			worked = true;
 			return answer;
 		} finally {
@@ -331,6 +346,26 @@ public class AngelOneClient {
 				usage.recordExternal(PROVIDER, endpoint, worked, (System.nanoTime() - started) / 1_000_000L);
 			}
 		}
+	}
+
+	static void resetGate(long gapMillis) {
+		quietUntil = 0;
+		lastCall = 0;
+		gap = gapMillis;
+	}
+
+	private static final String SLOW = "Angel One asked to slow down";
+
+	private static synchronized void gate() throws InterruptedException {
+		long now = System.currentTimeMillis();
+		if (now < quietUntil) {
+			throw new IllegalStateException(SLOW + " (kept quiet for " + (quietUntil - now) / 1000 + " s more)");
+		}
+		long wait = lastCall + gap - now;
+		if (wait > 0) {
+			Thread.sleep(wait);
+		}
+		lastCall = System.currentTimeMillis();
 	}
 
 	// The answer as JSON; a refusal (HTTP error, or status false) is an IllegalStateException with Angel One's own short message.
@@ -348,7 +383,7 @@ public class AngelOneClient {
 			LOGGER.warn("Angel One refused a request: HTTP " + response.statusCode());
 			// Angel One answers a request made too fast with a bare 403 (or 429) and no readable message: that is "slow down", which the price history retries after a pause.
 			boolean slowDown = message.isEmpty() && (response.statusCode() == 403 || response.statusCode() == 429);
-			throw new IllegalStateException(slowDown ? "Angel One asked to slow down (HTTP " + response.statusCode() + ")"
+			throw new IllegalStateException(slowDown ? SLOW + " (HTTP " + response.statusCode() + ")"
 					: message.isEmpty() ? "Angel One refused the request (HTTP " + response.statusCode() + ")" : shorten(message));
 		}
 		return body;
