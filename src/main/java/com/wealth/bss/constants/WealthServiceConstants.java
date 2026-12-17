@@ -383,7 +383,7 @@ public final class WealthServiceConstants {
 	// The assistant's instructions; the user's figures, latest transactions and holdings follow.
 	public static final String AI_CHAT_SYSTEM = "You are the assistant inside a personal money app. Answer in short, plain English. Amounts are in Indian rupees (INR). "
 			+ "Use only the figures given below. If a question needs details you do not have (older transactions, other accounts), say so and point to the Banks, Transactions or Investments screen. "
-			+ "Do not give investment, tax or legal advice; explain and compare, and say that a licensed adviser should decide. Never ask for passwords, PINs or full account numbers.";
+			+ "You may report what the AI Stock Advisor, AI Discover, AI Discover 2 and Order Blocks sections below say about a stock, naming which one says it, as ideas to research and not as advice; for anything else give no investment, tax or legal advice and say that a licensed adviser should decide. Never ask for passwords, PINs or full account numbers.";
 	public static final String AI_CHAT_FIGURES = " Figures for this user: bank accounts %d; cards and loans %d; investment accounts %d; cash in banks INR %s; investments INR %s; liabilities INR %s; net worth INR %s.";
 	public static final int AI_CHAT_TRANSACTIONS_MAX = 50;
 	public static final int AI_CHAT_HOLDINGS_MAX = 20;
@@ -392,6 +392,16 @@ public final class WealthServiceConstants {
 	public static final String AI_CHAT_TRANSACTION_LINE = "\n- %s %s %s %s %s (%s)";
 	public static final String AI_CHAT_HOLDINGS = " Your holdings (symbol, name, quantity, average price, latest price, value INR, gain INR) with recent daily closes oldest first:";
 	public static final String AI_CHAT_HOLDING_LINE = "\n- %s %s qty %s avg %s price %s value %s gain %s closes %s";
+	public static final int AI_CHAT_BOARD_MAX = 30;
+	public static final int AI_CHAT_TOP_MAX = 10;
+	public static final String AI_CHAT_ADVISOR = " AI Stock Advisor on stocks held by anyone (symbol, decision, confidence, summary, biggest risk):";
+	public static final String AI_CHAT_ADVISOR_LINE = "\n- %s %s decision %s confidence %s: %s Risk: %s";
+	public static final String AI_CHAT_DISCOVER = " AI Discover ideas (symbol, company, confidence, buy price, quantity, reason, risk):";
+	public static final String AI_CHAT_DISCOVER_LINE = "\n- %s %s confidence %s buy %s qty %s: %s Risk: %s";
+	public static final String AI_CHAT_DISCOVER2 = " AI Discover 2 ranked list (rank, symbol, sector, price, fair value, entry price, score, held, thesis, risks, bear/base/bull):";
+	public static final String AI_CHAT_DISCOVER2_LINE = "\n- %d %s %s price %s fair %s entry %s score %s held %s: %s Risks: %s Bear: %s Base: %s Bull: %s";
+	public static final String AI_CHAT_ORDER_BLOCKS = " Order Blocks board, best score first (symbol, price, change %%, day and 15m bias, label, score, zone, support, resistance, ATR %%, AI verdict, rationale):";
+	public static final String AI_CHAT_ORDER_BLOCK_LINE = "\n- %s price %s chg %s%% bias %s/%s %s score %d zone %s %s %s-%s support %s-%s resistance %s-%s atr %s verdict %s: %s";
 	public static final int AI_CHAT_ADMIN_USERS_MAX = 100;
 	// For an admin only: one line per user (email, counts, totals), sent to the AI provider on the admin's own question.
 	public static final String AI_CHAT_ADMIN = " The caller is an admin and may ask about all users. All users' figures:";

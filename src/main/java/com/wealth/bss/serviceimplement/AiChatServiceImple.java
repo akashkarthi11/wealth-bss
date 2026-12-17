@@ -16,6 +16,10 @@ import com.wealth.bss.common.model.entity.WealthApiUsageEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfAccountsService;
 import com.wealth.bss.serviceinterface.IfAiChatService;
+import com.wealth.bss.serviceinterface.IfDiscover2Service;
+import com.wealth.bss.serviceinterface.IfOrderBlockService;
+import com.wealth.bss.serviceinterface.IfStockAdvisorService;
+import com.wealth.bss.serviceinterface.IfStockDiscoveryService;
 import com.wealth.bss.serviceinterface.IfInvestmentsService;
 import com.wealth.bss.serviceinterface.IfTransactionsService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -25,7 +29,15 @@ import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.account.AccountDto;
 import com.wealth.common.model.dto.account.AccountTotalsDto;
 import com.wealth.common.model.dto.account.AccountsOverviewDto;
+import com.wealth.common.model.dto.advisor.AdvisorListDto;
+import com.wealth.common.model.dto.advisor.AdvisorStockDto;
+import com.wealth.common.model.dto.advisor.DiscoverIdeaDto;
+import com.wealth.common.model.dto.advisor.DiscoverListDto;
 import com.wealth.common.model.dto.aichat.AiChatRequestDto;
+import com.wealth.common.model.dto.discover2.Discover2ListDto;
+import com.wealth.common.model.dto.discover2.Discover2TopDto;
+import com.wealth.common.model.dto.invest.OrderBlockBoardDto;
+import com.wealth.common.model.dto.invest.OrderBlockBoardRowDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.InvestmentsDto;
 import com.wealth.common.model.dto.invest.PriceChartDto;
@@ -48,15 +60,24 @@ public class AiChatServiceImple implements IfAiChatService {
 	private final IfWealthApiUsageDao usersDao;
 	private final IfTransactionsService transactionsService;
 	private final IfInvestmentsService investmentsService;
+	private final IfStockAdvisorService advisorService;
+	private final IfStockDiscoveryService discoveryService;
+	private final IfDiscover2Service discover2Service;
+	private final IfOrderBlockService orderBlockService;
 
 	public AiChatServiceImple(ChatClient.Builder chatClientBuilder, IfAccountsService accountsService, IfRequestContextService requestContextService, IfWealthApiUsageDao usersDao,
-			IfTransactionsService transactionsService, IfInvestmentsService investmentsService) {
+			IfTransactionsService transactionsService, IfInvestmentsService investmentsService,
+			IfStockAdvisorService advisorService, IfStockDiscoveryService discoveryService, IfDiscover2Service discover2Service, IfOrderBlockService orderBlockService) {
 		this.chatClient = chatClientBuilder.build();
 		this.accountsService = accountsService;
 		this.requestContextService = requestContextService;
 		this.usersDao = usersDao;
 		this.transactionsService = transactionsService;
 		this.investmentsService = investmentsService;
+		this.advisorService = advisorService;
+		this.discoveryService = discoveryService;
+		this.discover2Service = discover2Service;
+		this.orderBlockService = orderBlockService;
 	}
 
 	@Override
@@ -92,7 +113,7 @@ public class AiChatServiceImple implements IfAiChatService {
 			List<AccountDto> held = heldAccounts(overview);
 			String own = String.format(WealthServiceConstants.AI_CHAT_FIGURES, count(held, WealthServiceConstants.CATEGORY_CASA), count(held, WealthServiceConstants.CATEGORY_LIABILITY),
 					count(held, WealthServiceConstants.CATEGORY_INVESTMENT), rupees(totals.getCasa()), rupees(totals.getInvestment()), rupees(totals.getLiability()), rupees(totals.getNetWorth()));
-			return own + (callerIsAdmin() ? allUsers() : "") + transactions() + holdings();
+			return own + (callerIsAdmin() ? allUsers() : "") + transactions() + holdings() + advisor() + discover() + discover2() + orderBlocks();
 		} catch (RuntimeException ex) {
 			LOGGER.warn("ai chat figures not available " + ex.getClass().getSimpleName());
 			return WealthServiceConstants.AI_CHAT_NO_FIGURES;
@@ -142,6 +163,68 @@ public class AiChatServiceImple implements IfAiChatService {
 			return all.subList(Math.max(0, all.size() - WealthServiceConstants.AI_CHAT_CLOSES_MAX), all.size()).stream().map(close -> String.valueOf(close.getClose())).collect(java.util.stream.Collectors.joining(","));
 		} catch (RuntimeException ex) {
 			return "none";
+		}
+	}
+
+	// The four AI sections below are read the way their screens read them; a section the caller may not see or that fails is left out.
+	private String advisor() {
+		try {
+			AdvisorListDto list = advisorService.list();
+			StringBuilder lines = new StringBuilder(WealthServiceConstants.AI_CHAT_ADVISOR);
+			for (AdvisorStockDto stock : list.getStocks()) {
+				lines.append(String.format(WealthServiceConstants.AI_CHAT_ADVISOR_LINE, stock.getSymbol(), stock.getCompany(), stock.getDecision(), stock.getConfidence(), stock.getSummary(), stock.getBiggestRisk()));
+			}
+			return lines.toString();
+		} catch (RuntimeException ex) {
+			LOGGER.warn("ai chat advisor not available " + ex.getClass().getSimpleName());
+			return "";
+		}
+	}
+
+	private String discover() {
+		try {
+			DiscoverListDto list = discoveryService.list();
+			StringBuilder lines = new StringBuilder(WealthServiceConstants.AI_CHAT_DISCOVER);
+			for (DiscoverIdeaDto idea : list.getIdeas()) {
+				lines.append(String.format(WealthServiceConstants.AI_CHAT_DISCOVER_LINE, idea.getSymbol(), idea.getCompany(), idea.getConfidence(), idea.getBuyPrice(), idea.getQuantity(), idea.getReason(), idea.getRisk()));
+			}
+			return lines.toString();
+		} catch (RuntimeException ex) {
+			LOGGER.warn("ai chat discover not available " + ex.getClass().getSimpleName());
+			return "";
+		}
+	}
+
+	private String discover2() {
+		try {
+			Discover2ListDto list = discover2Service.list();
+			StringBuilder lines = new StringBuilder(WealthServiceConstants.AI_CHAT_DISCOVER2);
+			List<Discover2TopDto> top = list.getTop() == null ? List.of() : list.getTop();
+			for (Discover2TopDto item : top.subList(0, Math.min(top.size(), WealthServiceConstants.AI_CHAT_TOP_MAX))) {
+				lines.append(String.format(WealthServiceConstants.AI_CHAT_DISCOVER2_LINE, item.getRank(), item.getSymbol(), item.getSector(), item.getPrice(), item.getFairValue(), item.getEntryPrice(), item.getScore(),
+						item.isHeld(), item.getThesis(), item.getRisks(), item.getBear(), item.getBase(), item.getBull()));
+			}
+			return lines.toString();
+		} catch (RuntimeException ex) {
+			LOGGER.warn("ai chat discover 2 not available " + ex.getClass().getSimpleName());
+			return "";
+		}
+	}
+
+	private String orderBlocks() {
+		try {
+			OrderBlockBoardDto board = orderBlockService.board();
+			StringBuilder lines = new StringBuilder(WealthServiceConstants.AI_CHAT_ORDER_BLOCKS);
+			List<OrderBlockBoardRowDto> rows = board.getRows() == null ? List.of() : board.getRows();
+			for (OrderBlockBoardRowDto row : rows.subList(0, Math.min(rows.size(), WealthServiceConstants.AI_CHAT_BOARD_MAX))) {
+				lines.append(String.format(WealthServiceConstants.AI_CHAT_ORDER_BLOCK_LINE, row.getSymbol(), row.getLastPrice(), row.getChangePct(), row.getBiasDay(), row.getBias15m(), row.getLabel(), row.getScore(),
+						row.getZoneType(), row.getZoneState(), row.getZoneLow(), row.getZoneHigh(), row.getSupportLow(), row.getSupportHigh(), row.getResistanceLow(), row.getResistanceHigh(), row.getAtrPct(), row.getAiVerdict(),
+						row.getAiRationale()));
+			}
+			return lines.toString();
+		} catch (RuntimeException ex) {
+			LOGGER.warn("ai chat order blocks not available " + ex.getClass().getSimpleName());
+			return "";
 		}
 	}
 

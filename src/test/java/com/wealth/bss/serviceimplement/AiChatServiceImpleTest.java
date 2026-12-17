@@ -41,6 +41,7 @@ class AiChatServiceImpleTest {
 	private IfAccountsService accounts;
 	private IfRequestContextService context;
 	private IfWealthApiUsageDao users;
+	private com.wealth.bss.serviceinterface.IfOrderBlockService board;
 	private com.wealth.bss.serviceinterface.IfTransactionsService transactions;
 	private com.wealth.bss.serviceinterface.IfInvestmentsService investments;
 	private ChatClient.ChatClientRequestSpec spec;
@@ -52,6 +53,7 @@ class AiChatServiceImpleTest {
 		accounts = mock(IfAccountsService.class);
 		context = mock(IfRequestContextService.class);
 		users = mock(IfWealthApiUsageDao.class);
+		board = mock(com.wealth.bss.serviceinterface.IfOrderBlockService.class);
 		transactions = mock(com.wealth.bss.serviceinterface.IfTransactionsService.class);
 		investments = mock(com.wealth.bss.serviceinterface.IfInvestmentsService.class);
 		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireAdmin();
@@ -63,7 +65,7 @@ class AiChatServiceImpleTest {
 		when(client.prompt()).thenReturn(spec);
 		when(spec.call()).thenReturn(call);
 		when(call.content()).thenReturn("the answer");
-		service = new AiChatServiceImple(builder, accounts, context, users, transactions, investments);
+		service = new AiChatServiceImple(builder, accounts, context, users, transactions, investments, mock(com.wealth.bss.serviceinterface.IfStockAdvisorService.class), mock(com.wealth.bss.serviceinterface.IfStockDiscoveryService.class), mock(com.wealth.bss.serviceinterface.IfDiscover2Service.class), board);
 	}
 
 	private static AccountDto account(String category, String name) {
@@ -177,6 +179,25 @@ class AiChatServiceImpleTest {
 		String text = system.getValue();
 		assertTrue(text.contains("2026-12-01 debit Food 250 Cafe (Salary)"), text);
 		assertTrue(text.contains("TCS Tata qty 3") && text.contains("closes 101.5"), text);
+	}
+
+	@Test
+	void theOrderBlockBoardIsIncludedAndOtherSectionsMayBeEmpty() {
+		when(accounts.overview()).thenReturn(overview());
+		com.wealth.common.model.dto.invest.OrderBlockBoardRowDto row = new com.wealth.common.model.dto.invest.OrderBlockBoardRowDto();
+		row.setSymbol("INFY");
+		row.setScore(7);
+		row.setAiVerdict("BUY");
+		com.wealth.common.model.dto.invest.OrderBlockBoardDto b = new com.wealth.common.model.dto.invest.OrderBlockBoardDto();
+		b.setRows(List.of(row));
+		when(board.board()).thenReturn(b);
+		ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
+
+		service.ask(question("Any order blocks?"));
+
+		verify(spec).system(system.capture());
+		assertTrue(system.getValue().contains("- INFY price null"), system.getValue());
+		assertTrue(system.getValue().contains("score 7"), system.getValue());
 	}
 
 	@Test
