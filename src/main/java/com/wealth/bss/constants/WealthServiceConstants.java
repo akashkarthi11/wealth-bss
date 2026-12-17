@@ -373,6 +373,10 @@ public final class WealthServiceConstants {
 	public static final String SMS_SENDERS_UPDATE = SMS_BASE + "/senders/update";
 	public static final String SMS_SENDERS_DELETE = SMS_BASE + "/senders/delete";
 
+	// Plain chat through Spring AI (Ollama).
+	public static final String AI_CHAT_ASK = "/wealth-service/api/v1/ai-chat/ask";
+	public static final int AI_CHAT_PROMPT_MAX = 4000;
+
 	// Settings > Claude work (admin, read only): the work items of the claude_agent handler in wealth_job_queue.
 	public static final String CLAUDE_WORK_BASE = "/wealth-service/api/v1/claude-work";
 	public static final String CLAUDE_WORK_LIST = CLAUDE_WORK_BASE + "/list";

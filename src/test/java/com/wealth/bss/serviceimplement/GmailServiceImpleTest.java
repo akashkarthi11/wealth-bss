@@ -746,6 +746,22 @@ class GmailServiceImpleTest {
 	}
 
 	@Test
+	void reconnectingGmailKeepsTheTimedReadSwitchAndBothIntervals() {
+		connected();
+		com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto request = new com.wealth.common.model.dto.admin.GmailAutoSaveRequestDto();
+		request.setAutoFetch(true);
+		request.setIntervalMinutes(30);
+		request.setStatementIntervalMinutes(60);
+		service.autoSave(request);
+
+		connected();
+
+		assertTrue(service.status().isAutoFetch(), "still on after reconnecting");
+		assertEquals(30, service.autoFetchUsers().get(0).intervalMinutes());
+		assertEquals(60, service.autoFetchUsers().get(0).statementIntervalMinutes());
+	}
+
+	@Test
 	void nobodyIsListedWhileTheGoogleClientIsNotSetUpOrTheMailboxWasDisconnected() {
 		connected();
 		service.autoSave(auto(true, 15));

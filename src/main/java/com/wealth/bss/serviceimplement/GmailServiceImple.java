@@ -1144,11 +1144,16 @@ public class GmailServiceImple implements IfGmailService {
 			LOGGER.info(WealthServiceConstants.EXITING + methodName + " | mailbox " + slot);
 			return statusOf(userId);
 		}
-		// Reconnecting keeps the saved statement passwords.
+		// Reconnecting keeps the saved statement passwords and the timed read settings (switch and both intervals).
 		WealthUserConnectionEntity before = userDao.find(userId, WealthServiceConstants.GMAIL_USER);
 		Map<String, String> kept = before == null ? new LinkedHashMap<>() : unpack(before.getCredentialEnc());
 		Map<String, String> values = new LinkedHashMap<>();
 		for (String key : credentialKeys(kept)) {
+			if (!blank(kept.get(key))) {
+				values.put(key, kept.get(key));
+			}
+		}
+		for (String key : List.of(KEY_AUTO, KEY_INTERVAL, KEY_STATEMENT_INTERVAL)) {
 			if (!blank(kept.get(key))) {
 				values.put(key, kept.get(key));
 			}
@@ -1245,7 +1250,7 @@ public class GmailServiceImple implements IfGmailService {
 			// The first row also carries the user's own settings for the other mailboxes, so with others connected it stays on (without its token).
 			Map<String, String> kept = new LinkedHashMap<>(passwords);
 			if (others) {
-				for (String key : List.of(KEY_AUTO, KEY_INTERVAL)) {
+				for (String key : List.of(KEY_AUTO, KEY_INTERVAL, KEY_STATEMENT_INTERVAL)) {
 					if (!blank(values.get(key))) {
 						kept.put(key, values.get(key));
 					}
