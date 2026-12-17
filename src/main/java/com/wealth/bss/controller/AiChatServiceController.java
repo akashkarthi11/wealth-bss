@@ -1,6 +1,7 @@
 package com.wealth.bss.controller;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfAiChatServiceContract;
@@ -10,6 +11,8 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+
+import reactor.core.publisher.Flux;
 
 @RestController
 public class AiChatServiceController implements IfAiChatServiceContract {
@@ -22,6 +25,16 @@ public class AiChatServiceController implements IfAiChatServiceContract {
 	public AiChatServiceController(IfAiChatService aiChatService, ApiResponseTemplate responseTemplate) {
 		this.aiChatService = aiChatService;
 		this.responseTemplate = responseTemplate;
+	}
+
+	@Override
+	public Flux<ServerSentEvent<String>> stream(String prompt) throws KarthiException {
+		LOGGER.info("Entering ai chat stream");
+		return aiChatService.stream(prompt).map(piece -> ServerSentEvent.builder(piece).build())
+				.onErrorResume(error -> {
+					LOGGER.warn("ai chat stream failed " + error.getClass().getSimpleName());
+					return Flux.just(ServerSentEvent.builder("The answer could not be completed.").event("error").build());
+				});
 	}
 
 	@Override

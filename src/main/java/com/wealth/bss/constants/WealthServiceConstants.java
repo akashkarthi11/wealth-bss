@@ -375,6 +375,7 @@ public final class WealthServiceConstants {
 
 	// Plain chat through Spring AI (Ollama).
 	public static final String AI_CHAT_ASK = "/wealth-service/api/v1/ai-chat/ask";
+	public static final String AI_CHAT_STREAM = "/wealth-service/api/v1/ai-chat/stream";
 	public static final int AI_CHAT_PROMPT_MAX = 4000;
 
 	// Settings > Claude work (admin, read only): the work items of the claude_agent handler in wealth_job_queue.
