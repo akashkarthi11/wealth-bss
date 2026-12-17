@@ -377,6 +377,26 @@ public final class WealthServiceConstants {
 	public static final String AI_CHAT_ASK = "/wealth-service/api/v1/ai-chat/ask";
 	public static final String AI_CHAT_STREAM = "/wealth-service/api/v1/ai-chat/stream";
 	public static final int AI_CHAT_PROMPT_MAX = 4000;
+	public static final int AI_CHAT_HISTORY_MAX = 10;
+	public static final String AI_CHAT_ROLE_USER = "user";
+	public static final String AI_CHAT_ROLE_ASSISTANT = "assistant";
+	// The assistant's instructions; the user's figures, latest transactions and holdings follow.
+	public static final String AI_CHAT_SYSTEM = "You are the assistant inside a personal money app. Answer in short, plain English. Amounts are in Indian rupees (INR). "
+			+ "Use only the figures given below. If a question needs details you do not have (older transactions, other accounts), say so and point to the Banks, Transactions or Investments screen. "
+			+ "Do not give investment, tax or legal advice; explain and compare, and say that a licensed adviser should decide. Never ask for passwords, PINs or full account numbers.";
+	public static final String AI_CHAT_FIGURES = " Figures for this user: bank accounts %d; cards and loans %d; investment accounts %d; cash in banks INR %s; investments INR %s; liabilities INR %s; net worth INR %s.";
+	public static final int AI_CHAT_TRANSACTIONS_MAX = 50;
+	public static final int AI_CHAT_HOLDINGS_MAX = 20;
+	public static final int AI_CHAT_CLOSES_MAX = 30;
+	public static final String AI_CHAT_TRANSACTIONS = " Your latest transactions (date, kind, category, amount INR, description, account):";
+	public static final String AI_CHAT_TRANSACTION_LINE = "\n- %s %s %s %s %s (%s)";
+	public static final String AI_CHAT_HOLDINGS = " Your holdings (symbol, name, quantity, average price, latest price, value INR, gain INR) with recent daily closes oldest first:";
+	public static final String AI_CHAT_HOLDING_LINE = "\n- %s %s qty %s avg %s price %s value %s gain %s closes %s";
+	public static final int AI_CHAT_ADMIN_USERS_MAX = 100;
+	// For an admin only: one line per user (email, counts, totals), sent to the AI provider on the admin's own question.
+	public static final String AI_CHAT_ADMIN = " The caller is an admin and may ask about all users. All users' figures:";
+	public static final String AI_CHAT_USER_LINE = "\n- %s: bank accounts %d; cards and loans %d; investment accounts %d; cash INR %s; investments INR %s; liabilities INR %s; net worth INR %s.";
+	public static final String AI_CHAT_NO_FIGURES = " The user's figures are not available right now; say so if asked about them.";
 
 	// Settings > Claude work (admin, read only): the work items of the claude_agent handler in wealth_job_queue.
 	public static final String CLAUDE_WORK_BASE = "/wealth-service/api/v1/claude-work";

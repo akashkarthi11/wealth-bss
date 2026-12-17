@@ -11,6 +11,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.aichat.AiChatRequestDto;
 
 import reactor.core.publisher.Flux;
 
@@ -28,9 +29,9 @@ public class AiChatServiceController implements IfAiChatServiceContract {
 	}
 
 	@Override
-	public Flux<ServerSentEvent<String>> stream(String prompt) throws KarthiException {
+	public Flux<ServerSentEvent<String>> stream(AiChatRequestDto request) throws KarthiException {
 		LOGGER.info("Entering ai chat stream");
-		return aiChatService.stream(prompt).map(piece -> ServerSentEvent.builder(piece).build())
+		return aiChatService.stream(request).map(piece -> ServerSentEvent.builder(piece).build())
 				.onErrorResume(error -> {
 					LOGGER.warn("ai chat stream failed " + error.getClass().getSimpleName());
 					return Flux.just(ServerSentEvent.builder("The answer could not be completed.").event("error").build());
@@ -38,8 +39,8 @@ public class AiChatServiceController implements IfAiChatServiceContract {
 	}
 
 	@Override
-	public ResponseEntity<ApiResponse<String, Void>> ask(String prompt) throws KarthiException {
+	public ResponseEntity<ApiResponse<String, Void>> ask(AiChatRequestDto request) throws KarthiException {
 		LOGGER.info("Entering ai chat ask");
-		return responseTemplate.apires(aiChatService.ask(prompt), BaseError.Success);
+		return responseTemplate.apires(aiChatService.ask(request), BaseError.Success);
 	}
 }
