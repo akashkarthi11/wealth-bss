@@ -581,6 +581,22 @@ public final class WealthServiceConstants {
 	public static final java.math.BigDecimal TAX_ADVANCE_MIN = new java.math.BigDecimal("10000");
 	public static final int[] TAX_ADVANCE_PERCENT = { 15, 45, 75, 100 };
 	public static final int[] TAX_ADVANCE_MONTHS = { 6, 9, 12, 3 };
+
+	// Passkeys (WebAuthn): another way to sign in. Origins are the only sites a passkey may be made or used on; the challenge lives 5 minutes and is used once.
+	public static final String PASSKEYS_BASE = "/wealth-service/api/v1/passkeys";
+	public static final String PASSKEY_REGISTER_START = "/register/start";
+	public static final String PASSKEY_REGISTER_FINISH = "/register/finish";
+	public static final String PASSKEY_LOGIN_START = "/login/start";
+	public static final String PASSKEY_LOGIN_FINISH = "/login/finish";
+	public static final String PASSKEY_LIST = "/list";
+	public static final String PASSKEY_REMOVE = "/remove";
+	public static final java.util.List<String> PASSKEY_ORIGINS = java.util.List.of("https://wealthapp-pro.vercel.app", "http://localhost:3000");
+	public static final String PASSKEY_RP_NAME = "Portfolio";
+	public static final String PASSKEY_KEY_PREFIX = "passkey:";
+	public static final int PASSKEY_CHALLENGE_SECONDS = 300;
+	public static final int PASSKEY_MAX_PER_USER = 10;
+	public static final int PASSKEY_LABEL_MAX = 40;
+	public static final int PASSKEY_HANDLE_BYTES = 32;
 	public static final int OFFER_TITLE_MAX = 120;
 	public static final int OFFER_WORD_MAX = 40;
 	public static final int OFFER_WORDS_MAX = 20;

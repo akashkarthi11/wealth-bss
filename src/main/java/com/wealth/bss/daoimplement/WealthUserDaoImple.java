@@ -68,6 +68,15 @@ public class WealthUserDaoImple extends WealthBaseDaoImple implements IfWealthUs
 	}
 
 	@Override
+	public WealthUserCredentialEntity findCredentialById(PaginationDto paginationDto) {
+		try {
+			return jdbcTemplate.queryForObject(QueryConstants.FIND_CREDENTIAL_BY_ID, new BeanPropertyRowMapper<>(WealthUserCredentialEntity.class), paginationDto.getSearchText());
+		} catch (EmptyResultDataAccessException ex) {
+			return null;
+		}
+	}
+
+	@Override
 	public WealthUserEntity insertUser(WealthUserCredentialEntity credential) {
 		String methodName = "insertUser";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);

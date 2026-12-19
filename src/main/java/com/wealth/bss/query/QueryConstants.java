@@ -25,6 +25,9 @@ public final class QueryConstants {
 
 	public static final String FIND_CREDENTIAL_BY_EMAIL = "SELECT ID, EMAIL, PASSWORD_HASH, ROLE, SESSION_VERSION, ACTIVE FROM " + WEALTH_USERS + " WHERE EMAIL = ?";
 
+	// searchText of the dao call carries the user id
+	public static final String FIND_CREDENTIAL_BY_ID = "SELECT ID, EMAIL, PASSWORD_HASH, ROLE, SESSION_VERSION, ACTIVE FROM " + WEALTH_USERS + " WHERE ID = CAST(? AS UUID)";
+
 	public static final String INSERT_WEALTH_USER = "INSERT INTO " + WEALTH_USERS + " (EMAIL, PASSWORD_HASH) VALUES (?, ?) ON CONFLICT (EMAIL) DO NOTHING RETURNING ID, EMAIL, ROLE, SESSION_VERSION, CREATED_AT AS CRTD_DT";
 
 	// a new hash bumps SESSION_VERSION, which signs out every older token

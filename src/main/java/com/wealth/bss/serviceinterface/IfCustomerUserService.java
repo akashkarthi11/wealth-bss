@@ -12,6 +12,9 @@ public interface IfCustomerUserService {
 
 	LoginResponseDto login(LoginRequestDto request);
 
+	// The session of a user whose identity was already proven (a passkey): the same answer as a password login. USER_DEACTIVATED, PASSKEY_FAILED.
+	LoginResponseDto signInVerified(String userId);
+
 	LoginResponseDto register(RegisterRequestDto request);
 
 	// The signed-in user, from the cached context and the database.

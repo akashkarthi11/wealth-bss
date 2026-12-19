@@ -14,6 +14,9 @@ public interface IfWealthUserDao {
 	// searchText carries the email; returns null when unknown.
 	WealthUserCredentialEntity findCredentialByEmail(PaginationDto paginationDto);
 
+	// searchText carries the user id; returns null when unknown.
+	WealthUserCredentialEntity findCredentialById(PaginationDto paginationDto);
+
 	// Returns null when the email already exists.
 	WealthUserEntity insertUser(WealthUserCredentialEntity credential);
 

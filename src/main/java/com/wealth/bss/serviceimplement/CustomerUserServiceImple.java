@@ -107,6 +107,21 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 	}
 
 	@Override
+	public LoginResponseDto signInVerified(String userId) {
+		PaginationDto paginationDto = new PaginationDto();
+		paginationDto.setSearchText(userId);
+		WealthUserCredentialEntity user = wealthUserDao.findCredentialById(paginationDto);
+		if (user == null) {
+			throw new KarthiException(BaseError.PASSKEY_FAILED);
+		}
+		if (Boolean.FALSE.equals(user.getActive())) {
+			throw new KarthiException(BaseError.USER_DEACTIVATED);
+		}
+		LOGGER.info(WealthServiceConstants.EXITING + "login" + WealthServiceConstants.LOG_SIGNED_IN);
+		return signedIn(GenericAssembler.toDTO(user, UserDto.class), user.getSessionVersion());
+	}
+
+	@Override
 	public LoginResponseDto register(RegisterRequestDto request) {
 		String methodName = "register";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
