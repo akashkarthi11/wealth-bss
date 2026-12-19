@@ -199,6 +199,15 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 	// One sign-in with the first enabled user login for Angel One (the provider row must be on and have its address), then for each share of the list: its daily candles (once a day) and its 15-minute candles. Each share is on its own.
+	// The shares held come first, so a round cut short by refusals still covers them; then the index list without the ones already named.
+	List<WealthDiscoveryStockEntity> scanOrder() {
+		List<WealthDiscoveryStockEntity> order = new java.util.ArrayList<>(discoveryDao.findHeldShares());
+		java.util.Set<String> named = new java.util.HashSet<>();
+		order.forEach(stock -> named.add(stock.getSymbol()));
+		discoveryDao.findIndexUniverse().stream().filter(stock -> !named.contains(stock.getSymbol())).forEach(order::add);
+		return order;
+	}
+
 	private void scanAll() {
 		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())).findFirst().orElse(null);
 		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank()) {
@@ -219,7 +228,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			LOGGER.warn("Order block scan not started: " + e.getMessage());
 			return;
 		}
-		List<WealthDiscoveryStockEntity> universe = discoveryDao.findIndexUniverse();
+		List<WealthDiscoveryStockEntity> universe = scanOrder();
 		ZonedDateTime now = ZonedDateTime.now(clock);
 		int stored = 0;
 		int failed = 0;

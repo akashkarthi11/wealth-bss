@@ -578,4 +578,20 @@ class OrderBlockJobServiceImpleTest {
 		assertNull(job.index);
 		assertEquals(false, job.verifyRequest(scanOf("AAA", 90, null), manyBars(100)).has("indexCloses"));
 	}
+
+	@Test
+	void theSharesHeldAreScannedFirstAndNotRepeatedFromTheIndexList() {
+		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);
+		when(discovery.findHeldShares()).thenReturn(List.of(stockOf("ITC"), stockOf("ZZZ")));
+		when(discovery.findIndexUniverse()).thenReturn(List.of(stockOf("AAA"), stockOf("ITC"), stockOf("BBB")));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, null, discovery, mock(IfWealthStockListDao.class),
+				mock(IfWealthOrderBlockDao.class), mock(IfNexusCacheService.class), "key", Clock.systemUTC(), Runnable::run);
+		assertEquals(List.of("ITC", "ZZZ", "AAA", "BBB"), job.scanOrder().stream().map(com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity::getSymbol).toList());
+	}
+
+	private static com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity stockOf(String symbol) {
+		com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity stock = new com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity();
+		stock.setSymbol(symbol);
+		return stock;
+	}
 }

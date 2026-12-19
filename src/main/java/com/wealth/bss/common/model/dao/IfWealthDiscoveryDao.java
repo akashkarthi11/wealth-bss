@@ -16,6 +16,9 @@ public interface IfWealthDiscoveryDao {
 	// The shares in the index list now (symbol, name, industry), by symbol.
 	List<WealthDiscoveryStockEntity> findIndexUniverse();
 
+	// The Indian shares held now by anyone (symbol, name, industry; the industry is empty when the index list does not have the share).
+	List<WealthDiscoveryStockEntity> findHeldShares();
+
 	// When the list was last ranked; null when never.
 	Timestamp findLastScreenedAt();
 
