@@ -566,6 +566,21 @@ public final class WealthServiceConstants {
 	public static final String REWARDS_OFFERS = "/offers";
 	public static final String REWARDS_OFFER_SAVE = "/offers/save";
 	public static final String REWARDS_OFFER_DELETE = "/offers/delete";
+
+	// Tax: the signed-in user's income tax estimate for one tax year (the year it starts in), from their transactions, what they typed in, and the rules of the year.
+	public static final String TAX_BASE = "/wealth-service/api/v1/tax";
+	public static final String TAX_SUMMARY = "/summary";
+	public static final String TAX_INPUTS_SAVE = "/inputs/save";
+	public static final java.util.List<Integer> TAX_YEARS = java.util.List.of(2025, 2026);
+	public static final int TAX_START_MONTH = 4;
+	public static final java.math.BigDecimal TAX_AMOUNT_MAX = new java.math.BigDecimal("10000000000");
+	public static final java.math.BigDecimal TAX_CAP_80C = new java.math.BigDecimal("150000");
+	public static final java.math.BigDecimal TAX_CAP_80D = new java.math.BigDecimal("100000");
+	public static final java.math.BigDecimal TAX_CAP_80CCD1B = new java.math.BigDecimal("50000");
+	public static final java.math.BigDecimal TAX_CAP_HOME_LOAN = new java.math.BigDecimal("200000");
+	public static final java.math.BigDecimal TAX_ADVANCE_MIN = new java.math.BigDecimal("10000");
+	public static final int[] TAX_ADVANCE_PERCENT = { 15, 45, 75, 100 };
+	public static final int[] TAX_ADVANCE_MONTHS = { 6, 9, 12, 3 };
 	public static final int OFFER_TITLE_MAX = 120;
 	public static final int OFFER_WORD_MAX = 40;
 	public static final int OFFER_WORDS_MAX = 20;
