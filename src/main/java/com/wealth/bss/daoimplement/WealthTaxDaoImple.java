@@ -52,4 +52,19 @@ public class WealthTaxDaoImple extends WealthBaseDaoImple implements IfWealthTax
 	public List<WealthTaxRuleEntity> findRules(int taxYear) {
 		return jdbcTemplate.query(TaxQueryConstants.FIND_RULES, new BeanPropertyRowMapper<>(WealthTaxRuleEntity.class), taxYear);
 	}
+
+	@Override
+	public List<com.wealth.common.model.dto.tax.TaxHoldingDto> findHoldings(String userId) {
+		return jdbcTemplate.query(TaxQueryConstants.FIND_HOLDINGS, new BeanPropertyRowMapper<>(com.wealth.common.model.dto.tax.TaxHoldingDto.class), userId);
+	}
+
+	@Override
+	public List<com.wealth.common.model.dto.tax.TaxHoldingDto> findClosedHoldings(String userId, LocalDate from, LocalDate to) {
+		return jdbcTemplate.query(TaxQueryConstants.FIND_CLOSED_HOLDINGS, new BeanPropertyRowMapper<>(com.wealth.common.model.dto.tax.TaxHoldingDto.class), userId, Date.valueOf(from), Date.valueOf(to));
+	}
+
+	@Override
+	public List<TaxIncomeLineDto> findInvestmentFlows(String userId, LocalDate from, LocalDate to) {
+		return jdbcTemplate.query(TaxQueryConstants.FIND_INVESTMENT_FLOWS, new BeanPropertyRowMapper<>(TaxIncomeLineDto.class), userId, Date.valueOf(from), Date.valueOf(to));
+	}
 }

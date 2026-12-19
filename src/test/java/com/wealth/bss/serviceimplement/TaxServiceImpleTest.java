@@ -132,4 +132,35 @@ class TaxServiceImpleTest {
 		assertEquals(2026, summary.getTaxYear());
 		assertEquals(LocalDate.of(2026, 4, 1).toString(), summary.getFromDay());
 	}
+
+	private static com.wealth.common.model.dto.tax.TaxHoldingDto holding(String assetClass, String currency, String invested, String value, String boughtOn) {
+		com.wealth.common.model.dto.tax.TaxHoldingDto h = new com.wealth.common.model.dto.tax.TaxHoldingDto();
+		h.setSymbol("X");
+		h.setAssetClass(assetClass);
+		h.setCurrency(currency);
+		h.setAccountCurrency(currency);
+		h.setInvestedValue(invested == null ? null : new BigDecimal(invested));
+		h.setCurrentValue(value == null ? null : new BigDecimal(value));
+		h.setBoughtOn(boughtOn);
+		return h;
+	}
+
+	@Test
+	void investmentsAreListedWithGainsAndOnlyRupeesAreAdded() {
+		String longAgo = LocalDate.now().minusMonths(18).toString();
+		String recent = LocalDate.now().minusMonths(3).toString();
+		when(dao.findHoldings(USER)).thenReturn(List.of(holding("indian_equity", "INR", "1000", "1500", longAgo), holding("indian_equity", "INR", "2000", "1800", recent),
+				holding("indian_mutual_fund", "INR", "500", null, null), holding("us_equity", "USD", "100", "130", null)));
+		com.wealth.common.model.dto.tax.TaxInvestmentsDto inv = service.summary(request(2026)).getInvestments();
+		assertEquals(0, new BigDecimal("3000").compareTo(inv.getInvested()));
+		assertEquals(0, new BigDecimal("3300").compareTo(inv.getCurrentValue()));
+		assertEquals(0, new BigDecimal("300").compareTo(inv.getGain()));
+		assertEquals(1, inv.getForeignCount());
+		assertEquals(1, inv.getUnpricedCount());
+		assertEquals("long", inv.getHoldings().get(0).getTerm());
+		assertEquals("short", inv.getHoldings().get(1).getTerm());
+		assertEquals("unknown", inv.getHoldings().get(2).getTerm());
+		assertEquals(0, new BigDecimal("30").compareTo(inv.getHoldings().get(3).getGain()));
+		assertEquals(2, inv.getUnknownTermCount());
+	}
 }

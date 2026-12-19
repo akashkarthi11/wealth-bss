@@ -581,6 +581,11 @@ public final class WealthServiceConstants {
 	public static final java.math.BigDecimal TAX_ADVANCE_MIN = new java.math.BigDecimal("10000");
 	public static final int[] TAX_ADVANCE_PERCENT = { 15, 45, 75, 100 };
 	public static final int[] TAX_ADVANCE_MONTHS = { 6, 9, 12, 3 };
+	public static final int TAX_EQUITY_LONG_MONTHS = 12;
+	public static final String TAX_CLASS_INDIAN_EQUITY = "indian_equity";
+	public static final String TAX_TERM_LONG = "long";
+	public static final String TAX_TERM_SHORT = "short";
+	public static final String TAX_TERM_UNKNOWN = "unknown";
 
 	// Passkeys (WebAuthn): another way to sign in. Origins are the only sites a passkey may be made or used on; the challenge lives 5 minutes and is used once.
 	public static final String PASSKEYS_BASE = "/wealth-service/api/v1/passkeys";

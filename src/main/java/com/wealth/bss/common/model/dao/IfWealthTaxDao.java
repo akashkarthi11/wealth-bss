@@ -22,4 +22,11 @@ public interface IfWealthTaxDao {
 	void saveInputs(String userId, TaxInputsDto inputs);
 
 	List<WealthTaxRuleEntity> findRules(int taxYear);
+
+	List<com.wealth.common.model.dto.tax.TaxHoldingDto> findHoldings(String userId);
+
+	List<com.wealth.common.model.dto.tax.TaxHoldingDto> findClosedHoldings(String userId, LocalDate from, LocalDate to);
+
+	// Money moved into investments in the year (label = category, count, amount).
+	List<TaxIncomeLineDto> findInvestmentFlows(String userId, LocalDate from, LocalDate to);
 }

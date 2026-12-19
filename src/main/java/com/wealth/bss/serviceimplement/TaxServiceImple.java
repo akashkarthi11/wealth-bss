@@ -171,8 +171,54 @@ public class TaxServiceImple implements IfTaxService {
 		summary.setBetterRegime(newBetter ? REGIME_NEW : REGIME_OLD);
 		BigDecimal liability = (newBetter ? resultNew : resultOld).totalTax().subtract(tds);
 		summary.setAdvance(advance(liability, from));
+		summary.setInvestments(investments(userId, from, to));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return summary;
+	}
+
+	// Everything the app knows about investments. Gains are not realised until a sale, so nothing here changes the tax; sales are typed in the gain boxes.
+	private com.wealth.common.model.dto.tax.TaxInvestmentsDto investments(String userId, LocalDate from, LocalDate to) {
+		com.wealth.common.model.dto.tax.TaxInvestmentsDto result = new com.wealth.common.model.dto.tax.TaxInvestmentsDto();
+		BigDecimal invested = BigDecimal.ZERO;
+		BigDecimal value = BigDecimal.ZERO;
+		LocalDate today = LocalDate.now(ZoneId.of(WealthServiceConstants.REWARD_ZONE));
+		for (com.wealth.common.model.dto.tax.TaxHoldingDto holding : taxDao.findHoldings(userId)) {
+			boolean rupees = WealthServiceConstants.CURRENCY_INR.equals(holding.getCurrency()) && WealthServiceConstants.CURRENCY_INR.equals(holding.getAccountCurrency());
+			if (holding.getCurrentValue() != null && holding.getInvestedValue() != null && holding.getCurrency() != null && holding.getCurrency().equals(holding.getAccountCurrency())) {
+				holding.setGain(holding.getCurrentValue().subtract(holding.getInvestedValue()));
+			}
+			holding.setTerm(term(holding, today));
+			if (WealthServiceConstants.TAX_TERM_UNKNOWN.equals(holding.getTerm())) {
+				result.setUnknownTermCount(result.getUnknownTermCount() + 1);
+			}
+			if (!rupees) {
+				result.setForeignCount(result.getForeignCount() + 1);
+			} else if (holding.getCurrentValue() == null) {
+				result.setUnpricedCount(result.getUnpricedCount() + 1);
+			} else if (holding.getInvestedValue() != null) {
+				invested = invested.add(holding.getInvestedValue());
+				value = value.add(holding.getCurrentValue());
+			}
+			result.getHoldings().add(holding);
+		}
+		result.setInvested(invested);
+		result.setCurrentValue(value);
+		result.setGain(value.subtract(invested));
+		result.setClosed(taxDao.findClosedHoldings(userId, from, to));
+		for (TaxIncomeLineDto flow : taxDao.findInvestmentFlows(userId, from, to)) {
+			flow.setCounted(false);
+			result.getFlows().add(flow);
+		}
+		return result;
+	}
+
+	// Only listed Indian shares have a rule here (12 months); every other class stays unknown rather than guessed.
+	private static String term(com.wealth.common.model.dto.tax.TaxHoldingDto holding, LocalDate today) {
+		if (holding.getBoughtOn() == null || !WealthServiceConstants.TAX_CLASS_INDIAN_EQUITY.equals(holding.getAssetClass())) {
+			return WealthServiceConstants.TAX_TERM_UNKNOWN;
+		}
+		LocalDate bought = LocalDate.parse(holding.getBoughtOn());
+		return bought.plusMonths(WealthServiceConstants.TAX_EQUITY_LONG_MONTHS).isAfter(today) ? WealthServiceConstants.TAX_TERM_SHORT : WealthServiceConstants.TAX_TERM_LONG;
 	}
 
 	private static List<TaxAdvanceDto> advance(BigDecimal liability, LocalDate from) {
