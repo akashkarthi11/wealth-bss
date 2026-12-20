@@ -65,6 +65,12 @@ public class BrokerUserServiceController implements IfBrokerUserServiceContract 
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<BrokerUserSaveRequestDto, Void>> values() throws KarthiException {
+		LOGGER.info("Entering broker values");
+		return responseTemplate.apires(brokerService.userValuesShown(), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<Boolean, Void>> remove() throws KarthiException {
 		LOGGER.info("Entering broker remove");
 		return responseTemplate.apires(brokerService.userRemove(), BaseError.Success);

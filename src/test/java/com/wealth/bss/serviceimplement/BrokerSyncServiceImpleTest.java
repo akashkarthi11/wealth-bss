@@ -2,6 +2,7 @@ package com.wealth.bss.serviceimplement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -224,6 +225,23 @@ class BrokerSyncServiceImpleTest {
 		assertEquals(BaseError.PROVIDER_INVALID, codeOf(() -> service.userSave(null)));
 		when(connections.findAll()).thenReturn(List.of());
 		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(() -> service.userSave(login("k", "", "", "", "", false))));
+	}
+
+	@Test
+	void theSavedValuesAreShownOnlyToTheirOwner() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		service.userSave(login("my-api-key", "A1", "1234", "JBSWY3DP", "00:11", false));
+
+		var shown = service.userValuesShown();
+
+		assertEquals("my-api-key", shown.getApiKey());
+		assertEquals("A1", shown.getClientCode());
+		assertEquals("1234", shown.getPin());
+		assertEquals("JBSWY3DP", shown.getTotpSecret());
+		assertEquals("00:11", shown.getMacAddress());
+		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("22222222-2222-2222-2222-222222222222");
+		assertNull(service.userValuesShown().getPin(), "another user sees nothing of the owner's login");
+		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
 	}
 
 	@Test

@@ -16,6 +16,9 @@ public interface IfBrokerSyncService {
 	// The signed-in user's own Angel One connection. The login is kept encrypted in the user's own connection row and never returned. A login saved earlier as the shared one is moved to its owner on first use.
 	BrokerUserStatusDto userStatus();
 
+	// The caller's own saved login values in plain text, for the show buttons on the Connections screen. Never logged, never cached.
+	BrokerUserSaveRequestDto userValuesShown();
+
 	// Saves the entered login values (a blank one keeps the saved value) and the daily-fetch switch. PROVIDER_NOT_FOUND when an admin has not added Angel One; PROVIDER_INVALID
 	// for a value that is too long or has a control character.
 	BrokerUserStatusDto userSave(BrokerUserSaveRequestDto request);

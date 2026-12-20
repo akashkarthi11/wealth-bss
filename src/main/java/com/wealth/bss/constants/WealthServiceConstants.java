@@ -542,6 +542,7 @@ public final class WealthServiceConstants {
 	public static final String BROKER_TEST = "/test";
 	public static final String BROKER_FETCH = "/fetch";
 	public static final String BROKER_REMOVE = "/remove";
+	public static final String BROKER_VALUES = "/values";
 	public static final int BROKER_VALUE_MAX = 200;
 	public static final String INDSTOCKS = "indstocks";
 	public static final String INDSTOCKS_BASE = "/wealth-service/api/v1/indstocks";

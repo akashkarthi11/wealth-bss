@@ -35,6 +35,9 @@ public interface IfBrokerUserServiceContract {
 	@PostMapping(WealthServiceConstants.BROKER_HISTORY)
 	ResponseEntity<ApiResponse<BrokerHistoryResultDto, Void>> history(@RequestBody(required = false) BrokerHistoryRequestDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.BROKER_VALUES)
+	ResponseEntity<ApiResponse<BrokerUserSaveRequestDto, Void>> values() throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.BROKER_REMOVE)
 	ResponseEntity<ApiResponse<Boolean, Void>> remove() throws KarthiException;
 }

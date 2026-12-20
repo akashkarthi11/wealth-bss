@@ -1167,6 +1167,18 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	}
 
 	@Override
+	public BrokerUserSaveRequestDto userValuesShown() {
+		Map<String, String> values = userValues(currentUser());
+		BrokerUserSaveRequestDto dto = new BrokerUserSaveRequestDto();
+		dto.setApiKey(values.get(KEY_API));
+		dto.setClientCode(values.get("clientCode"));
+		dto.setPin(values.get("pin"));
+		dto.setTotpSecret(values.get("totpSecret"));
+		dto.setMacAddress(values.get("macAddress"));
+		return dto;
+	}
+
+	@Override
 	public boolean userRemove() {
 		return userDao.delete(currentUser(), WealthServiceConstants.BROKER_ANGEL_ONE);
 	}
