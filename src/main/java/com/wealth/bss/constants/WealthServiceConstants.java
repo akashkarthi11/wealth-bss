@@ -571,6 +571,10 @@ public final class WealthServiceConstants {
 	public static final String TAX_BASE = "/wealth-service/api/v1/tax";
 	public static final String TAX_SUMMARY = "/summary";
 	public static final String TAX_INPUTS_SAVE = "/inputs/save";
+	public static final String TAX_HOLDING_DATE_SAVE = "/holding-date/save";
+	public static final String TAX_CLASS_US_EQUITY = "us_equity";
+	public static final int TAX_FOREIGN_LONG_MONTHS = 24;
+	public static final java.time.LocalDate TAX_EARLIEST_BUY_DAY = java.time.LocalDate.of(1990, 1, 1);
 	public static final java.util.List<Integer> TAX_YEARS = java.util.List.of(2025, 2026);
 	public static final int TAX_START_MONTH = 4;
 	public static final java.math.BigDecimal TAX_AMOUNT_MAX = new java.math.BigDecimal("10000000000");

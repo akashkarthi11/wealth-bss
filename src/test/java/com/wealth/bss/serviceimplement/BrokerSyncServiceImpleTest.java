@@ -75,6 +75,7 @@ class BrokerSyncServiceImpleTest {
 		investments = mock(IfWealthInvestmentDao.class);
 		cipher = new SettingsCipher(KEY);
 		angel = spy(new AngelOneClient());
+		org.mockito.Mockito.doReturn(List.of()).when(angel).trades(any(), any());
 		yahoo = mock(com.wealth.bss.config.YahooClient.class);
 		thirdParty = mock(IfThirdPartyService.class);
 		nexusCache = mock(IfNexusCacheService.class);
@@ -241,6 +242,37 @@ class BrokerSyncServiceImpleTest {
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId("22222222-2222-2222-2222-222222222222");
 		assertFalse(service.userStatus().isSaved(), "another user does not get the owner's login");
 		com.wealth.common.utils.generic.RequestHeaderUtil.setUserId(OWNER);
+	}
+
+	@Test
+	void aFetchSavesTodaysSharesTradesOnceAndAFailedTradeBookNeverFailsTheFetch() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		service.userSave(login("k", "A1", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", "1")), null)).when(angel).portfolio(any(), any());
+		org.mockito.Mockito.doReturn(List.of(new AngelOneClient.Trade("NSE", "LT-EQ", "BUY", new java.math.BigDecimal("3"), new java.math.BigDecimal("3500.5"), "O1", "F1"))).when(angel).trades(any(), any());
+		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
+
+		service.userFetch();
+		service.userFetch();
+
+		var saved = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(investments, org.mockito.Mockito.times(1)).saveBrokerTrades(eq("owner"), eq(OWNER), eq("angel-one"), saved.capture());
+		var row = (com.wealth.bss.common.model.entity.WealthBrokerTradeEntity) saved.getValue().get(0);
+		assertEquals("LT", row.getSymbol());
+		assertEquals("buy", row.getSide());
+		assertEquals("O1:F1", row.getTradeId());
+	}
+
+	@Test
+	void aTradeBookFailureDoesNotFailTheFetch() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null)));
+		service.userSave(login("k", "A1", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doReturn(new AngelOneClient.Portfolio(List.of(holding("LT-EQ", "NSE", "1", "1", "1")), null)).when(angel).portfolio(any(), any());
+		org.mockito.Mockito.doThrow(new IllegalStateException("Angel One refused the request")).when(angel).trades(any(), any());
+		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
+
+		assertEquals("2 holdings, 1 closed", service.userFetch().getFetchNote());
+		verify(investments, never()).saveBrokerTrades(any(), any(), any(), anyList());
 	}
 
 	@Test

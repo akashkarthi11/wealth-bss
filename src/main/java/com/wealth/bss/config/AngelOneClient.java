@@ -41,6 +41,7 @@ public class AngelOneClient {
 	private static final String FUNDS = "/rest/secure/angelbroking/user/v1/getRMS";
 	private static final String CANDLES = "/rest/secure/angelbroking/historical/v1/getCandleData";
 	private static final String SEARCH = "/rest/secure/angelbroking/order/v1/searchScrip";
+	private static final String TRADE_BOOK = "/rest/secure/angelbroking/order/v1/getTradeBook";
 	private static final String BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 	private static final int SECONDS = 15;
 	private static final long SESSION_MILLIS = 6L * 60 * 60 * 1000;
@@ -171,6 +172,50 @@ public class AngelOneClient {
 	// The holdings with an access token already got from login (so one sign-in serves the holdings and every candle call).
 	public List<Holding> holdingsWith(String baseUrl, Credentials credentials, String token) {
 		return readHoldings(baseUrl, credentials, token);
+	}
+
+	// One executed share trade of today as Angel One reports it; side is BUY or SELL. The trade book carries a time but no date, so the caller dates it.
+	public record Trade(String exchange, String symbol, String side, BigDecimal quantity, BigDecimal price, String orderId, String fillId) {
+	}
+
+
+	// Today's trades with the kept sign-in (up to 6 hours old); when Angel One refuses it, signs in again once and retries.
+	public List<Trade> trades(String baseUrl, Credentials credentials) {
+		Session kept = sessions.get(credentials.clientCode());
+		if (kept != null && System.currentTimeMillis() - kept.at() < SESSION_MILLIS) {
+			try {
+				return readTrades(baseUrl, credentials, kept.token());
+			} catch (IllegalStateException e) {
+				sessions.remove(credentials.clientCode());
+			}
+		}
+		return readTrades(baseUrl, credentials, login(baseUrl, credentials));
+	}
+	// Today's executed trades (Angel One keeps no older ones). Futures and options are left out; IllegalStateException with Angel One's short message when it refuses.
+	private List<Trade> readTrades(String baseUrl, Credentials credentials, String token) {
+		try {
+			JsonNode answer = send("tradebook", request(baseUrl + TRADE_BOOK, credentials).header("Authorization", "Bearer " + token).GET().build());
+			List<Trade> result = new ArrayList<>();
+			JsonNode rows = answer.path("data");
+			if (!rows.isArray()) {
+				return result;
+			}
+			for (JsonNode row : rows) {
+				String side = row.path("transactiontype").asText("").toUpperCase(Locale.ROOT);
+				BigDecimal quantity = decimal(row, "fillsize");
+				if (!row.path("instrumenttype").asText("").isBlank() || !("BUY".equals(side) || "SELL".equals(side)) || quantity.signum() <= 0 || row.path("tradingsymbol").asText("").isBlank()) {
+					continue;
+				}
+				result.add(new Trade(row.path("exchange").asText(""), row.path("tradingsymbol").asText(""), side, quantity, decimal(row, "fillprice"), row.path("orderid").asText(""),
+						row.path("fillid").asText("")));
+			}
+			return result;
+		} catch (IOException e) {
+			throw new IllegalStateException("Angel One could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Angel One call was interrupted");
+		}
 	}
 
 	// The daily closes of one share from the candle history, oldest first. An empty list when Angel One has no candles for the range; IllegalStateException with Angel One's short

@@ -65,6 +65,24 @@ public class YahooClient {
 		return candles;
 	}
 
+	// The daily candles of one symbol (open, high, low, close, volume), oldest first, time written as Angel One writes a day. A day with a missing price is left out. Same refusals as dailyCloses.
+	public List<AngelOneClient.Bar> dailyBars(String baseUrl, String symbol, LocalDate from, LocalDate to) {
+		JsonNode result = chart(baseUrl, symbol, from, to, "1d");
+		JsonNode timestamps = result.path("timestamp");
+		JsonNode quote = result.path("indicators").path("quote").path(0);
+		List<AngelOneClient.Bar> bars = new ArrayList<>();
+		for (int i = 0; i < timestamps.size(); i++) {
+			BigDecimal open = price(quote.path("open").get(i));
+			BigDecimal high = price(quote.path("high").get(i));
+			BigDecimal low = price(quote.path("low").get(i));
+			BigDecimal close = price(quote.path("close").get(i));
+			if (open != null && high != null && low != null && close != null) {
+				bars.add(new AngelOneClient.Bar(day(timestamps.get(i)) + "T00:00:00+05:30", open, high, low, close, quote.path("volume").path(i).asLong(0)));
+			}
+		}
+		return bars;
+	}
+
 	// The last price one symbol traded at on one day in India, from Yahoo's hourly bars, or null when it did not trade that day (a weekend or a holiday). For a day the daily
 	// bars leave out although the market was open. Hourly bars reach back about two years: an older day is refused, and fails like any other refusal.
 	public BigDecimal lastTradeOfDay(String baseUrl, String symbol, LocalDate day) {

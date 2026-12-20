@@ -43,6 +43,7 @@ import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.config.AngelOneClient.Credentials;
 import com.wealth.bss.config.NseFilingClient;
+import com.wealth.bss.config.YahooClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -107,6 +108,9 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	private final AtomicBoolean running = new AtomicBoolean(false);
 	private final ObjectMapper mapper = new ObjectMapper();
 	private AiAgentClient agent;
+	private YahooClient yahoo;
+	// Yahoo's address while a scan runs; null when Yahoo is not set up. Daily candles come from it when Angel One refuses or does not sign in.
+	volatile String yahooBase;
 	private IfDiscover2FinancialsService financials;
 	private IfWealthResearchSourceDao sourceDao;
 	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
@@ -146,6 +150,12 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
 		this.worker = worker;
+	}
+
+	// Optional: without Yahoo (tests) a refusal from Angel One is final for that share.
+	@Autowired(required = false)
+	void setYahoo(YahooClient yahoo) {
+		this.yahoo = yahoo;
 	}
 
 	// Optional: without the AI agent client (tests) nothing is verified.
@@ -209,24 +219,35 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 	private void scanAll() {
-		WealthConnectionEntity row = connectionDao.findAll().stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())).findFirst().orElse(null);
+		List<WealthConnectionEntity> connections = connectionDao.findAll();
+		WealthConnectionEntity row = connections.stream().filter(r -> WealthServiceConstants.BROKER_ANGEL_ONE.equals(r.getProvider())).findFirst().orElse(null);
+		WealthConnectionEntity yahooRow = yahoo == null ? null : connections.stream().filter(r -> WealthServiceConstants.PRICE_SOURCE_YAHOO.equals(r.getProvider()) && r.isEnabled() && r.getBaseUrl() != null && !r.getBaseUrl().isBlank()).findFirst().orElse(null);
+		yahooBase = yahooRow == null ? null : yahooRow.getBaseUrl();
+		String baseUrl = null;
+		Credentials login = null;
+		String token = null;
 		if (row == null || !row.isEnabled() || row.getBaseUrl() == null || row.getBaseUrl().isBlank()) {
-			LOGGER.warn("Order block scan not started: Angel One is not set up");
+			LOGGER.warn("Order block scan: Angel One is not set up");
+		} else {
+			login = firstLogin();
+			if (login == null) {
+				LOGGER.warn("Order block scan: no user has a complete Angel One login");
+			} else {
+				baseUrl = row.getBaseUrl();
+				try {
+					OrderBlockServiceImple.pace();
+					token = angelOne.login(baseUrl, login);
+				} catch (IllegalStateException e) {
+					LOGGER.warn("Order block scan: Angel One did not sign in: " + e.getMessage());
+				}
+			}
+		}
+		if (token == null && yahooBase == null) {
+			LOGGER.warn("Order block scan not started: no Angel One sign-in and no Yahoo");
 			return;
 		}
-		Credentials login = firstLogin();
-		if (login == null) {
-			LOGGER.warn("Order block scan not started: no user has a complete Angel One login");
-			return;
-		}
-		String baseUrl = row.getBaseUrl();
-		String token;
-		try {
-			OrderBlockServiceImple.pace();
-			token = angelOne.login(baseUrl, login);
-		} catch (IllegalStateException e) {
-			LOGGER.warn("Order block scan not started: " + e.getMessage());
-			return;
+		if (token == null) {
+			LOGGER.warn("Order block scan runs on Yahoo's daily candles alone");
 		}
 		List<WealthDiscoveryStockEntity> universe = scanOrder();
 		ZonedDateTime now = ZonedDateTime.now(clock);
@@ -236,22 +257,38 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		int inARow = 0;
 		int pauses = 0;
 		try {
-			loadTopCandles(baseUrl, login, token, now);
+			if (token != null) {
+				loadTopCandles(baseUrl, login, token, now);
+			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("Order block candles of the top shares could not be read first (" + e.getClass().getSimpleName() + ")");
 		}
 		for (WealthDiscoveryStockEntity stock : universe) {
 			try {
-				String symbolToken = tokenOf(baseUrl, login, token, stock.getSymbol());
-				if (symbolToken == null) {
-					skipped++;
-					continue;
+				DailyKept kept = null;
+				List<Bar> quarters = List.of();
+				try {
+					if (token != null) {
+						String symbolToken = tokenOf(baseUrl, login, token, stock.getSymbol());
+						if (symbolToken == null) {
+							skipped++;
+							continue;
+						}
+						kept = dailyKept(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
+						OrderBlockServiceImple.pace();
+						quarters = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, INTRADAY, now.minusDays(INTRADAY_DAYS).withHour(9).withMinute(15).format(ASK),
+								now.format(ASK));
+					}
+				} catch (IllegalStateException e) {
+					if (yahooBase == null) {
+						throw e;
+					}
+					LOGGER.warn("Order block candles from Angel One refused, using Yahoo | symbol=" + stock.getSymbol() + ": " + e.getMessage());
 				}
-				DailyKept kept = dailyKept(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
+				if (kept == null) {
+					kept = yahooKept(stock.getSymbol(), now);
+				}
 				List<Bar> days = kept.bars();
-				OrderBlockServiceImple.pace();
-				List<Bar> quarters = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, INTRADAY, now.minusDays(INTRADAY_DAYS).withHour(9).withMinute(15).format(ASK),
-						now.format(ASK));
 				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, days),
 						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters), kept.weekly());
 				inARow = 0;
@@ -278,7 +315,9 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			}
 		}
 		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
-		loadIndex(baseUrl, login, token, now);
+		if (token != null) {
+			loadIndex(baseUrl, login, token, now);
+		}
 		try {
 			verifyTop(now);
 		} catch (RuntimeException e) {
@@ -602,6 +641,27 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			tokens.put(symbol, found);
 		}
 		return found;
+	}
+
+	// The same daily and weekly candles from Yahoo (about five years, one call), kept for the day like Angel One's. IllegalStateException when Yahoo refuses or has none, so the share counts as failed.
+	DailyKept yahooKept(String symbol, ZonedDateTime now) {
+		DailyKept kept = daily.get(symbol);
+		if (kept != null && kept.day().equals(now.toLocalDate())) {
+			return kept;
+		}
+		if (yahoo == null || yahooBase == null) {
+			throw new IllegalStateException("Yahoo is not set up");
+		}
+		OrderBlockServiceImple.pace();
+		List<Bar> all = yahoo.dailyBars(yahooBase, symbol + WealthServiceConstants.YAHOO_SUFFIX_NSE, now.minusDays(OrderBlockServiceImple.LONG_DAYS).toLocalDate(), now.toLocalDate());
+		if (all.isEmpty()) {
+			throw new IllegalStateException("Yahoo has no candles for " + symbol);
+		}
+		String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
+		List<Bar> recent = all.stream().filter(bar -> bar.time().compareTo(since) >= 0).toList();
+		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all, false)));
+		daily.put(symbol, fresh);
+		return fresh;
 	}
 
 	// One daily call of about five years: the last DAILY_DAYS days are the daily candles as before, the whole run is built into weekly candles for the long-term blocks.

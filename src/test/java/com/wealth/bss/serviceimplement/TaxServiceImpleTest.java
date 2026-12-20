@@ -163,4 +163,46 @@ class TaxServiceImpleTest {
 		assertEquals(0, new BigDecimal("30").compareTo(inv.getHoldings().get(3).getGain()));
 		assertEquals(2, inv.getUnknownTermCount());
 	}
+
+	private static com.wealth.common.model.dto.tax.TaxHoldingDateDto dated(String day) {
+		com.wealth.common.model.dto.tax.TaxHoldingDateDto r = new com.wealth.common.model.dto.tax.TaxHoldingDateDto();
+		r.setTaxYear(2026);
+		r.setAccountId("11111111-1111-1111-1111-111111111111");
+		r.setInstrumentId("22222222-2222-2222-2222-222222222222");
+		r.setBoughtOn(day);
+		return r;
+	}
+
+	@Test
+	void aBuyDateIsSavedForTheCallersOwnHoldingOnly() {
+		when(dao.saveBoughtOn(any(), any(), any(), any())).thenReturn(true);
+		service.saveHoldingDate(dated("2025-01-10"));
+		verify(dao).saveBoughtOn(USER, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", LocalDate.of(2025, 1, 10));
+		service.saveHoldingDate(dated(""));
+		verify(dao).saveBoughtOn(USER, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", null);
+		when(dao.saveBoughtOn(any(), any(), any(), any())).thenReturn(false);
+		assertThrows(KarthiException.class, () -> service.saveHoldingDate(dated("2025-01-10")));
+	}
+
+	@Test
+	void aBadBuyDateIsRefused() {
+		assertThrows(KarthiException.class, () -> service.saveHoldingDate(dated("next week")));
+		assertThrows(KarthiException.class, () -> service.saveHoldingDate(dated(LocalDate.now().plusDays(5).toString())));
+		assertThrows(KarthiException.class, () -> service.saveHoldingDate(dated("1980-01-01")));
+		com.wealth.common.model.dto.tax.TaxHoldingDateDto bad = dated("2025-01-10");
+		bad.setAccountId("x");
+		assertThrows(KarthiException.class, () -> service.saveHoldingDate(bad));
+		verify(dao, never()).saveBoughtOn(any(), any(), any(), any());
+	}
+
+	@Test
+	void foreignSharesBecomeLongTermAfterTwentyFourMonths() {
+		com.wealth.common.model.dto.tax.TaxHoldingDto us = holding("us_equity", "USD", "100", "130", LocalDate.now().minusMonths(18).toString());
+		com.wealth.common.model.dto.tax.TaxHoldingDto old = holding("us_equity", "USD", "100", "130", LocalDate.now().minusMonths(30).toString());
+		when(dao.findHoldings(USER)).thenReturn(List.of(us, old));
+		com.wealth.common.model.dto.tax.TaxInvestmentsDto inv = service.summary(request(2026)).getInvestments();
+		assertEquals("short", inv.getHoldings().get(0).getTerm());
+		assertEquals("long", inv.getHoldings().get(1).getTerm());
+		assertEquals(LocalDate.now().minusMonths(18).plusMonths(24).toString(), inv.getHoldings().get(0).getLongTermFrom());
+	}
 }

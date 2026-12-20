@@ -67,4 +67,11 @@ public class WealthTaxDaoImple extends WealthBaseDaoImple implements IfWealthTax
 	public List<TaxIncomeLineDto> findInvestmentFlows(String userId, LocalDate from, LocalDate to) {
 		return jdbcTemplate.query(TaxQueryConstants.FIND_INVESTMENT_FLOWS, new BeanPropertyRowMapper<>(TaxIncomeLineDto.class), userId, Date.valueOf(from), Date.valueOf(to));
 	}
+
+	@Override
+	@Transactional
+	public boolean saveBoughtOn(String userId, String accountId, String instrumentId, LocalDate boughtOn) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(TaxQueryConstants.SAVE_BOUGHT_ON, boughtOn == null ? null : Date.valueOf(boughtOn), userId, accountId, instrumentId) > 0;
+	}
 }

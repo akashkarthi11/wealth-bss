@@ -21,4 +21,7 @@ public interface IfTaxServiceContract {
 
 	@PostMapping(WealthServiceConstants.TAX_INPUTS_SAVE)
 	ResponseEntity<ApiResponse<TaxSummaryDto, Void>> saveInputs(@RequestBody TaxInputsDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.TAX_HOLDING_DATE_SAVE)
+	ResponseEntity<ApiResponse<TaxSummaryDto, Void>> saveHoldingDate(@RequestBody com.wealth.common.model.dto.tax.TaxHoldingDateDto request) throws KarthiException;
 }

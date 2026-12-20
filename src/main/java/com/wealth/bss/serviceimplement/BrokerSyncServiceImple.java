@@ -35,6 +35,7 @@ import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
+import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
@@ -104,6 +105,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	// Per user, the holdings last seen by the timed fetch (for the holiday guard). In memory: a restart starts the count again.
 	private final Map<String, Run> runs = new ConcurrentHashMap<>();
 	private static final String HISTORY_KEY = "all";
+	private static final int TRADES_EVERY_MINUTES = 30;
+	private final Map<String, Long> tradesAsked = new ConcurrentHashMap<>();
 	private static final int STORE_FAILED = -1;
 	private static final int STORE_SKIPPED = -2;
 	// Stocks that were asked for days older than their first stored close and had none (a recent listing), so they are not asked again until the BSS restarts.
@@ -465,12 +468,43 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.BROKER_PRICE_SOURCE, holdings);
 		saveCash(ownerUserId, accountId, cash, now, actor);
+		captureTrades(baseUrl, login, ownerUserId, actor);
 		if (WealthServiceConstants.ACTOR_CRON.equals(actor)) {
 			track(ownerUserId, signature(fetched));
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, ownerUserId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, ownerUserId);
 		return result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed";
+	}
+
+	// Saves today's Angel One trades (the trade book has no older ones) and never fails the fetch. At most one ask per user every TRADES_EVERY_MINUTES.
+	private void captureTrades(String baseUrl, Credentials login, String ownerUserId, String actor) {
+		long now = clock.millis();
+		Long last = tradesAsked.get(ownerUserId);
+		if (last != null && now - last < TRADES_EVERY_MINUTES * 60_000L) {
+			return;
+		}
+		tradesAsked.put(ownerUserId, now);
+		try {
+			LocalDate today = LocalDate.now(clock);
+			List<WealthBrokerTradeEntity> rows = new ArrayList<>();
+			for (AngelOneClient.Trade t : angelOne.trades(baseUrl, login)) {
+				WealthBrokerTradeEntity row = new WealthBrokerTradeEntity();
+				row.setTradeId(t.orderId() + ":" + (t.fillId().isEmpty() ? t.price().toPlainString() + ":" + t.quantity().toPlainString() : t.fillId()));
+				row.setSymbol(shareSymbol(t.symbol()));
+				row.setExchange(t.exchange());
+				row.setSide(t.side().toLowerCase(java.util.Locale.ROOT));
+				row.setQuantity(t.quantity());
+				row.setPrice(t.price());
+				row.setTradeDate(today);
+				rows.add(row);
+			}
+			if (!rows.isEmpty()) {
+				investmentDao.saveBrokerTrades(actor, ownerUserId, WealthServiceConstants.BROKER_ANGEL_ONE, rows);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("Angel One trade book not saved: " + e.getMessage());
+		}
 	}
 
 	// The cash in the trading account is kept as a reported balance of the demat account (an estimate: Angel One's figure may include margin). It is not the account's value

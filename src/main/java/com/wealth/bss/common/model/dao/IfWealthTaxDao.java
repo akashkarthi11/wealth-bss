@@ -29,4 +29,7 @@ public interface IfWealthTaxDao {
 
 	// Money moved into investments in the year (label = category, count, amount).
 	List<TaxIncomeLineDto> findInvestmentFlows(String userId, LocalDate from, LocalDate to);
+
+	// Sets (or clears, with null) the buy day of one of the user's holdings; false when no such holding.
+	boolean saveBoughtOn(String userId, String accountId, String instrumentId, LocalDate boughtOn);
 }

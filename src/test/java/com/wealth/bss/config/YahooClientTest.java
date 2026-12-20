@@ -64,6 +64,19 @@ class YahooClientTest {
 	}
 
 	@Test
+	void dailyBarsCarryOpenHighLowCloseAndVolumeAndALeftOutGapDay() {
+		answer = "{\"chart\":{\"result\":[{\"timestamp\":[1764115200,1764201600],\"indicators\":{\"quote\":[{\"open\":[100.0,null],\"high\":[103.5,104],\"low\":[99.25,100],\"close\":[101.5,102],\"volume\":[5000,6000]}]}}],\"error\":null}}";
+
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = client.dailyBars(base, "HAL.NS", LocalDate.of(2025, 11, 26), LocalDate.of(2025, 11, 27));
+
+		assertEquals(1, bars.size(), "a day with a missing price is left out");
+		assertEquals("2025-11-26T00:00:00+05:30", bars.get(0).time());
+		assertEquals(0, new java.math.BigDecimal("103.5").compareTo(bars.get(0).high()));
+		assertEquals(0, new java.math.BigDecimal("99.25").compareTo(bars.get(0).low()));
+		assertEquals(5000L, bars.get(0).volume());
+	}
+
+	@Test
 	void aCloseWrittenOutLongIsRoundedToThePriceThatWasMeant() {
 		answer = "{\"chart\":{\"result\":[{\"timestamp\":[1764115200],\"indicators\":{\"quote\":[{\"close\":[101.30000305175781]}]}}],\"error\":null}}";
 

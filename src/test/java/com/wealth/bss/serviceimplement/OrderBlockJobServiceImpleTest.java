@@ -580,6 +580,32 @@ class OrderBlockJobServiceImpleTest {
 	}
 
 	@Test
+	void whenAngelOneGivesNothingTheDailyCandlesComeFromYahooAndAreKeptForTheDay() {
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = new ArrayList<>();
+		java.time.LocalDate day = java.time.LocalDate.of(2026, 1, 1);
+		for (int i = 0; i < 300; i++) {
+			bars.add(dayBar(day.plusDays(i).toString(), 100 + i, 102 + i, 99 + i, 101 + i, 1000));
+		}
+		when(yahoo.dailyBars(any(), org.mockito.ArgumentMatchers.eq("ITC.NS"), any(), any())).thenReturn(bars);
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class),
+				mock(IfWealthOrderBlockDao.class), mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.setYahoo(yahoo);
+		job.yahooBase = "https://yahoo.example.test";
+
+		OrderBlockJobServiceImple.DailyKept kept = job.yahooKept("ITC", java.time.ZonedDateTime.now(clock));
+		assertNotNull(kept.weekly());
+		assertEquals(false, kept.bars().isEmpty());
+		assertNotNull(job.daily.get("ITC"));
+		job.yahooKept("ITC", java.time.ZonedDateTime.now(clock));
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), any(), any(), any());
+
+		when(yahoo.dailyBars(any(), org.mockito.ArgumentMatchers.eq("NONE.NS"), any(), any())).thenReturn(new ArrayList<>());
+		org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> job.yahooKept("NONE", java.time.ZonedDateTime.now(clock)));
+	}
+
+	@Test
 	void theSharesHeldAreScannedFirstAndNotRepeatedFromTheIndexList() {
 		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);
 		when(discovery.findHeldShares()).thenReturn(List.of(stockOf("ITC"), stockOf("ZZZ")));

@@ -62,6 +62,31 @@ public class TaxServiceImple implements IfTaxService {
 		return build(userId, taxYear);
 	}
 
+	@Override
+	public TaxSummaryDto saveHoldingDate(com.wealth.common.model.dto.tax.TaxHoldingDateDto request) {
+		if (request == null || request.getAccountId() == null || !request.getAccountId().matches(WealthServiceConstants.UUID_PATTERN) || request.getInstrumentId() == null
+				|| !request.getInstrumentId().matches(WealthServiceConstants.UUID_PATTERN)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		int taxYear = year(request.getTaxYear());
+		LocalDate day = null;
+		if (request.getBoughtOn() != null && !request.getBoughtOn().isBlank()) {
+			try {
+				day = LocalDate.parse(request.getBoughtOn().trim());
+			} catch (java.time.format.DateTimeParseException e) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			if (day.isAfter(LocalDate.now(ZoneId.of(WealthServiceConstants.REWARD_ZONE))) || day.isBefore(WealthServiceConstants.TAX_EARLIEST_BUY_DAY)) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		if (!taxDao.saveBoughtOn(userId, request.getAccountId(), request.getInstrumentId(), day)) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		return build(userId, taxYear);
+	}
+
 	private static List<BigDecimal> amounts(TaxInputsDto i) {
 		return java.util.Arrays.asList(i.getGrossSalary(), i.getTdsSalary(), i.getProfessionalTax(), i.getHraExemption(), i.getTdsOther(), i.getAdvanceTaxPaid(), i.getDeduction80c(),
 				i.getDeduction80d(), i.getDeduction80ccd1b(), i.getHomeLoanInterest(), i.getDeductionOther(), i.getStcgEquity(), i.getLtcgEquity(), i.getStcgOther(), i.getLtcgOther());
@@ -212,13 +237,16 @@ public class TaxServiceImple implements IfTaxService {
 		return result;
 	}
 
-	// Only listed Indian shares have a rule here (12 months); every other class stays unknown rather than guessed.
+	// Only two classes have a rule here: listed Indian shares (12 months) and foreign shares (24 months); every other class stays unknown rather than guessed.
 	private static String term(com.wealth.common.model.dto.tax.TaxHoldingDto holding, LocalDate today) {
-		if (holding.getBoughtOn() == null || !WealthServiceConstants.TAX_CLASS_INDIAN_EQUITY.equals(holding.getAssetClass())) {
+		int months = WealthServiceConstants.TAX_CLASS_INDIAN_EQUITY.equals(holding.getAssetClass()) ? WealthServiceConstants.TAX_EQUITY_LONG_MONTHS
+				: WealthServiceConstants.TAX_CLASS_US_EQUITY.equals(holding.getAssetClass()) ? WealthServiceConstants.TAX_FOREIGN_LONG_MONTHS : 0;
+		if (holding.getBoughtOn() == null || months == 0) {
 			return WealthServiceConstants.TAX_TERM_UNKNOWN;
 		}
-		LocalDate bought = LocalDate.parse(holding.getBoughtOn());
-		return bought.plusMonths(WealthServiceConstants.TAX_EQUITY_LONG_MONTHS).isAfter(today) ? WealthServiceConstants.TAX_TERM_SHORT : WealthServiceConstants.TAX_TERM_LONG;
+		LocalDate longFrom = LocalDate.parse(holding.getBoughtOn()).plusMonths(months);
+		holding.setLongTermFrom(longFrom.toString());
+		return longFrom.isAfter(today) ? WealthServiceConstants.TAX_TERM_SHORT : WealthServiceConstants.TAX_TERM_LONG;
 	}
 
 	private static List<TaxAdvanceDto> advance(BigDecimal liability, LocalDate from) {

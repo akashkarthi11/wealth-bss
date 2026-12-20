@@ -14,6 +14,7 @@ import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
+import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
@@ -121,6 +122,18 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 		int closed = jdbcTemplate.update(QueryConstants.CLOSE_MISSING_HOLDINGS, accountId, String.join(",", kept));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | saved=" + kept.size() + " closed=" + closed);
 		return new int[] { kept.size(), closed };
+	}
+
+	@Override
+	@Transactional
+	public int saveBrokerTrades(String actor, String userId, String broker, List<WealthBrokerTradeEntity> trades) {
+		setActor(actor);
+		int added = 0;
+		for (WealthBrokerTradeEntity t : trades) {
+			added += jdbcTemplate.update(QueryConstants.INSERT_BROKER_TRADE, userId, broker, t.getTradeId(), t.getSymbol(), t.getIsin(), t.getExchange(), t.getSide(), t.getQuantity(), t.getPrice(),
+					java.sql.Date.valueOf(t.getTradeDate()));
+		}
+		return added;
 	}
 
 	@Override

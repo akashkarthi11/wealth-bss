@@ -38,4 +38,10 @@ public class TaxServiceController implements IfTaxServiceContract {
 		LOGGER.info("Entering tax saveInputs");
 		return responseTemplate.apires(taxService.saveInputs(request), BaseError.Success);
 	}
+
+	@Override
+	public ResponseEntity<ApiResponse<TaxSummaryDto, Void>> saveHoldingDate(com.wealth.common.model.dto.tax.TaxHoldingDateDto request) throws KarthiException {
+		LOGGER.info("Entering tax saveHoldingDate");
+		return responseTemplate.apires(taxService.saveHoldingDate(request), BaseError.Success);
+	}
 }

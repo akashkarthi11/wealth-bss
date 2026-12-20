@@ -11,6 +11,7 @@ import com.wealth.bss.common.model.entity.WealthPriceHistoryRowEntity;
 import com.wealth.bss.common.model.entity.WealthPriceHistorySummaryEntity;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingDetailEntity;
+import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 
 public interface IfWealthInvestmentDao {
@@ -38,6 +39,9 @@ public interface IfWealthInvestmentDao {
 	String findInstrumentPriceSource(String instrumentId);
 
 	int[] saveBrokerHoldings(String actor, String accountId, String priceSource, List<WealthHoldingEntity> holdings);
+
+	// Saves trades a broker reported; a trade already saved (same user, broker and trade id) is left as it is. Returns how many were new.
+	int saveBrokerTrades(String actor, String userId, String broker, List<WealthBrokerTradeEntity> trades);
 
 	// The id of the instrument with this asset class and symbol, or null when there is none.
 	String findInstrumentId(String assetClass, String symbol);
