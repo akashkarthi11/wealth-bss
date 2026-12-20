@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,6 +31,8 @@ public class UpstoxClient {
 	private static final KarthiLogger LOGGER = new KarthiLogger(UpstoxClient.class);
 	private static final String PROVIDER = "upstox";
 	private static final int SECONDS = 15;
+	private static final int TRADE_PAGE_SIZE = 100;
+	private static final int TRADE_PAGES_MAX = 50;
 	private static final ObjectMapper JSON = new ObjectMapper();
 
 	// One holding as Upstox reports it. quantity is the number held as Upstox gives it; t1Quantity is the part bought but not yet delivered, when Upstox states it.
@@ -150,6 +153,42 @@ public class UpstoxClient {
 			}
 			result.add(new Holding(symbol, item.path("isin").asText(""), item.path("exchange").asText(""), decimal(item, "quantity"), decimal(item, "average_price"), decimal(item, "last_price"),
 					item.path("product").asText("").trim(), optional(item, "t1_quantity"), optional(item, "collateral_quantity"), optional(item, "close_price"), optional(item, "pnl")));
+		}
+		return result;
+	}
+
+	// One executed share trade from Upstox's trade history; side is BUY or SELL.
+	public record Trade(String id, String symbol, String isin, String exchange, String side, BigDecimal quantity, BigDecimal price, LocalDate day) {
+	}
+
+	// The equity trades done between two days (Upstox keeps the last 3 financial years; one window should stay inside one financial year), page by page. Rows without a date, a side or a quantity are left out.
+	public List<Trade> trades(String baseUrl, String accessToken, LocalDate from, LocalDate to) {
+		List<Trade> result = new ArrayList<>();
+		int pages = 1;
+		for (int page = 1; page <= pages && page <= TRADE_PAGES_MAX; page++) {
+			String url = root(baseUrl) + WealthServiceConstants.UPSTOX_TRADES_PATH + "?segment=EQ&start_date=" + from + "&end_date=" + to + "&page_number=" + page + "&page_size=" + TRADE_PAGE_SIZE;
+			JsonNode answer = send("trades", signed(url, accessToken), true);
+			pages = answer.path("meta_data").path("page").path("total_pages").asInt(1);
+			JsonNode rows = answer.path("data");
+			if (!rows.isArray()) {
+				break;
+			}
+			for (JsonNode row : rows) {
+				String side = row.path("transaction_type").asText("").trim().toUpperCase(java.util.Locale.ROOT);
+				BigDecimal quantity = decimal(row, "quantity");
+				String id = row.path("trade_id").asText("").trim();
+				String symbol = firstText(row, "symbol", "scrip_name");
+				LocalDate day;
+				try {
+					day = LocalDate.parse(row.path("trade_date").asText("").trim());
+				} catch (java.time.format.DateTimeParseException e) {
+					continue;
+				}
+				if (id.isEmpty() || symbol.isEmpty() || quantity.signum() <= 0 || !("BUY".equals(side) || "SELL".equals(side))) {
+					continue;
+				}
+				result.add(new Trade(id, symbol, row.path("isin").asText("").trim(), row.path("exchange").asText("").trim(), side, quantity, decimal(row, "price"), day));
+			}
 		}
 		return result;
 	}

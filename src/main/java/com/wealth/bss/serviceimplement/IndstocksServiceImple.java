@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import com.wealth.bss.common.model.dao.IfWealthUserConnectionDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
@@ -71,6 +73,9 @@ public class IndstocksServiceImple implements IfIndstocksService {
 	private final IfNexusReadService nexusReadService;
 	private final SettingsCipher cipher;
 	private final IndstocksClient client;
+	private static final int TRADES_EVERY_MINUTES = 30;
+	private static final int TRADE_SYMBOL_MAX = 60;
+	private final Map<String, Long> tradesAsked = new java.util.concurrent.ConcurrentHashMap<>();
 	private final Clock clock;
 
 	@Autowired
@@ -282,6 +287,7 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		}
 		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.INDSTOCKS, holdings);
 		String usNote = saveUs(userId, provider, values.get(KEY_TOKEN), actor, now);
+		captureTrades(provider.getBaseUrl(), values.get(KEY_TOKEN), userId, actor);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
 		values.put(KEY_FETCH_AT, String.valueOf(clock.millis()));
@@ -290,6 +296,39 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "ok");
 		LOGGER.info("INDstocks fetch done | holdings=" + result[0]);
 		return true;
+	}
+
+	// Saves today's equity orders that traded (INDstocks keeps no older ones); matched to a holding by ISIN. Never fails the fetch; asked at most once every TRADES_EVERY_MINUTES per user.
+	private void captureTrades(String baseUrl, String token, String userId, String actor) {
+		long now = clock.millis();
+		Long last = tradesAsked.get(userId);
+		if (last != null && now - last < TRADES_EVERY_MINUTES * 60_000L) {
+			return;
+		}
+		tradesAsked.put(userId, now);
+		try {
+			List<WealthBrokerTradeEntity> rows = new ArrayList<>();
+			for (IndstocksClient.Trade t : client.trades(baseUrl, token)) {
+				String symbol = (t.name().isEmpty() ? t.isin() : t.name()).toUpperCase(java.util.Locale.ROOT);
+				if (symbol.isEmpty()) {
+					continue;
+				}
+				WealthBrokerTradeEntity row = new WealthBrokerTradeEntity();
+				row.setTradeId(t.id());
+				row.setSymbol(symbol.length() > TRADE_SYMBOL_MAX ? symbol.substring(0, TRADE_SYMBOL_MAX) : symbol);
+				row.setIsin(t.isin().isEmpty() ? null : t.isin());
+				row.setSide(t.side().toLowerCase(java.util.Locale.ROOT));
+				row.setQuantity(t.quantity());
+				row.setPrice(t.price());
+				row.setTradeDate(t.day());
+				rows.add(row);
+			}
+			if (!rows.isEmpty()) {
+				investmentDao.saveBrokerTrades(actor, userId, WealthServiceConstants.INDSTOCKS, rows);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("INDstocks trades not saved: " + e.getMessage());
+		}
 	}
 
 	// The US stocks of the same account, in their own USD account. Never fails the fetch: a US stocks account that cannot be read is only said in the note. Returns the text added to the note.

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
+import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
@@ -76,6 +78,9 @@ public class UpstoxServiceImple implements IfUpstoxService {
 	private final SettingsCipher cipher;
 	private final UpstoxClient client;
 	private final IfNexusReadService nexusReadService;
+	private static final int TRADES_EVERY_HOURS = 6;
+	private static final int TRADE_YEARS_BACK = 3;
+	private final Map<String, Long> tradesAsked = new java.util.concurrent.ConcurrentHashMap<>();
 	private final Clock clock;
 
 	@Autowired
@@ -349,6 +354,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		}
 		int[] result = investmentDao.saveBrokerHoldings(actor, accountId, WealthServiceConstants.UPSTOX, holdings);
 		saveCash(userId, accountId, cash, now);
+		captureTrades(provider.getBaseUrl(), values.get(KEY_ACCESS), userId, actor);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
 		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
@@ -357,6 +363,46 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		LOGGER.info("Upstox fetch done | holdings=" + result[0]);
 	}
 
+
+	// Saves the equity trades of the current and the last three financial years, one financial year per ask (Upstox keeps three). A year Upstox refuses is skipped; never fails the fetch.
+	// Asked at most once every TRADES_EVERY_HOURS per user.
+	private void captureTrades(String baseUrl, String accessToken, String userId, String actor) {
+		long now = clock.millis();
+		Long last = tradesAsked.get(userId);
+		if (last != null && now - last < TRADES_EVERY_HOURS * 3_600_000L) {
+			return;
+		}
+		tradesAsked.put(userId, now);
+		LocalDate today = LocalDate.now(clock);
+		int year = today.getMonthValue() >= 4 ? today.getYear() : today.getYear() - 1;
+		List<WealthBrokerTradeEntity> rows = new ArrayList<>();
+		for (int back = 0; back <= TRADE_YEARS_BACK; back++) {
+			LocalDate end = LocalDate.of(year - back + 1, 3, 31);
+			try {
+				for (UpstoxClient.Trade t : client.trades(baseUrl, accessToken, LocalDate.of(year - back, 4, 1), end.isAfter(today) ? today : end)) {
+					WealthBrokerTradeEntity row = new WealthBrokerTradeEntity();
+					row.setTradeId(t.id());
+					row.setSymbol(t.symbol().toUpperCase(java.util.Locale.ROOT));
+					row.setIsin(t.isin().isEmpty() ? null : t.isin());
+					row.setExchange(t.exchange());
+					row.setSide(t.side().toLowerCase(java.util.Locale.ROOT));
+					row.setQuantity(t.quantity());
+					row.setPrice(t.price());
+					row.setTradeDate(t.day());
+					rows.add(row);
+				}
+			} catch (RuntimeException e) {
+				LOGGER.warn("Upstox trades of the year from " + (year - back) + " not read: " + e.getMessage());
+			}
+		}
+		try {
+			if (!rows.isEmpty()) {
+				investmentDao.saveBrokerTrades(actor, userId, WealthServiceConstants.UPSTOX, rows);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("Upstox trades not saved: " + e.getMessage());
+		}
+	}
 	@Override
 	public boolean remove() {
 		return userDao.delete(currentUser(), WealthServiceConstants.UPSTOX);

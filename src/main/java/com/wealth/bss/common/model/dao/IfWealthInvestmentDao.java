@@ -40,7 +40,7 @@ public interface IfWealthInvestmentDao {
 
 	int[] saveBrokerHoldings(String actor, String accountId, String priceSource, List<WealthHoldingEntity> holdings);
 
-	// Saves trades a broker reported; a trade already saved (same user, broker and trade id) is left as it is. Returns how many were new.
+	// Saves trades a broker reported; a trade already saved (same user, broker and trade id) is only updated when its quantity or price changed. Returns how many rows changed.
 	int saveBrokerTrades(String actor, String userId, String broker, List<WealthBrokerTradeEntity> trades);
 
 	// The id of the instrument with this asset class and symbol, or null when there is none.

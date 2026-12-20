@@ -126,6 +126,30 @@ class IndstocksServiceImpleTest {
 		assertEquals(BaseError.PROVIDER_NOT_FOUND, codeOf(() -> service.save(token("abc"))));
 	}
 
+
+	@Test
+	void todaysExecutedOrdersAreSavedAsTradesByIsinAndAFailedOrderBookNeverFailsTheFetch() {
+		service.save(token("tok-1234"));
+		org.mockito.Mockito.doReturn(List.of(new IndstocksClient.Holding("CUPID", "INE509F01029", java.math.BigDecimal.ONE, new java.math.BigDecimal("217.3"), java.math.BigDecimal.ONE)))
+				.when(client).holdings(any(), any());
+		org.mockito.Mockito.doReturn(List.of(new IndstocksClient.Trade("EQ-1", "INE509F01029", "Cupid Limited", "BUY", new java.math.BigDecimal("3"), new java.math.BigDecimal("217.3"),
+				java.time.LocalDate.parse("2026-12-19")))).when(client).trades(any(), any());
+
+		assertEquals("ok", service.test().getStatus());
+
+		@SuppressWarnings("unchecked")
+		org.mockito.ArgumentCaptor<List<com.wealth.bss.common.model.entity.WealthBrokerTradeEntity>> saved = org.mockito.ArgumentCaptor.forClass(List.class);
+		verify(investments).saveBrokerTrades(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq(USER), org.mockito.ArgumentMatchers.eq("indstocks"), saved.capture());
+		var row = saved.getValue().get(0);
+		assertEquals("INE509F01029", row.getIsin());
+		assertEquals("CUPID LIMITED", row.getSymbol());
+		assertEquals("buy", row.getSide());
+		assertEquals("EQ-1", row.getTradeId());
+
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks answered HTTP 500", false)).when(client).trades(any(), any());
+		service = new IndstocksServiceImple(connections, users, accounts, investments, cipher, client, nexus);
+		assertEquals("ok", service.test().getStatus(), "the holdings fetch still works");
+	}
 	@Test
 	void aTestMarksTheTokenWorkingOrRefusedAndAnUncertainAnswerChangesNothing() {
 		assertEquals(BaseError.CREDENTIALS_INCOMPLETE, codeOf(() -> service.test()));

@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -122,6 +123,65 @@ public class IndstocksClient {
 		} finally {
 			if (usage != null) {
 				usage.recordExternal(PROVIDER, "holdings", worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
+	}
+
+	// One executed share order of today from the INDstocks order book; side is BUY or SELL. The book carries the instrument's name and ISIN but no symbol.
+	public record Trade(String id, String isin, String name, String side, BigDecimal quantity, BigDecimal price, LocalDate day) {
+	}
+
+	// Today's equity orders that traded at least one share (INDstocks keeps no older order book). A 401 or 403 is a refusal; rows without an id, a side, a date or a traded quantity are left out.
+	public List<Trade> trades(String baseUrl, String token) {
+		String root = baseUrl == null ? "" : baseUrl.trim();
+		while (root.endsWith("/")) {
+			root = root.substring(0, root.length() - 1);
+		}
+		if (token == null || token.isBlank() || !(root.startsWith("https://") || root.startsWith("http://127.0.0.1") || root.startsWith("http://localhost"))) {
+			throw new IllegalStateException("The INDstocks address or token is not usable");
+		}
+		HttpRequest request = HttpRequest.newBuilder(URI.create(root + WealthServiceConstants.INDSTOCKS_ORDER_BOOK_PATH)).timeout(Duration.ofSeconds(SECONDS)).header("Authorization", token)
+				.header("Accept", "application/json").GET().build();
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+			int status = response.statusCode();
+			if (status == 401 || status == 403) {
+				throw new UpstoxClient.Failure("INDstocks refused the token (HTTP " + status + ")", true);
+			}
+			if (status < 200 || status >= 300) {
+				throw new UpstoxClient.Failure("INDstocks answered HTTP " + status, false);
+			}
+			JsonNode list = JSON.readTree(response.body()).path("data");
+			if (!list.isArray()) {
+				throw new UpstoxClient.Failure("INDstocks did not return an order list", false);
+			}
+			List<Trade> result = new ArrayList<>();
+			for (JsonNode item : list) {
+				String side = item.path("txn_type").asText("").trim().toUpperCase(java.util.Locale.ROOT);
+				BigDecimal quantity = number(item, "traded_qty");
+				String id = item.path("id").asText("").trim();
+				if (!"EQUITY".equalsIgnoreCase(item.path("segment").asText("")) || id.isEmpty() || quantity.signum() <= 0 || !("BUY".equals(side) || "SELL".equals(side))) {
+					continue;
+				}
+				try {
+					LocalDate day = LocalDate.parse(item.path("created_at").asText("").substring(0, 10));
+					result.add(new Trade(id, item.path("isin").asText("").trim(), item.path("name").asText("").trim(), side, quantity, number(item, "traded_price"), day));
+				} catch (RuntimeException e) {
+					// no usable date: leave the row out
+				}
+			}
+			worked = true;
+			return result;
+		} catch (IOException e) {
+			throw new UpstoxClient.Failure("INDstocks could not be reached", false);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new UpstoxClient.Failure("The INDstocks call was interrupted", false);
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, "orderbook", worked, (System.nanoTime() - started) / 1_000_000L);
 			}
 		}
 	}

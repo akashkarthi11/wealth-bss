@@ -547,6 +547,7 @@ public final class WealthServiceConstants {
 	public static final String INDSTOCKS = "indstocks";
 	public static final String INDSTOCKS_BASE = "/wealth-service/api/v1/indstocks";
 	public static final String INDSTOCKS_PROBE_PATH = "/portfolio/holdings";
+	public static final String INDSTOCKS_ORDER_BOOK_PATH = "/order-book";
 	public static final int INDSTOCKS_TOKEN_MAX = 500;
 	public static final String INDSTOCKS_TOKEN_PATH = "/generate/token";
 	public static final String INDSTOCKS_TOKEN_HOST = "https://api.indmoney.com";
@@ -638,6 +639,7 @@ public final class WealthServiceConstants {
 	public static final String UPSTOX_TOTP_PATH = "/v2/totp-login/authorization/token";
 	public static final long UPSTOX_AUTO_RETRY_MILLIS = 30 * 60_000L;
 	public static final String UPSTOX_HOLDINGS_PATH = "/v2/portfolio/long-term-holdings";
+	public static final String UPSTOX_TRADES_PATH = "/v2/charges/historical-trades";
 	public static final String UPSTOX_MARGINS_PATH = "/v2/user/get-funds-and-margin?segment=SEC";
 	public static final String UPSTOX_LOGIN_URL = "https://api.upstox.com/v2/login/authorization/dialog?response_type=code&client_id=";
 	public static final String UPSTOX_ACCOUNT_KEY = "upstox-demat";

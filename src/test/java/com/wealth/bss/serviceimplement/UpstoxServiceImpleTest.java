@@ -79,6 +79,9 @@ class UpstoxServiceImpleTest {
 	private volatile int sessionCode = 200;
 	private volatile int holdingsCode = 200;
 	private volatile String holdingsAnswer = "{\"status\":\"success\",\"data\":[]}";
+	private volatile String tradesAnswer = "{\"status\":\"success\",\"data\":[],\"meta_data\":{\"page\":{\"page_number\":1,\"total_pages\":1}}}";
+	private volatile int tradesCode = 200;
+	private final java.util.List<String> tradeQueries = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	@BeforeEach
 	void setUp() throws IOException {
@@ -100,6 +103,10 @@ class UpstoxServiceImpleTest {
 			reply(exchange, holdingsCode, holdingsCode == 200 ? holdingsAnswer : "{\"status\":\"error\"}");
 		});
 		server.createContext("/v2/user/get-funds-and-margin", exchange -> reply(exchange, 200, "{\"status\":\"success\",\"data\":{\"equity\":{\"used_margin\":0.8,\"available_margin\":1250.75}}}"));
+		server.createContext("/v2/charges/historical-trades", exchange -> {
+			tradeQueries.add(exchange.getRequestURI().getQuery());
+			reply(exchange, tradesCode, tradesCode == 200 ? tradesAnswer : "{\"status\":\"error\"}");
+		});
 		server.start();
 		connections = mock(IfWealthConnectionDao.class);
 		users = mock(IfWealthUserConnectionDao.class);
@@ -244,6 +251,36 @@ class UpstoxServiceImpleTest {
 		assertEquals(BaseError.BROKER_FETCH_FAILED, code(() -> service(NOW).session(token("abc123"))));
 		assertEquals("failed", service(NOW).status().getStatus());
 		assertFalse(service(NOW).status().isSignedIn());
+	}
+
+	@Test
+	void theTradeHistoryOfFourFinancialYearsIsSavedAndATradeFailureNeverFailsTheFetch() {
+		signedInToday();
+		tradesAnswer = "{\"status\":\"success\",\"data\":[{\"exchange\":\"NSE\",\"segment\":\"EQ\",\"quantity\":4,\"trade_id\":\"75217259\",\"trade_date\":\"2025-03-28\",\"transaction_type\":\"BUY\","
+				+ "\"scrip_name\":\"RELIANCE INDS\",\"price\":2252.35,\"isin\":\"INE002A01018\",\"symbol\":\"RELIANCE\"},"
+				+ "{\"exchange\":\"NSE\",\"quantity\":0,\"trade_id\":\"1\",\"trade_date\":\"2025-03-28\",\"transaction_type\":\"BUY\",\"symbol\":\"ZERO\",\"price\":1},"
+				+ "{\"exchange\":\"NSE\",\"quantity\":1,\"trade_id\":\"2\",\"trade_date\":\"bad\",\"transaction_type\":\"SELL\",\"symbol\":\"NODATE\",\"price\":1}],"
+				+ "\"meta_data\":{\"page\":{\"page_number\":1,\"total_pages\":1}}}";
+
+		assertEquals("ok", service(NOW).fetch().getStatus());
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<List<com.wealth.bss.common.model.entity.WealthBrokerTradeEntity>> saved = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveBrokerTrades(eq("owner"), eq(USER), eq("upstox"), saved.capture());
+		assertEquals(4, saved.getValue().size(), "one good row for each of the four financial-year asks; zero quantity and a bad date are left out");
+		assertEquals(4, tradeQueries.size());
+		assertTrue(tradeQueries.get(0).contains("segment=EQ") && tradeQueries.get(0).contains("start_date=2026-04-01") && tradeQueries.get(0).contains("end_date=2026-12-01"), tradeQueries.get(0));
+		assertTrue(tradeQueries.get(3).contains("start_date=2023-04-01") && tradeQueries.get(3).contains("end_date=2024-03-31"), tradeQueries.get(3));
+		var row = saved.getValue().get(0);
+		assertEquals("RELIANCE", row.getSymbol());
+		assertEquals("INE002A01018", row.getIsin());
+		assertEquals("buy", row.getSide());
+		assertEquals(java.time.LocalDate.parse("2025-03-28"), row.getTradeDate());
+
+		tradesCode = 400;
+		org.mockito.Mockito.clearInvocations(investments);
+		assertEquals("ok", service(Instant.parse("2026-12-01T12:00:00Z")).fetch().getStatus(), "a refused trade history does not fail the holdings fetch");
+		verify(investments, org.mockito.Mockito.never()).saveBrokerTrades(any(), any(), any(), any());
 	}
 
 	@Test
