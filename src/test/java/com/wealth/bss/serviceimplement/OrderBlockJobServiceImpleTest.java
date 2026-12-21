@@ -605,6 +605,57 @@ class OrderBlockJobServiceImpleTest {
 		org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> job.yahooKept("NONE", java.time.ZonedDateTime.now(clock)));
 	}
 
+	private static List<OrderBlockBarDto> candles(int count, double open, double close, long volume) {
+		List<OrderBlockBarDto> bars = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			OrderBlockBarDto bar = bar("2026-11-" + String.format("%02d", i % 28 + 1) + "T00:00:00+05:30", close);
+			bar.setOpen(open);
+			bar.setHigh(Math.max(open, close) + 1);
+			bar.setLow(Math.min(open, close) - 1);
+			bar.setVolume(volume);
+			bars.add(bar);
+		}
+		return bars;
+	}
+
+	@Test
+	void aBullishScoreAbove65IsABuyCandidateAnd55To65IsWatch() {
+		List<OrderBlockBarDto> bars = candles(30, 100, 100, 1000);
+		assertEquals("BUY_CANDIDATE", OrderBlockJobServiceImple.signalOf("bullish", 66, bars, new ArrayList<>()));
+		assertEquals("WATCH", OrderBlockJobServiceImple.signalOf("bullish", 65, bars, new ArrayList<>()));
+		assertEquals("WATCH", OrderBlockJobServiceImple.signalOf("bullish", 55, bars, new ArrayList<>()));
+		assertNull(OrderBlockJobServiceImple.signalOf("bullish", 54, bars, new ArrayList<>()));
+		assertNull(OrderBlockJobServiceImple.signalOf("bearish", 90, bars, new ArrayList<>()));
+		assertNull(OrderBlockJobServiceImple.signalOf("choppy", 0, bars, new ArrayList<>()));
+	}
+
+	@Test
+	void aCloseUnderARecentBullishBlockIsASellReviewWhateverTheScore() {
+		List<OrderBlockBarDto> bars = candles(30, 100, 100, 1000);
+		OrderBlockZoneDto broken = zone("bullish", "mitigated", 120, 125);
+		broken.setIndex(20);
+		assertEquals("SELL_REVIEW", OrderBlockJobServiceImple.signalOf("bullish", 90, bars, new ArrayList<>(List.of(broken))));
+		OrderBlockZoneDto old = zone("bullish", "mitigated", 120, 125);
+		old.setIndex(-40);
+		assertEquals("BUY_CANDIDATE", OrderBlockJobServiceImple.signalOf("bullish", 90, bars, new ArrayList<>(List.of(old))));
+	}
+
+	@Test
+	void anUpCandleOnHeavyVolumeAfterTouchingABullishBlockConfirmsTheBuy() {
+		List<OrderBlockBarDto> bars = candles(29, 100, 100, 1000);
+		OrderBlockBarDto last = bar("2026-12-09T00:00:00+05:30", 103);
+		last.setOpen(100);
+		last.setHigh(104);
+		last.setLow(99);
+		last.setVolume(2000);
+		bars.add(last);
+		OrderBlockZoneDto touched = zone("bullish", "mitigated", 97, 100);
+		touched.setIndex(10);
+		assertEquals("BUY_CONFIRMATION", OrderBlockJobServiceImple.signalOf("bullish", 50, bars, new ArrayList<>(List.of(touched))));
+		last.setVolume(1200);
+		assertNull(OrderBlockJobServiceImple.signalOf("bullish", 50, bars, new ArrayList<>(List.of(touched))), "volume not heavy enough");
+	}
+
 	@Test
 	void theSharesHeldAreScannedFirstAndNotRepeatedFromTheIndexList() {
 		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);

@@ -101,4 +101,18 @@ class OrderBlockServiceImpleTest {
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu(WealthServiceConstants.MENU_ORDER_BLOCKS);
 		assertThrows(KarthiException.class, () -> service.scan(bad));
 	}
+
+	@Test
+	void aWeakBusinessBlocksABuySignalButNeverASellReview() {
+		String against = "{\"fundamentals\":{\"available\":true,\"fit\":\"against\"}}";
+		String agrees = "{\"fundamentals\":{\"available\":true,\"fit\":\"agrees\"}}";
+		assertEquals("BLOCK_BUY", OrderBlockServiceImple.signalWithEvent("BUY_CANDIDATE", against));
+		assertEquals("BLOCK_BUY", OrderBlockServiceImple.signalWithEvent("WATCH", against));
+		assertEquals("BLOCK_BUY", OrderBlockServiceImple.signalWithEvent("BUY_CONFIRMATION", against));
+		assertEquals("SELL_REVIEW", OrderBlockServiceImple.signalWithEvent("SELL_REVIEW", against));
+		assertEquals("BUY_CANDIDATE", OrderBlockServiceImple.signalWithEvent("BUY_CANDIDATE", agrees));
+		assertEquals("BUY_CANDIDATE", OrderBlockServiceImple.signalWithEvent("BUY_CANDIDATE", null));
+		assertEquals("BUY_CANDIDATE", OrderBlockServiceImple.signalWithEvent("BUY_CANDIDATE", "not json"));
+		org.junit.jupiter.api.Assertions.assertNull(OrderBlockServiceImple.signalWithEvent(null, against));
+	}
 }

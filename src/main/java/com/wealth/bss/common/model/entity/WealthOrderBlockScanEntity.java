@@ -41,6 +41,8 @@ public class WealthOrderBlockScanEntity extends GenericEntity {
 	private BigDecimal supportHigh;
 	private BigDecimal resistanceLow;
 	private BigDecimal resistanceHigh;
+	// The trading signal worked out at the scan (migration 0140): BUY_CANDIDATE, WATCH, BUY_CONFIRMATION or SELL_REVIEW; null when none applies.
+	private String signal;
 	private Timestamp scannedAt;
 	// The AI agent's check of the setup (migration 0134): confirm, caution or reject, its confidence, rationale and the indicators it relied on as JSON text.
 	private String aiVerdict;

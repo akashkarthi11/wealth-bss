@@ -142,6 +142,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			row.setResistanceLow(number(scan.getResistanceLow()));
 			row.setResistanceHigh(number(scan.getResistanceHigh()));
 			row.setAtrPct(number(scan.getAtrPct()));
+			row.setSignal(signalWithEvent(scan.getSignal(), scan.getAiDetail()));
 			row.setAiVerdict(scan.getAiVerdict());
 			row.setAiConfidence(scan.getAiConfidence());
 			row.setAiRationale(scan.getAiRationale());
@@ -166,6 +167,19 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 		board.setRows(rows);
 		board.setScannedAt(newest);
 		return board;
+	}
+
+	// BLOCK_BUY replaces a buy-side signal when the AI check's fundamentals read the business as against the setup (weak filed results, a pledge or a bad event); SELL_REVIEW stays.
+	static String signalWithEvent(String signal, String aiDetail) {
+		if (signal == null || "SELL_REVIEW".equals(signal) || aiDetail == null || aiDetail.isBlank()) {
+			return signal;
+		}
+		try {
+			com.fasterxml.jackson.databind.JsonNode fundamentals = new com.fasterxml.jackson.databind.ObjectMapper().readTree(aiDetail).path("fundamentals");
+			return fundamentals.path("available").asBoolean(false) && "against".equals(fundamentals.path("fit").asText("")) ? "BLOCK_BUY" : signal;
+		} catch (java.io.IOException e) {
+			return signal;
+		}
 	}
 
 	private static Double number(java.math.BigDecimal value) {

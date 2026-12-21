@@ -769,8 +769,63 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 		scan.setScore("choppy".equals(label) ? 0 : Math.min(100, points));
 		scan.setAtrPct(atrPct(dayBars, price));
+		scan.setSignal(signalOf(label, scan.getScore(), dayBars, day.getZones()));
 		longTerm(scan, weekly, price);
 		return scan;
+	}
+
+	static final int SIGNAL_CANDIDATE_ABOVE = 65;
+	static final int SIGNAL_WATCH_FROM = 55;
+	static final int SIGNAL_RECENT_BARS = 60;
+	static final int SIGNAL_VOLUME_BARS = 20;
+	static final double SIGNAL_VOLUME_TIMES = 1.5;
+
+	// The signal of the owner's table: SELL_REVIEW when the close is under a bullish block formed in the last 60 days (support broken); BUY_CONFIRMATION when the latest candle is a recovery up
+	// on volume 1.5 times the 20-day average right after the price touched a bullish block and the share is not bearish; otherwise a bullish score above 65 is BUY_CANDIDATE and 55 to 65 is WATCH. null when none applies.
+	static String signalOf(String label, int score, List<OrderBlockBarDto> bars, List<OrderBlockZoneDto> zones) {
+		if (bars == null || bars.isEmpty()) {
+			return null;
+		}
+		OrderBlockBarDto last = bars.get(bars.size() - 1);
+		for (OrderBlockZoneDto zone : zones) {
+			if ("bullish".equals(zone.getType()) && zone.getIndex() >= bars.size() - SIGNAL_RECENT_BARS && zone.getLow() > last.getClose()) {
+				return "SELL_REVIEW";
+			}
+		}
+		if (!"bearish".equals(label) && recoveredOnVolume(bars, zones)) {
+			return "BUY_CONFIRMATION";
+		}
+		if ("bullish".equals(label) && score > SIGNAL_CANDIDATE_ABOVE) {
+			return "BUY_CANDIDATE";
+		}
+		return "bullish".equals(label) && score >= SIGNAL_WATCH_FROM ? "WATCH" : null;
+	}
+
+	private static boolean recoveredOnVolume(List<OrderBlockBarDto> bars, List<OrderBlockZoneDto> zones) {
+		int n = bars.size();
+		if (n < SIGNAL_VOLUME_BARS + 2) {
+			return false;
+		}
+		OrderBlockBarDto last = bars.get(n - 1);
+		double previousClose = bars.get(n - 2).getClose();
+		double volumes = 0;
+		for (int i = n - 1 - SIGNAL_VOLUME_BARS; i < n - 1; i++) {
+			volumes += bars.get(i).getVolume();
+		}
+		double average = volumes / SIGNAL_VOLUME_BARS;
+		if (average <= 0 || last.getClose() <= last.getOpen() || last.getClose() <= previousClose || last.getVolume() < average * SIGNAL_VOLUME_TIMES) {
+			return false;
+		}
+		double lowest = Double.MAX_VALUE;
+		for (int i = n - 5; i < n; i++) {
+			lowest = Math.min(lowest, bars.get(i).getLow());
+		}
+		for (OrderBlockZoneDto zone : zones) {
+			if ("bullish".equals(zone.getType()) && lowest <= zone.getHigh() * 1.01 && lowest >= zone.getLow() * 0.99) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// The long-term blocks from the weekly candles: the bias and the closest bullish block under the price (support) and bearish block over it (resistance). No score: a replay showed none predicts returns.
