@@ -121,4 +121,35 @@ class JobServiceImpleTest {
 		junk.setContentBase64("%%%not base64%%%");
 		assertThrows(KarthiException.class, () -> service.parseResume(junk));
 	}
+
+	@Test
+	void getListsTheCollectedPostingsThatFitAndHideRefusesABadId() {
+		JobProfileDto p = input();
+		p.setTargetRole("Java Developer");
+		p.setOtherRoles(List.of());
+		when(dao.findProfile(USER)).thenReturn(p);
+		com.wealth.common.model.dto.jobs.JobFeedPostingDto fit = new com.wealth.common.model.dto.jobs.JobFeedPostingDto();
+		fit.setId("22222222-2222-2222-2222-222222222222");
+		fit.setTitle("Java Developer");
+		fit.setLocation("Chennai");
+		fit.setDescription("Java Kafka");
+		fit.setUrl("https://example.test/1");
+		com.wealth.common.model.dto.jobs.JobFeedPostingDto miss = new com.wealth.common.model.dto.jobs.JobFeedPostingDto();
+		miss.setId("33333333-3333-3333-3333-333333333333");
+		miss.setTitle("Cook");
+		miss.setUrl("https://example.test/2");
+		when(dao.findPostingsForUser(eq(USER), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(fit, miss));
+		JobSearchDto out = service.get();
+		assertEquals(1, out.getPostings().size());
+		assertEquals(fit.getId(), out.getPostings().get(0).getId());
+
+		com.wealth.common.model.dto.IdRequestDto bad = new com.wealth.common.model.dto.IdRequestDto();
+		bad.setId("not-a-uuid");
+		assertThrows(KarthiException.class, () -> service.hide(bad));
+		assertThrows(KarthiException.class, () -> service.hide(null));
+		com.wealth.common.model.dto.IdRequestDto ok = new com.wealth.common.model.dto.IdRequestDto();
+		ok.setId(fit.getId());
+		service.hide(ok);
+		verify(dao).hidePosting(USER, fit.getId());
+	}
 }

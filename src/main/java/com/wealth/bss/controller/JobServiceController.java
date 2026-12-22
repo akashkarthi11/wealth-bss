@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.jobs.JobProfileDto;
 import com.wealth.common.model.dto.jobs.JobResumeRequestDto;
 import com.wealth.common.model.dto.jobs.JobResumeSuggestionDto;
@@ -44,6 +45,12 @@ public class JobServiceController implements IfJobServiceContract {
 	public ResponseEntity<ApiResponse<JobSearchDto, Void>> clear() throws KarthiException {
 		LOGGER.info("Entering jobs clear");
 		return responseTemplate.apires(jobService.clear(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<JobSearchDto, Void>> hide(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering jobs hide");
+		return responseTemplate.apires(jobService.hide(request), BaseError.Success);
 	}
 
 	@Override

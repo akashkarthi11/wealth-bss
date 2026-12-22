@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.jobs.JobProfileDto;
 import com.wealth.common.model.dto.jobs.JobResumeRequestDto;
 import com.wealth.common.model.dto.jobs.JobResumeSuggestionDto;
@@ -25,6 +26,9 @@ public interface IfJobServiceContract {
 
 	@PostMapping(WealthServiceConstants.JOBS_CLEAR)
 	ResponseEntity<ApiResponse<JobSearchDto, Void>> clear() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.JOBS_HIDE)
+	ResponseEntity<ApiResponse<JobSearchDto, Void>> hide(@RequestBody IdRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.JOBS_RESUME_PARSE)
 	ResponseEntity<ApiResponse<JobResumeSuggestionDto, Void>> parseResume(@RequestBody JobResumeRequestDto request) throws KarthiException;

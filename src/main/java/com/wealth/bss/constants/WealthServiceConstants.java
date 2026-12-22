@@ -1154,4 +1154,17 @@ public final class WealthServiceConstants {
 	public static final int JOBS_NOTICE_DAYS_MAX = 365;
 	public static final int JOBS_RESUME_BASE64_MAX = 3_000_000;
 	public static final int JOBS_RESUME_PAGES_MAX = 10;
+	public static final String JOBS_HIDE = "/hide";
+	public static final String INTERNAL_JOB_FEED_BASE = "/wealth-service/api/v1/internal/job-feed";
+	public static final String INTERNAL_JOB_FEED_TARGETS = "/targets";
+	public static final String INTERNAL_JOB_FEED_INGEST = "/ingest";
+	public static final int JOB_FEED_TARGETS_MAX = 40;
+	public static final int JOB_FEED_POSTINGS_MAX = 100;
+	public static final int JOB_FEED_URL_MAX_LENGTH = 1000;
+	public static final int JOB_FEED_TITLE_MAX_LENGTH = 200;
+	public static final int JOB_FEED_TEXT_MAX_LENGTH = 150;
+	public static final int JOB_FEED_DESCRIPTION_MAX_LENGTH = 600;
+	public static final int JOB_FEED_CANDIDATES_MAX = 2000;
+	public static final int JOB_LIST_MAX = 30;
+	public static final int JOB_LIST_MIN_SCORE = 40;
 }

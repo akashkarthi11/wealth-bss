@@ -2,6 +2,8 @@ package com.wealth.bss.serviceimplement;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -11,12 +13,14 @@ import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthJobDao;
 import com.wealth.bss.config.JobLinkBuilder;
+import com.wealth.bss.config.JobMatchScorer;
 import com.wealth.bss.config.JobResumeReader;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfJobService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.IdRequestDto;
 import com.wealth.common.model.dto.jobs.JobProfileDto;
 import com.wealth.common.model.dto.jobs.JobResumeRequestDto;
 import com.wealth.common.model.dto.jobs.JobResumeSuggestionDto;
@@ -36,20 +40,36 @@ public class JobServiceImple implements IfJobService {
 
 	@Override
 	public JobSearchDto get() {
-		return view(jobDao.findProfile(RequestHeaderUtil.getUserId()));
+		String userId = RequestHeaderUtil.getUserId();
+		return view(userId, jobDao.findProfile(userId));
 	}
 
 	@Override
 	public JobSearchDto save(JobProfileDto request) {
 		JobProfileDto clean = clean(request);
-		jobDao.saveProfile(RequestHeaderUtil.getUserId(), clean);
-		return view(clean);
+		String userId = RequestHeaderUtil.getUserId();
+		jobDao.saveProfile(userId, clean);
+		return view(userId, clean);
 	}
 
 	@Override
 	public JobSearchDto clear() {
-		jobDao.deleteProfile(RequestHeaderUtil.getUserId());
-		return view(null);
+		String userId = RequestHeaderUtil.getUserId();
+		jobDao.deleteProfile(userId);
+		return view(userId, null);
+	}
+
+	@Override
+	public JobSearchDto hide(IdRequestDto request) {
+		String id = request == null ? null : request.getId();
+		try {
+			id = java.util.UUID.fromString(id).toString();
+		} catch (IllegalArgumentException | NullPointerException e) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		jobDao.hidePosting(userId, id);
+		return view(userId, jobDao.findProfile(userId));
 	}
 
 	@Override
@@ -66,10 +86,14 @@ public class JobServiceImple implements IfJobService {
 		}
 	}
 
-	private static JobSearchDto view(JobProfileDto profile) {
+	private JobSearchDto view(String userId, JobProfileDto profile) {
 		JobSearchDto out = new JobSearchDto();
 		out.setProfile(profile);
 		out.setLinks(JobLinkBuilder.build(profile));
+		if (profile != null) {
+			out.setPostings(JobMatchScorer.rank(profile, jobDao.findPostingsForUser(userId, WealthServiceConstants.JOB_FEED_CANDIDATES_MAX), LocalDate.now(ZoneId.of(WealthServiceConstants.BROKER_ZONE)),
+					WealthServiceConstants.JOB_LIST_MIN_SCORE, WealthServiceConstants.JOB_LIST_MAX));
+		}
 		return out;
 	}
 
