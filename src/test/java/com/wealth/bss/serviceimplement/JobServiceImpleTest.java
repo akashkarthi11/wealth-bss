@@ -31,12 +31,14 @@ class JobServiceImpleTest {
 	private static final String USER = "11111111-1111-1111-1111-111111111111";
 
 	private IfWealthJobDao dao;
+	private com.wealth.bss.serviceinterface.IfGmailService gmail;
 	private JobServiceImple service;
 
 	@BeforeEach
 	void setUp() {
 		dao = mock(IfWealthJobDao.class);
-		service = new JobServiceImple(dao);
+		gmail = mock(com.wealth.bss.serviceinterface.IfGmailService.class);
+		service = new JobServiceImple(dao, gmail);
 		RequestHeaderUtil.setUserId(USER);
 	}
 
@@ -151,5 +153,21 @@ class JobServiceImpleTest {
 		ok.setId(fit.getId());
 		service.hide(ok);
 		verify(dao).hidePosting(USER, fit.getId());
+	}
+
+	@Test
+	void alertMailsAreReadStoredPrivatelyAndClearRemovesThem() {
+		String html = "<a href=\"https://www.naukri.com/job-listings-java-developer-acme-221225001234?uid=SECRET\">Java Developer</a>";
+		when(gmail.readJobAlertMails(eq(USER), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(new com.wealth.bss.config.GmailClient.RawMail("jobmail@naukri.com", "Jobs", html, 1766361600000L),
+				new com.wealth.bss.config.GmailClient.RawMail("other@example.com", "Hi", html, 1766361600000L)));
+		com.wealth.common.model.dto.jobs.JobAlertResultDto out = service.fetchAlerts();
+		assertEquals(2, out.getMails());
+		assertEquals(1, out.getJobs());
+		ArgumentCaptor<com.wealth.common.model.dto.jobs.JobFeedPostingDto> saved = forClass(com.wealth.common.model.dto.jobs.JobFeedPostingDto.class);
+		verify(dao).upsertAlertPosting(eq(USER), saved.capture());
+		assertEquals(USER + ":221225001234", saved.getValue().getSourceId());
+		assertEquals("https://www.naukri.com/job-listings-java-developer-acme-221225001234", saved.getValue().getUrl());
+		service.clear();
+		verify(dao).deleteUserPostings(USER);
 	}
 }

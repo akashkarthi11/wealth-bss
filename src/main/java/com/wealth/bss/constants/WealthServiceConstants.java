@@ -1167,4 +1167,10 @@ public final class WealthServiceConstants {
 	public static final int JOB_FEED_CANDIDATES_MAX = 2000;
 	public static final int JOB_LIST_MAX = 30;
 	public static final int JOB_LIST_MIN_SCORE = 40;
+	public static final String JOBS_ALERTS_FETCH = "/alerts/fetch";
+	public static final String JOB_SOURCE_NAUKRI_ALERT = "naukri-alert";
+	public static final String JOB_SOURCE_LINKEDIN_ALERT = "linkedin-alert";
+	public static final String JOB_ALERT_MAIL_QUERY = "from:(naukri.com OR linkedin.com) newer_than:30d";
+	public static final int JOB_ALERT_MAIL_MAX = 30;
+	public static final int JOB_ALERT_JOBS_MAX = 200;
 }

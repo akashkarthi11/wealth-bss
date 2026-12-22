@@ -108,6 +108,7 @@ public class WealthJobDaoImple extends WealthBaseDaoImple implements IfWealthJob
 		return jdbcTemplate.query(JobQueryConstants.FIND_POSTINGS_FOR_USER, (rs, n) -> {
 			JobFeedPostingDto p = new JobFeedPostingDto();
 			p.setId(rs.getString("ID"));
+			p.setSource(rs.getString("SOURCE"));
 			p.setTitle(rs.getString("TITLE"));
 			p.setCompany(rs.getString("COMPANY"));
 			p.setLocation(rs.getString("LOCATION"));
@@ -115,7 +116,7 @@ public class WealthJobDaoImple extends WealthBaseDaoImple implements IfWealthJob
 			p.setPostedOn(rs.getString("POSTED_ON"));
 			p.setUrl(rs.getString("URL"));
 			return p;
-		}, userId, limit);
+		}, userId, userId, limit);
 	}
 
 	@Override
@@ -123,5 +124,20 @@ public class WealthJobDaoImple extends WealthBaseDaoImple implements IfWealthJob
 	public void hidePosting(String userId, String postingId) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		jdbcTemplate.update(JobQueryConstants.HIDE_POSTING, userId, postingId);
+	}
+
+	@Override
+	@Transactional
+	public void upsertAlertPosting(String userId, JobFeedPostingDto p) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		java.sql.Date posted = p.getPostedOn() == null || p.getPostedOn().isBlank() ? null : java.sql.Date.valueOf(p.getPostedOn());
+		jdbcTemplate.update(JobQueryConstants.UPSERT_ALERT_POSTING, p.getSource(), p.getSourceId(), p.getTitle(), p.getCompany(), p.getLocation(), p.getDescription(), posted, p.getUrl(), userId);
+	}
+
+	@Override
+	@Transactional
+	public void deleteUserPostings(String userId) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(JobQueryConstants.DELETE_USER_POSTINGS, userId);
 	}
 }

@@ -25,26 +25,34 @@ public final class JobMatchScorer {
 	private static final int FRESH_DAYS = 7;
 	private static final int OLD_DAYS = 14;
 	private static final double TITLE_FLOOR = 0.5;
+	private static final String ALERT_SUFFIX = "-alert";
+	private static final int ALERT_MIN_SCORE = 60;
 	private static final Set<String> STOP = Set.of("and", "of", "the", "for", "in", "at", "with", "a");
 
 	private JobMatchScorer() {
 	}
 
 	// The best postings for the user, best first; a posting whose title shares less than half the words of any wanted title is left out.
+	// A job from the user's own alert email is never left out and scores at least 60: they chose that alert.
 	public static List<JobPostingDto> rank(JobProfileDto profile, List<JobFeedPostingDto> postings, LocalDate today, int minScore, int max) {
 		List<JobPostingDto> out = new ArrayList<>();
 		if (profile == null || profile.getTargetRole() == null) {
 			return out;
 		}
 		for (JobFeedPostingDto p : postings) {
+			boolean alert = p.getSource() != null && p.getSource().endsWith(ALERT_SUFFIX);
 			double title = titleFit(profile, p.getTitle());
-			if (title < TITLE_FLOOR) {
+			if (title < TITLE_FLOOR && !alert) {
 				continue;
 			}
 			int score = (int) Math.round(title * TITLE_POINTS) + skills(profile, p) + place(profile, p) + fresh(p, today);
+			if (alert) {
+				score = Math.max(score, ALERT_MIN_SCORE);
+			}
 			if (score >= minScore) {
 				JobPostingDto view = new JobPostingDto();
 				view.setId(p.getId());
+				view.setSource(p.getSource());
 				view.setTitle(p.getTitle());
 				view.setCompany(p.getCompany());
 				view.setLocation(p.getLocation());

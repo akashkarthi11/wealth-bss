@@ -12,15 +12,20 @@ import java.util.Locale;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthJobDao;
+import com.wealth.bss.config.GmailClient;
+import com.wealth.bss.config.JobAlertParser;
 import com.wealth.bss.config.JobLinkBuilder;
 import com.wealth.bss.config.JobMatchScorer;
 import com.wealth.bss.config.JobResumeReader;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfGmailService;
 import com.wealth.bss.serviceinterface.IfJobService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.jobs.JobAlertResultDto;
+import com.wealth.common.model.dto.jobs.JobFeedPostingDto;
 import com.wealth.common.model.dto.jobs.JobProfileDto;
 import com.wealth.common.model.dto.jobs.JobResumeRequestDto;
 import com.wealth.common.model.dto.jobs.JobResumeSuggestionDto;
@@ -33,9 +38,11 @@ public class JobServiceImple implements IfJobService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(JobServiceImple.class);
 
 	private final IfWealthJobDao jobDao;
+	private final IfGmailService gmailService;
 
-	public JobServiceImple(IfWealthJobDao jobDao) {
+	public JobServiceImple(IfWealthJobDao jobDao, IfGmailService gmailService) {
 		this.jobDao = jobDao;
+		this.gmailService = gmailService;
 	}
 
 	@Override
@@ -56,7 +63,27 @@ public class JobServiceImple implements IfJobService {
 	public JobSearchDto clear() {
 		String userId = RequestHeaderUtil.getUserId();
 		jobDao.deleteProfile(userId);
+		jobDao.deleteUserPostings(userId);
 		return view(userId, null);
+	}
+
+	@Override
+	public JobAlertResultDto fetchAlerts() {
+		String userId = RequestHeaderUtil.getUserId();
+		List<GmailClient.RawMail> mails = gmailService.readJobAlertMails(userId, WealthServiceConstants.JOB_ALERT_MAIL_MAX);
+		int jobs = 0;
+		for (GmailClient.RawMail mail : mails) {
+			for (JobFeedPostingDto posting : JobAlertParser.parse(mail.from(), mail.html(), mail.receivedAt())) {
+				posting.setSourceId(userId + ":" + posting.getSourceId());
+				jobDao.upsertAlertPosting(userId, posting);
+				jobs++;
+			}
+		}
+		JobAlertResultDto out = new JobAlertResultDto();
+		out.setMails(mails.size());
+		out.setJobs(jobs);
+		out.setSearch(view(userId, jobDao.findProfile(userId)));
+		return out;
 	}
 
 	@Override

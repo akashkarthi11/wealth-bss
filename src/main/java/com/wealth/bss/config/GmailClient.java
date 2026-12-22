@@ -128,6 +128,32 @@ public class GmailClient {
 		}
 	}
 
+	// One mail with its HTML kept as it is (links included), for readers that need the addresses; plain text is used when there is no HTML part.
+	public record RawMail(String from, String subject, String html, long receivedAt) {
+	}
+
+	public RawMail rawMessage(String baseUrl, String accessToken, String id) {
+		if (!MESSAGE_ID.matcher(id).matches()) {
+			throw new IllegalStateException("Not a mail id");
+		}
+		HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + MESSAGES_PATH + "/" + id + "?format=full")).timeout(Duration.ofSeconds(SECONDS))
+				.header("Authorization", "Bearer " + accessToken).header("Accept", "application/json").GET().build();
+		JsonNode mail = send("message", request);
+		String from = "";
+		String subject = null;
+		for (JsonNode header : mail.path("payload").path("headers")) {
+			if ("From".equalsIgnoreCase(header.path("name").asText())) {
+				from = header.path("value").asText("");
+			} else if ("Subject".equalsIgnoreCase(header.path("name").asText())) {
+				subject = header.path("value").asText("");
+			}
+		}
+		StringBuilder plain = new StringBuilder();
+		StringBuilder html = new StringBuilder();
+		collect(mail.path("payload"), plain, html);
+		return new RawMail(from, subject, html.length() > 0 ? html.toString() : plain.toString(), mail.path("internalDate").asLong(0));
+	}
+
 	// Only the subject line of a mail (no body is fetched); null when it has none.
 	public String subject(String baseUrl, String accessToken, String id) {
 		if (!MESSAGE_ID.matcher(id).matches()) {

@@ -29,4 +29,10 @@ public interface IfWealthJobDao {
 
 	// Hides one posting for the user; a posting that does not exist is ignored.
 	void hidePosting(String userId, String postingId);
+
+	// Saves or refreshes one posting read from the user's own alert email; it is private to that user.
+	void upsertAlertPosting(String userId, JobFeedPostingDto posting);
+
+	// Deletes every posting that came from the user's own alert emails.
+	void deleteUserPostings(String userId);
 }

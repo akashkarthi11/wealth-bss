@@ -17,6 +17,9 @@ public interface IfJobService {
 	// Deletes the caller's answers.
 	JobSearchDto clear();
 
+	// Reads the caller's Naukri and LinkedIn alert emails, stores the jobs found (private to the caller) and returns how many mails and jobs there were with the new screen.
+	com.wealth.common.model.dto.jobs.JobAlertResultDto fetchAlerts();
+
 	// Hides one collected posting for the caller and returns the new screen. INVALID_REQUEST for a bad id.
 	JobSearchDto hide(IdRequestDto request);
 

@@ -48,6 +48,12 @@ public class JobServiceController implements IfJobServiceContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<com.wealth.common.model.dto.jobs.JobAlertResultDto, Void>> fetchAlerts() throws KarthiException {
+		LOGGER.info("Entering jobs alerts fetch");
+		return responseTemplate.apires(jobService.fetchAlerts(), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<JobSearchDto, Void>> hide(IdRequestDto request) throws KarthiException {
 		LOGGER.info("Entering jobs hide");
 		return responseTemplate.apires(jobService.hide(request), BaseError.Success);

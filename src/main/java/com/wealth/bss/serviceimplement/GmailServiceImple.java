@@ -1301,6 +1301,35 @@ public class GmailServiceImple implements IfGmailService {
 		return boxes;
 	}
 
+	@Override
+	public List<GmailClient.RawMail> readJobAlertMails(String userId, int max) {
+		if (userDao.find(userId, WealthServiceConstants.GMAIL_USER) == null) {
+			throw new KarthiException(BaseError.GMAIL_NOT_CONNECTED);
+		}
+		App app = requireApp();
+		List<GmailClient.RawMail> mails = new ArrayList<>();
+		int failed = 0;
+		List<Mailbox> boxes = mailboxes(userId);
+		for (Mailbox box : boxes) {
+			try {
+				String access = client.accessToken(app.clientId(), app.clientSecret(), box.values().get("refreshToken"));
+				for (String id : client.messageIds(app.baseUrl(), access, WealthServiceConstants.JOB_ALERT_MAIL_QUERY, max)) {
+					if (mails.size() >= max) {
+						break;
+					}
+					mails.add(client.rawMessage(app.baseUrl(), access, id));
+				}
+			} catch (IllegalStateException e) {
+				LOGGER.warn("Gmail job alert read failed: " + e.getMessage());
+				failed++;
+			}
+		}
+		if (boxes.isEmpty() || failed == boxes.size()) {
+			throw new KarthiException(BaseError.GMAIL_FETCH_FAILED);
+		}
+		return mails;
+	}
+
 	// A mail kept with a statement is "id" for the first mailbox and "slot:id" for the others, so it can be fetched again with the right token.
 	private static String refOf(int slot, String id) {
 		return slot == 1 ? id : slot + ":" + id;

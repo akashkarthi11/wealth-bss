@@ -121,4 +121,7 @@ public interface IfGmailService {
 
 	// Admin: removes the Google client and turns the service off.
 	boolean appRemove();
+
+	// The user's recent Naukri and LinkedIn mails (HTML kept), newest first, from every connected mailbox, at most the given number in all. GMAIL_NOT_CONNECTED or GMAIL_NOT_CONFIGURED when there is nothing to read.
+	java.util.List<com.wealth.bss.config.GmailClient.RawMail> readJobAlertMails(String userId, int max);
 }

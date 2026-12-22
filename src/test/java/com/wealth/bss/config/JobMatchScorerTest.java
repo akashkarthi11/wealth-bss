@@ -81,4 +81,16 @@ class JobMatchScorerTest {
 		p.setTargetRole("Head of Sales");
 		assertEquals(1.0, JobMatchScorer.titleFit(p, "HEAD, Sales (India)"));
 	}
+
+	@Test
+	void aJobFromTheUsersOwnAlertIsNeverLeftOutAndScoresAtLeastSixty() {
+		JobFeedPostingDto alert = posting("z", "Totally different words", "", "", null);
+		alert.setSource("naukri-alert");
+		List<JobPostingDto> out = JobMatchScorer.rank(profile(), List.of(alert), TODAY, 40, 30);
+		assertEquals(1, out.size());
+		assertTrue(out.get(0).getScore() >= 60);
+		assertEquals("naukri-alert", out.get(0).getSource());
+		JobFeedPostingDto feed = posting("y", "Totally different words", "", "", null);
+		assertTrue(JobMatchScorer.rank(profile(), List.of(feed), TODAY, 40, 30).isEmpty());
+	}
 }

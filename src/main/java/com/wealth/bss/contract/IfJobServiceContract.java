@@ -27,6 +27,9 @@ public interface IfJobServiceContract {
 	@PostMapping(WealthServiceConstants.JOBS_CLEAR)
 	ResponseEntity<ApiResponse<JobSearchDto, Void>> clear() throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.JOBS_ALERTS_FETCH)
+	ResponseEntity<ApiResponse<com.wealth.common.model.dto.jobs.JobAlertResultDto, Void>> fetchAlerts() throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.JOBS_HIDE)
 	ResponseEntity<ApiResponse<JobSearchDto, Void>> hide(@RequestBody IdRequestDto request) throws KarthiException;
 
