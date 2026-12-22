@@ -76,20 +76,33 @@ public class MovieFileController {
 		}
 		long length = file.contentLength();
 		MediaType type = MediaType.parseMediaType(movie.getContentType() == null ? "video/mp4" : movie.getContentType());
-		long[] bounds = bounds(range, length);
+		long[] bounds = bounds(range, length, !saving);
 		if (bounds == null) {
 			return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).header(HttpHeaders.CONTENT_RANGE, "bytes */" + length).build();
 		}
 		Path path = file.getFile().toPath();
 		long count = bounds[1] - bounds[0] + 1;
 		StreamingResponseBody body = sink -> copy(path, bounds[0], count, sink);
-		String name = (movie.getFileName() == null ? "movie.mp4" : movie.getFileName()).replaceAll("[^A-Za-z0-9._ -]", "_");
+		String name = downloadName(movie);
 		String disposition = saving ? "attachment; filename=\"" + name + "\"" : "inline";
 		if (range == null) {
 			return ResponseEntity.ok().contentType(type).contentLength(length).header(HttpHeaders.ACCEPT_RANGES, "bytes").header(HttpHeaders.CONTENT_DISPOSITION, disposition).body(body);
 		}
 		return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT).contentType(type).contentLength(count).header(HttpHeaders.ACCEPT_RANGES, "bytes").header(HttpHeaders.CONTENT_DISPOSITION, disposition)
 				.header(HttpHeaders.CONTENT_RANGE, "bytes " + bounds[0] + "-" + bounds[1] + "/" + length).body(body);
+	}
+
+	// The name the browser saves under: the title with the right extension. A video added by link has the link's own file name (download.php), which is not a name to save under.
+	static String downloadName(WealthMovieEntity movie) {
+		String title = movie.getTitle() == null ? "" : movie.getTitle().replaceAll("[^A-Za-z0-9._ -]", "_").trim();
+		String own = movie.getFileName() == null ? "" : movie.getFileName().replaceAll("[^A-Za-z0-9._ -]", "_").trim();
+		String type = movie.getContentType() == null ? "" : movie.getContentType().toLowerCase(java.util.Locale.ROOT);
+		String extension = type.contains("webm") ? ".webm" : ".mp4";
+		String base = title.isEmpty() ? own : title;
+		if (base.isEmpty()) {
+			base = "movie";
+		}
+		return base.toLowerCase(java.util.Locale.ROOT).endsWith(extension) ? base : base + extension;
 	}
 
 	// The sound track as an MP3, made by ffmpeg while it streams (one at a time; the server is small). 503 while another one runs.
@@ -145,6 +158,11 @@ public class MovieFileController {
 
 	// {first, last} byte of the slice to send (never more than the slice size), or null when the range cannot be met. No header means the whole file.
 	static long[] bounds(String range, long length) {
+		return bounds(range, length, true);
+	}
+
+	// sliced false (a download): the whole range asked for, so a browser that resumes a saved file gets the rest, not one slice.
+	static long[] bounds(String range, long length, boolean sliced) {
 		if (range == null) {
 			return new long[] { 0, length - 1 };
 		}
@@ -166,7 +184,7 @@ public class MovieFileController {
 			if (first < 0 || first > last || first >= length) {
 				return null;
 			}
-			return new long[] { first, Math.min(last, first + WealthServiceConstants.MOVIE_STREAM_SLICE_BYTES - 1) };
+			return new long[] { first, sliced ? Math.min(last, first + WealthServiceConstants.MOVIE_STREAM_SLICE_BYTES - 1) : last };
 		} catch (RuntimeException e) {
 			return null;
 		}
