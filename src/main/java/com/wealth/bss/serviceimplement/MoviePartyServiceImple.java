@@ -52,6 +52,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 	private static final double MAX_POSITION = 1_000_000;
 	private static final Duration SIGNAL_TTL = Duration.ofSeconds(60);
 	private static final List<String> SIGNAL_KINDS = Arrays.asList("hello", "offer", "answer", "candidate", "bye");
+	private static final List<String> SOURCES = Arrays.asList("direct", "site", "");
 	private static final ObjectMapper JSON = new ObjectMapper();
 	private final Object signalLock = new Object();
 
@@ -150,6 +151,14 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		if (!isHost && !"play".equals(request.getAction()) && !"pause".equals(request.getAction())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
+		if ("source".equals(request.getAction())) {
+			// Host only (checked above): the source every guest plays from.
+			if (!SOURCES.contains(request.getSource())) {
+				throw new KarthiException(BaseError.INVALID_REQUEST);
+			}
+			cache.put(STATE_KEY + party.getId() + ":src", request.getSource(), STATE_TTL);
+			return stateOf(party, me, false);
+		}
 		if (!isHost) {
 			// A guest can change play or pause once every few seconds, so nobody can toggle it over and over.
 			String gate = STATE_KEY + party.getId() + ":ctl:" + me;
@@ -183,6 +192,7 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		}
 		partyDao.close(party.getId());
 		cache.remove(STATE_KEY + party.getId());
+		cache.remove(STATE_KEY + party.getId() + ":src");
 		return build();
 	}
 
@@ -256,6 +266,8 @@ public class MoviePartyServiceImple implements IfMoviePartyService {
 		state.setMe(me);
 		state.setPeers(peers);
 		state.setSignals(drain ? drainSignals(party.getId(), me) : new ArrayList<>());
+		String chosen = cache.get(STATE_KEY + party.getId() + ":src");
+		state.setSource(chosen == null ? "" : chosen);
 		// The position is stored as of the moment it was saved; move it forward by the time since while it plays.
 		if (current[0] == 1) {
 			state.setPositionSec((current[1] + (clock.millis() - current[2])) / 1000.0);

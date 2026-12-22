@@ -260,6 +260,27 @@ class MoviePartyServiceImpleTest {
 	}
 
 	@Test
+	void theHostPicksTheSourceForEveryoneAndGuestsCannot() {
+		assertEquals("", service.state(id()).getSource());
+		MoviePartyControlRequestDto pick = control("source", 0);
+		pick.setSource("direct");
+		assertEquals("direct", service.control(pick).getSource());
+		RequestHeaderUtil.setUserId(GUEST);
+		assertEquals("direct", service.state(id()).getSource());
+		MoviePartyControlRequestDto guestPick = control("source", 0);
+		guestPick.setSource("site");
+		assertThrows(KarthiException.class, () -> service.control(guestPick));
+		RequestHeaderUtil.setUserId(HOST);
+		MoviePartyControlRequestDto bad = control("source", 0);
+		bad.setSource("ip");
+		assertThrows(KarthiException.class, () -> service.control(bad));
+		assertEquals("direct", service.state(id()).getSource());
+		MoviePartyControlRequestDto clear = control("source", 0);
+		clear.setSource("");
+		assertEquals("", service.control(clear).getSource());
+	}
+
+	@Test
 	void aGuestPauseStopsEveryoneAtTheHostsTimeNotTheGuestsOwn() {
 		service.control(control("play", 100));
 		now[0] += 5000;
