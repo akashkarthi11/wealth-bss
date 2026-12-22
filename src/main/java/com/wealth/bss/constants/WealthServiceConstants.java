@@ -1135,4 +1135,23 @@ public final class WealthServiceConstants {
 	public static final int LIFE_PLAN_SUMMARY_MAX_LENGTH = 700;
 	public static final int LIFE_PLAN_TITLE_MAX_LENGTH = 120;
 	public static final int LIFE_INSIGHTS_MAX = 6;
+
+	public static final String JOBS_BASE = "/wealth-service/api/v1/jobs";
+	public static final String JOBS_GET = "/get";
+	public static final String JOBS_SAVE = "/save";
+	public static final String JOBS_CLEAR = "/clear";
+	public static final String JOBS_RESUME_PARSE = "/resume/parse";
+	public static final String JOBS_WORK_ANY = "any";
+	public static final java.util.List<String> JOBS_WORK_MODES = java.util.List.of("any", "remote", "hybrid", "onsite");
+	public static final int JOBS_ROLE_MAX_LENGTH = 80;
+	public static final int JOBS_OTHER_ROLES_MAX = 2;
+	public static final int JOBS_SKILL_MAX_LENGTH = 40;
+	public static final int JOBS_SKILLS_MAX = 30;
+	public static final int JOBS_LOCATION_MAX_LENGTH = 60;
+	public static final int JOBS_LOCATIONS_MAX = 5;
+	public static final int JOBS_EXPERIENCE_MAX = 60;
+	public static final int JOBS_SALARY_LAKH_MAX = 10000;
+	public static final int JOBS_NOTICE_DAYS_MAX = 365;
+	public static final int JOBS_RESUME_BASE64_MAX = 3_000_000;
+	public static final int JOBS_RESUME_PAGES_MAX = 10;
 }
