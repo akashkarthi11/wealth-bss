@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -317,6 +318,31 @@ class OrderBlockJobServiceImpleTest {
 	}
 
 	@Test
+	void whenAngelOneSaysTooFastAndYahooIsThereTheTopSharesAreLeftToYahooWithoutAPauseOrARetry() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findAll()).thenReturn(List.of(scanOf("AAA", 90, null), scanOf("BBB", 80, null)));
+		com.wealth.bss.config.AngelOneClient angel = mock(com.wealth.bss.config.AngelOneClient.class);
+		when(angel.shareToken(any(), any(), any(), any(), any())).thenReturn("111");
+		when(angel.bars(any(), any(), any(), any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("Angel One asked to slow down (HTTP 403)"));
+		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, angel, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.cooldownMillis = 600_000;
+		job.yahooBase = "https://yahoo.example.test";
+
+		job.loadTopCandles("https://angel.example.test", null, "jwt", java.time.ZonedDateTime.now(clock));
+
+		assertEquals(true, job.candlesRefused);
+		verify(angel, org.mockito.Mockito.times(1)).bars(any(), any(), any(), any(), any(), any(), any(), any());
+
+		job.candlesRefused = false;
+		job.yahooBase = null;
+		job.cooldownMillis = 0;
+		job.loadTopCandles("https://angel.example.test", null, "jwt", java.time.ZonedDateTime.now(clock));
+		assertEquals(false, job.candlesRefused, "with no Yahoo the round keeps asking Angel One as before");
+	}
+
+	@Test
 	void twoRefusalsInARowStopTheRoundAndNothingIsSaved() {
 		com.wealth.bss.config.SettingsCipher cipher = new com.wealth.bss.config.SettingsCipher(java.util.Base64.getEncoder().encodeToString("0123456789abcdef0123456789abcdef".getBytes()));
 		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
@@ -587,22 +613,264 @@ class OrderBlockJobServiceImpleTest {
 		for (int i = 0; i < 300; i++) {
 			bars.add(dayBar(day.plusDays(i).toString(), 100 + i, 102 + i, 99 + i, 101 + i, 1000));
 		}
-		when(yahoo.dailyBars(any(), org.mockito.ArgumentMatchers.eq("ITC.NS"), any(), any())).thenReturn(bars);
-		Clock clock = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
-		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, null, mock(IfWealthDiscoveryDao.class), mock(IfWealthStockListDao.class),
-				mock(IfWealthOrderBlockDao.class), mock(IfNexusCacheService.class), "key", clock, Runnable::run);
-		job.setYahoo(yahoo);
-		job.yahooBase = "https://yahoo.example.test";
+		when(yahoo.dailyBars(any(), eq("ITC.NS"), any(), any())).thenReturn(bars);
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
 
-		OrderBlockJobServiceImple.DailyKept kept = job.yahooKept("ITC", java.time.ZonedDateTime.now(clock));
+		OrderBlockJobServiceImple.DailyKept kept = job.dailyCandles("ITC", now, null);
 		assertNotNull(kept.weekly());
 		assertEquals(false, kept.bars().isEmpty());
 		assertNotNull(job.daily.get("ITC"));
-		job.yahooKept("ITC", java.time.ZonedDateTime.now(clock));
+		// nothing was stored, so all five years are asked and what came is stored
+		verify(yahoo).dailyBars("https://yahoo.example.test", "ITC.NS", java.time.LocalDate.of(2022, 1, 5), java.time.LocalDate.of(2026, 12, 10));
+		verify(scans).saveCandles("ITC", "ONE_DAY", "yahoo", bars);
+		job.dailyCandles("ITC", now, null);
 		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), any(), any(), any());
 
-		when(yahoo.dailyBars(any(), org.mockito.ArgumentMatchers.eq("NONE.NS"), any(), any())).thenReturn(new ArrayList<>());
-		org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> job.yahooKept("NONE", java.time.ZonedDateTime.now(clock)));
+		when(yahoo.dailyBars(any(), eq("NONE.NS"), any(), any())).thenReturn(new ArrayList<>());
+		assertThrows(IllegalStateException.class, () -> job.dailyCandles("NONE", now, null));
+	}
+
+	// 2026-12-10 is a Thursday; 04:30Z is 10:00 India time
+	private static final Clock TEN = Clock.fixed(Instant.parse("2026-12-10T04:30:00Z"), ZoneId.of("Asia/Kolkata"));
+
+	// One daily candle for each weekday from a day to a day (both in), all at one price.
+	private static List<com.wealth.bss.config.AngelOneClient.Bar> weekdays(String from, String to, double close) {
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = new ArrayList<>();
+		for (java.time.LocalDate day = java.time.LocalDate.parse(from); !day.isAfter(java.time.LocalDate.parse(to)); day = day.plusDays(1)) {
+			if (day.getDayOfWeek().getValue() < 6) {
+				bars.add(dayBar(day.toString(), close, close + 1, close - 1, close, 1000));
+			}
+		}
+		return bars;
+	}
+
+	private static com.wealth.bss.config.AngelOneClient.Bar quarterBar(String minute, double close) {
+		return new com.wealth.bss.config.AngelOneClient.Bar(minute + ":00+05:30", BigDecimal.valueOf(close), BigDecimal.valueOf(close + 1), BigDecimal.valueOf(close - 1), BigDecimal.valueOf(close), 500);
+	}
+
+	private static List<com.wealth.bss.config.AngelOneClient.Bar> storedQuarters() {
+		return List.of(quarterBar("2026-12-09T15:00", 100), quarterBar("2026-12-09T15:15", 100), quarterBar("2026-12-10T09:15", 101), quarterBar("2026-12-10T09:30", 102));
+	}
+
+	private static OrderBlockJobServiceImple yahooJob(IfWealthOrderBlockDao scans, com.wealth.bss.config.YahooClient yahoo, IfWealthDiscoveryDao discovery, Clock clock) {
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(mock(IfWealthConnectionDao.class), mock(IfWealthUserConnectionDao.class), null, null, discovery, mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", clock, Runnable::run);
+		job.setYahoo(yahoo);
+		job.yahooBase = "https://yahoo.example.test";
+		return job;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static org.mockito.ArgumentCaptor<List<com.wealth.bss.config.AngelOneClient.Bar>> bars() {
+		return org.mockito.ArgumentCaptor.forClass(List.class);
+	}
+
+	@Test
+	void storedDailyCandlesAreToppedUpFromTheLastStoredDayAndOnlyFinishedDaysAreStored() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(eq("ITC"), eq("ONE_DAY"), any())).thenReturn(weekdays("2026-06-01", "2026-12-08", 100));
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		// at 10:00 on the 10th the 9th is over and the 10th is still being made
+		when(yahoo.dailyBars(any(), eq("ITC.NS"), any(), any())).thenReturn(weekdays("2026-12-01", "2026-12-10", 100));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
+
+		OrderBlockJobServiceImple.DailyKept kept = job.dailyCandles("ITC", now, null);
+
+		verify(scans).findCandles("ITC", "ONE_DAY", "2022-01-05T00:00:00+05:30");
+		// asked from a week before the last stored day, so a re-priced history would show
+		verify(yahoo).dailyBars("https://yahoo.example.test", "ITC.NS", java.time.LocalDate.of(2026, 12, 1), java.time.LocalDate.of(2026, 12, 10));
+		org.mockito.ArgumentCaptor<List<com.wealth.bss.config.AngelOneClient.Bar>> saved = bars();
+		verify(scans).saveCandles(eq("ITC"), eq("ONE_DAY"), eq("yahoo"), saved.capture());
+		assertEquals("2026-12-09T00:00:00+05:30", saved.getValue().get(saved.getValue().size() - 1).time(), "today's unfinished candle is not stored");
+		assertEquals("2026-12-10T00:00:00+05:30", kept.bars().get(kept.bars().size() - 1).time(), "but this round uses it");
+		assertEquals(weekdays("2026-06-01", "2026-12-10", 100).size(), kept.bars().size(), "a day read twice is there once");
+		assertNotNull(kept.weekly());
+		verify(scans, never()).deleteCandles(any(), any());
+
+		job.dailyCandles("ITC", now, null);
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), any(), any(), any());
+	}
+
+	@Test
+	void aRePricedHistoryIsTakenWholeAgainAndTheOldCandlesAreRemoved() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(eq("ITC"), eq("ONE_DAY"), any())).thenReturn(weekdays("2026-06-01", "2026-12-08", 100));
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		// after a 1-for-1 bonus the source writes every past day at half the price
+		when(yahoo.dailyBars(any(), eq("ITC.NS"), eq(java.time.LocalDate.of(2026, 12, 1)), any())).thenReturn(weekdays("2026-12-01", "2026-12-10", 50));
+		when(yahoo.dailyBars(any(), eq("ITC.NS"), eq(java.time.LocalDate.of(2022, 1, 5)), any())).thenReturn(weekdays("2022-01-05", "2026-12-10", 50));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+
+		OrderBlockJobServiceImple.DailyKept kept = job.dailyCandles("ITC", java.time.ZonedDateTime.now(TEN), null);
+
+		verify(scans).deleteCandles("ITC", "ONE_DAY");
+		verify(scans).deleteCandles("ITC", "FIFTEEN_MINUTE");
+		org.mockito.ArgumentCaptor<List<com.wealth.bss.config.AngelOneClient.Bar>> saved = bars();
+		verify(scans).saveCandles(eq("ITC"), eq("ONE_DAY"), eq("yahoo"), saved.capture());
+		assertEquals("2022-01-05T00:00:00+05:30", saved.getValue().get(0).time());
+		assertEquals("2026-12-09T00:00:00+05:30", saved.getValue().get(saved.getValue().size() - 1).time());
+		assertEquals(true, kept.bars().stream().allMatch(bar -> bar.close().doubleValue() == 50), "none of the old prices is left");
+	}
+
+	@Test
+	void whenNoSourceAnswersTheStoredDailyCandlesStandAndTheNextRoundAsksAgain() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(eq("ITC"), eq("ONE_DAY"), any())).thenReturn(weekdays("2026-06-01", "2026-12-08", 100));
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.dailyBars(any(), any(), any(), any())).thenThrow(new IllegalStateException("HTTP 429"));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
+
+		OrderBlockJobServiceImple.DailyKept kept = job.dailyCandles("ITC", now, null);
+
+		assertEquals("2026-12-08T00:00:00+05:30", kept.bars().get(kept.bars().size() - 1).time());
+		assertNull(job.daily.get("ITC"), "not kept for the day");
+		verify(scans, never()).saveCandles(any(), any(), any(), any());
+		job.dailyCandles("ITC", now, null);
+		verify(yahoo, org.mockito.Mockito.times(2)).dailyBars(any(), any(), any(), any());
+	}
+
+	@Test
+	void fifteenMinuteCandlesComeFromTheStoreAndASourceIsAskedOnlyOnTheSharesTurn() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(eq("ITC"), eq("FIFTEEN_MINUTE"), any())).thenReturn(storedQuarters());
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.quarterBars(any(), eq("ITC.NS"), any(), any()))
+				.thenReturn(List.of(quarterBar("2026-12-10T09:15", 101), quarterBar("2026-12-10T09:30", 102), quarterBar("2026-12-10T09:45", 103), quarterBar("2026-12-10T10:00", 104)));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
+
+		assertEquals(storedQuarters(), job.quarterCandles("ITC", now, null, false));
+		verify(scans).findCandles("ITC", "FIFTEEN_MINUTE", "2026-11-30T00:00:00+05:30");
+		verify(yahoo, never()).quarterBars(any(), any(), any(), any());
+
+		List<com.wealth.bss.config.AngelOneClient.Bar> topped = job.quarterCandles("ITC", now, null, true);
+		verify(yahoo).quarterBars("https://yahoo.example.test", "ITC.NS", java.time.LocalDate.of(2026, 12, 10), java.time.LocalDate.of(2026, 12, 10));
+		assertEquals(6, topped.size());
+		assertEquals("2026-12-10T10:00:00+05:30", topped.get(5).time());
+		org.mockito.ArgumentCaptor<List<com.wealth.bss.config.AngelOneClient.Bar>> saved = bars();
+		verify(scans).saveCandles(eq("ITC"), eq("FIFTEEN_MINUTE"), eq("yahoo"), saved.capture());
+		assertEquals(3, saved.getValue().size());
+		assertEquals("2026-12-10T09:45:00+05:30", saved.getValue().get(2).time(), "the candle still being made at 10:00 is not stored");
+
+		// with nothing stored the ten days are asked whatever the turn
+		job.quarterCandles("NEW", now, null, false);
+		verify(yahoo).quarterBars("https://yahoo.example.test", "NEW.NS", java.time.LocalDate.of(2026, 11, 30), java.time.LocalDate.of(2026, 12, 10));
+	}
+
+	@Test
+	void afterFiveRefusalsInARowTheSourcesAreLeftAloneAndTheStoredCandlesServe() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(any(), eq("FIFTEEN_MINUTE"), any())).thenReturn(storedQuarters());
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.quarterBars(any(), any(), any(), any())).thenThrow(new IllegalStateException("HTTP 429"));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
+
+		for (int i = 0; i < 8; i++) {
+			assertEquals(storedQuarters(), job.quarterCandles("S" + i, now, null, true));
+		}
+
+		verify(yahoo, org.mockito.Mockito.times(OrderBlockJobServiceImple.QUIET_AFTER_FAILURES)).quarterBars(any(), any(), any(), any());
+		assertEquals(true, job.sourcesQuiet);
+	}
+
+	@Test
+	void whenTheStoreCannotBeReadTheRoundAsksTheSourcesAndLeavesTheStoreAlone() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(any(), any(), any())).thenThrow(new RuntimeException("relation does not exist"));
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.dailyBars(any(), any(), any(), any())).thenReturn(weekdays("2026-06-01", "2026-12-10", 100));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime now = java.time.ZonedDateTime.now(TEN);
+
+		assertEquals(false, job.dailyCandles("ITC", now, null).bars().isEmpty());
+		assertEquals(false, job.dailyCandles("SBIN", now, null).bars().isEmpty());
+
+		verify(scans, org.mockito.Mockito.times(1)).findCandles(any(), any(), any());
+		verify(scans, never()).saveCandles(any(), any(), any(), any());
+	}
+
+	@Test
+	void heldSharesSignalsAndTheBestScoresAreToppedUpEveryRoundAndTheRestTakeTurns() {
+		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);
+		when(discovery.findHeldShares()).thenReturn(List.of(stockOf("HELD")));
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		List<WealthOrderBlockScanEntity> board = new ArrayList<>();
+		for (int i = 0; i <= OrderBlockJobServiceImple.FRESH_TOP; i++) {
+			board.add(scanOf("S" + i, 99 - i, null));
+		}
+		WealthOrderBlockScanEntity signal = scanOf("SIG", 5, null);
+		signal.setSignal("WATCH");
+		board.add(signal);
+		when(scans.findAll()).thenReturn(board);
+		List<com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity> universe = new ArrayList<>();
+		for (int i = 0; i < 40; i++) {
+			universe.add(stockOf("U" + i));
+		}
+		java.util.Set<String> seen = new java.util.HashSet<>();
+		int turns = 0;
+		for (String at : List.of("2026-12-10T04:30:00Z", "2026-12-10T04:45:00Z", "2026-12-10T05:00:00Z", "2026-12-10T05:15:00Z")) {
+			Clock clock = Clock.fixed(Instant.parse(at), ZoneId.of("Asia/Kolkata"));
+			java.util.Set<String> fresh = yahooJob(scans, mock(com.wealth.bss.config.YahooClient.class), discovery, clock).freshThisRound(universe, java.time.ZonedDateTime.now(clock));
+			assertEquals(true, fresh.containsAll(List.of("HELD", "S0", "S" + (OrderBlockJobServiceImple.FRESH_TOP - 1), "SIG")), "every round");
+			assertEquals(false, fresh.contains("S" + OrderBlockJobServiceImple.FRESH_TOP), "past the best scores, without a signal");
+			for (com.wealth.bss.common.model.entity.WealthDiscoveryStockEntity stock : universe) {
+				if (fresh.contains(stock.getSymbol())) {
+					turns++;
+					seen.add(stock.getSymbol());
+				}
+			}
+		}
+		assertEquals(40, seen.size(), "every other share has a turn in four rounds");
+		assertEquals(40, turns, "and only one");
+	}
+
+	@Test
+	void aRoundReadsTheStoredCandlesAndAsksASourceOnlyForWhatIsNewer() {
+		IfWealthConnectionDao connections = mock(IfWealthConnectionDao.class);
+		com.wealth.bss.common.model.entity.WealthConnectionEntity yahooRow = new com.wealth.bss.common.model.entity.WealthConnectionEntity();
+		yahooRow.setProvider("yahoo");
+		yahooRow.setEnabled(true);
+		yahooRow.setBaseUrl("https://yahoo.example.test");
+		when(connections.findAll()).thenReturn(List.of(yahooRow));
+		IfWealthDiscoveryDao discovery = mock(IfWealthDiscoveryDao.class);
+		when(discovery.findHeldShares()).thenReturn(List.of(stockOf("ITC")));
+		when(discovery.findIndexUniverse()).thenReturn(List.of(stockOf("ITC"), stockOf("SBIN")));
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		for (String symbol : List.of("ITC", "SBIN")) {
+			when(scans.findCandles(eq(symbol), eq("ONE_DAY"), any())).thenReturn(weekdays("2026-06-01", "2026-12-08", 100));
+			when(scans.findCandles(eq(symbol), eq("FIFTEEN_MINUTE"), any())).thenReturn(storedQuarters());
+		}
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.dailyBars(any(), org.mockito.ArgumentMatchers.endsWith(".NS"), any(), any())).thenReturn(weekdays("2026-12-01", "2026-12-10", 100));
+		when(yahoo.quarterBars(any(), any(), any(), any())).thenReturn(List.of(quarterBar("2026-12-10T09:30", 102), quarterBar("2026-12-10T09:45", 103)));
+		OrderBlockJobServiceImple job = new OrderBlockJobServiceImple(connections, mock(IfWealthUserConnectionDao.class), null, null, discovery, mock(IfWealthStockListDao.class), scans,
+				mock(IfNexusCacheService.class), "key", TEN, Runnable::run);
+		job.setYahoo(yahoo);
+		// SBIN is not held, has no signal and no score yet: its 15-minute candles are asked only on its turn (the 10:00 round is turn 0)
+		int sbinTurn = Math.floorMod("SBIN".hashCode(), OrderBlockJobServiceImple.FRESH_SPREAD) == 0 ? 1 : 0;
+
+		job.runOnce();
+
+		verify(scans, org.mockito.Mockito.times(2)).upsert(any());
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), eq("ITC.NS"), any(), any());
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), eq("SBIN.NS"), any(), any());
+		verify(yahoo, org.mockito.Mockito.times(1)).quarterBars(any(), eq("ITC.NS"), any(), any());
+		verify(yahoo, org.mockito.Mockito.times(sbinTurn)).quarterBars(any(), eq("SBIN.NS"), any(), any());
+		verify(scans, org.mockito.Mockito.times(2)).pruneCandles(any(), any());
+
+		// the next round of the same day: the daily candles are kept, only the held share's 15-minute candles are asked again
+		job.runOnce();
+
+		verify(scans, org.mockito.Mockito.times(4)).upsert(any());
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), eq("ITC.NS"), any(), any());
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), eq("SBIN.NS"), any(), any());
+		verify(yahoo, org.mockito.Mockito.times(2)).quarterBars(any(), eq("ITC.NS"), any(), any());
+		verify(scans, org.mockito.Mockito.times(2)).pruneCandles(any(), any());
 	}
 
 	private static List<OrderBlockBarDto> candles(int count, double open, double close, long volume) {

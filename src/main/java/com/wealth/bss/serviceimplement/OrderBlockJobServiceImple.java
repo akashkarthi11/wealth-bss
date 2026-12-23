@@ -11,8 +11,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -93,6 +95,15 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	static final int STATE_MITIGATED = 10;
 	static final int NEAR_POINTS = 40;
 	static final double FAR_PCT = 4.0;
+	// The Nifty 50 is stored under Yahoo's name for it, which no share can have.
+	static final String INDEX_SYMBOL = "^NSEI";
+	// 15-minute candles are topped up every round for the shares held, those with a signal and the FRESH_TOP best scores; the rest take turns, each once in FRESH_SPREAD rounds.
+	static final int FRESH_TOP = 60;
+	static final int FRESH_SPREAD = 4;
+	// Stored candles older than what a scan reads, plus this many days, are removed once a day.
+	private static final int PRUNE_SLACK_DAYS = 5;
+	// After this many refusals in a row from the candle sources, the rest of the round reads the stored candles only.
+	static final int QUIET_AFTER_FAILURES = 5;
 
 	private final IfWealthConnectionDao connectionDao;
 	private final IfWealthUserConnectionDao userDao;
@@ -113,12 +124,32 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	volatile String yahooBase;
 	private IfDiscover2FinancialsService financials;
 	private IfWealthResearchSourceDao sourceDao;
-	// The Angel One token of each share and its daily candles (asked once a day), kept in memory: a restart asks again.
+	// The Angel One token of each share and its daily candles (read once a day from the stored candles and topped up), kept in memory.
 	private final Map<String, String> tokens = new ConcurrentHashMap<>();
 	final Map<String, DailyKept> daily = new ConcurrentHashMap<>();
 	// The Nifty 50 daily closes (asked once a day), sent with every check so the agent can measure a share's 60-day strength against the market.
 	volatile IndexKept index;
 	long cooldownMillis = COOLDOWN_MILLIS;
+	// Set when Angel One refuses candles as too fast and Yahoo is there: the rest of that round asks Yahoo only, and the next round tries Angel One once again.
+	boolean candlesRefused;
+	// This round only: refusals in a row and whether the sources are left alone, whether the candle store failed (the round then works as if nothing were stored), and how many source calls were made.
+	private int fetchFailures;
+	boolean sourcesQuiet;
+	private boolean storeDown;
+	int sourceCalls;
+	private LocalDate prunedOn;
+
+	// Angel One as signed in for this round.
+	record Angel(String baseUrl, Credentials login, String token) {
+	}
+
+	// What a source gave, and which source.
+	record Fetched(List<Bar> bars, String source) {
+	}
+
+	// A share's daily candles; fresh is false when no source topped them up, so they are not kept for the day and the next round asks again.
+	record Daily(List<Bar> bars, boolean fresh) {
+	}
 
 	record IndexKept(LocalDate day, List<BigDecimal> closes) {
 	}
@@ -208,7 +239,8 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 	}
 
-	// One sign-in with the first enabled user login for Angel One (the provider row must be on and have its address), then for each share of the list: its daily candles (once a day) and its 15-minute candles. Each share is on its own.
+	// One sign-in with the first enabled user login for Angel One (the provider row must be on and have its address), then for each share of the list: its daily and 15-minute candles from the stored ones,
+	// asking a source only for what is newer. Each share is on its own.
 	// The shares held come first, so a round cut short by refusals still covers them; then the index list without the ones already named.
 	List<WealthDiscoveryStockEntity> scanOrder() {
 		List<WealthDiscoveryStockEntity> order = new java.util.ArrayList<>(discoveryDao.findHeldShares());
@@ -247,49 +279,33 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			return;
 		}
 		if (token == null) {
-			LOGGER.warn("Order block scan runs on Yahoo's daily candles alone");
+			LOGGER.warn("Order block scan runs on Yahoo's candles alone");
 		}
 		List<WealthDiscoveryStockEntity> universe = scanOrder();
 		ZonedDateTime now = ZonedDateTime.now(clock);
+		Angel angel = token == null ? null : new Angel(baseUrl, login, token);
 		int stored = 0;
 		int failed = 0;
 		int skipped = 0;
 		int inARow = 0;
 		int pauses = 0;
+		candlesRefused = false;
+		sourcesQuiet = false;
+		storeDown = false;
+		fetchFailures = 0;
+		sourceCalls = 0;
+		prune(now);
+		Set<String> fresh = freshThisRound(universe, now);
 		try {
-			if (token != null) {
-				loadTopCandles(baseUrl, login, token, now);
-			}
+			loadTopCandles(baseUrl, login, token, now);
 		} catch (RuntimeException e) {
 			LOGGER.warn("Order block candles of the top shares could not be read first (" + e.getClass().getSimpleName() + ")");
 		}
 		for (WealthDiscoveryStockEntity stock : universe) {
 			try {
-				DailyKept kept = null;
-				List<Bar> quarters = List.of();
-				try {
-					if (token != null) {
-						String symbolToken = tokenOf(baseUrl, login, token, stock.getSymbol());
-						if (symbolToken == null) {
-							skipped++;
-							continue;
-						}
-						kept = dailyKept(baseUrl, login, token, stock.getSymbol(), symbolToken, now);
-						OrderBlockServiceImple.pace();
-						quarters = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, INTRADAY, now.minusDays(INTRADAY_DAYS).withHour(9).withMinute(15).format(ASK),
-								now.format(ASK));
-					}
-				} catch (IllegalStateException e) {
-					if (yahooBase == null) {
-						throw e;
-					}
-					LOGGER.warn("Order block candles from Angel One refused, using Yahoo | symbol=" + stock.getSymbol() + ": " + e.getMessage());
-				}
-				if (kept == null) {
-					kept = yahooKept(stock.getSymbol(), now);
-				}
-				List<Bar> days = kept.bars();
-				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, days),
+				DailyKept kept = dailyCandles(stock.getSymbol(), now, angel);
+				List<Bar> quarters = quarterCandles(stock.getSymbol(), now, angel, fresh.contains(stock.getSymbol()));
+				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, kept.bars()),
 						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters), kept.weekly());
 				inARow = 0;
 				if (scan == null) {
@@ -311,13 +327,13 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 					LOGGER.warn("Order block scan pauses " + cooldownMillis / 1000 + " s after " + inARow + " refusals in a row (" + pauses + "/" + MAX_PAUSES + "): " + e.getMessage());
 					cooldown();
 					inARow = 0;
+					sourcesQuiet = false;
+					fetchFailures = 0;
 				}
 			}
 		}
-		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed);
-		if (token != null) {
-			loadIndex(baseUrl, login, token, now);
-		}
+		LOGGER.info("Order block scan done | shares=" + universe.size() + " stored=" + stored + " skipped=" + skipped + " failed=" + failed + " asked=" + sourceCalls);
+		loadIndex(baseUrl, login, token, now);
 		try {
 			verifyTop(now);
 		} catch (RuntimeException e) {
@@ -406,8 +422,10 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 	}
 
-	// Before the long walk through the list, the daily candles of the best-scored shares still to be checked today are read first, so a throttled round still lets the check run. One pause and one retry per share.
+	// Before the long walk through the list, the daily candles of the best-scored shares still to be checked today are read first, so a round cut short still lets the check run. With Angel One
+	// alone a refusal is retried once after a pause; with Yahoo behind it there is nothing to wait for.
 	void loadTopCandles(String baseUrl, Credentials login, String token, ZonedDateTime now) {
+		Angel angel = token == null ? null : new Angel(baseUrl, login, token);
 		String today = now.toLocalDate().toString();
 		int position = 0;
 		int inARow = 0;
@@ -422,12 +440,12 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 			boolean loaded = false;
 			for (int attempt = 0; attempt < 2 && !loaded; attempt++) {
 				try {
-					String symbolToken = tokenOf(baseUrl, login, token, scan.getSymbol());
-					if (symbolToken != null) {
-						dailyKept(baseUrl, login, token, scan.getSymbol(), symbolToken, now);
-					}
+					dailyCandles(scan.getSymbol(), now, angel);
 					loaded = true;
 				} catch (IllegalStateException e) {
+					if (yahooBase != null) {
+						break;
+					}
 					if (attempt == 0) {
 						LOGGER.warn("Order block candles of a top share refused, pausing | symbol=" + scan.getSymbol() + ": " + e.getMessage());
 						cooldown();
@@ -494,18 +512,19 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
 	}
 
-	// The index candles once a day; when Angel One refuses, the last ones stay (or none) and the checks go on without the strength reading.
+	// The index's daily closes once a day, stored and topped up like a share's. When no source tops them up the stored ones serve this round and the next round asks again; with none at all the checks
+	// go on without the strength reading.
 	void loadIndex(String baseUrl, Credentials login, String token, ZonedDateTime now) {
 		IndexKept kept = index;
 		if (kept != null && kept.day().equals(now.toLocalDate())) {
 			return;
 		}
 		try {
-			OrderBlockServiceImple.pace();
-			List<Bar> all = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, INDEX_TOKEN, DAILY, now.minusDays(DAILY_DAYS).withHour(9).withMinute(15).format(ASK), now.format(ASK));
-			List<BigDecimal> closes = all.stream().map(Bar::close).filter(close -> close != null && close.signum() > 0).toList();
+			Daily all = storedDaily(INDEX_SYMBOL, now, token == null ? null : new Angel(baseUrl, login, token));
+			String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
+			List<BigDecimal> closes = all.bars().stream().filter(bar -> bar.time().compareTo(since) >= 0).map(Bar::close).filter(close -> close != null && close.signum() > 0).toList();
 			if (closes.size() > VERIFY_MIN_BARS) {
-				index = new IndexKept(now.toLocalDate(), closes);
+				index = new IndexKept(all.fresh() ? now.toLocalDate() : now.toLocalDate().minusDays(1), closes);
 			}
 		} catch (RuntimeException e) {
 			LOGGER.warn("The index candles could not be read for the order block checks (" + e.getClass().getSimpleName() + ")");
@@ -643,42 +662,196 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		return found;
 	}
 
-	// The same daily and weekly candles from Yahoo (about five years, one call), kept for the day like Angel One's. IllegalStateException when Yahoo refuses or has none, so the share counts as failed.
-	DailyKept yahooKept(String symbol, ZonedDateTime now) {
-		DailyKept kept = daily.get(symbol);
-		if (kept != null && kept.day().equals(now.toLocalDate())) {
-			return kept;
+	// The shares whose 15-minute candles are topped up this round: those held, those with a signal, the FRESH_TOP best scores, and this round's turn of the rest.
+	Set<String> freshThisRound(List<WealthDiscoveryStockEntity> universe, ZonedDateTime now) {
+		Set<String> fresh = new HashSet<>();
+		discoveryDao.findHeldShares().forEach(stock -> fresh.add(stock.getSymbol()));
+		int position = 0;
+		for (WealthOrderBlockScanEntity scan : scanDao.findAll()) {
+			if (position++ < FRESH_TOP || scan.getSignal() != null) {
+				fresh.add(scan.getSymbol());
+			}
 		}
-		if (yahoo == null || yahooBase == null) {
-			throw new IllegalStateException("Yahoo is not set up");
-		}
-		OrderBlockServiceImple.pace();
-		List<Bar> all = yahoo.dailyBars(yahooBase, symbol + WealthServiceConstants.YAHOO_SUFFIX_NSE, now.minusDays(OrderBlockServiceImple.LONG_DAYS).toLocalDate(), now.toLocalDate());
-		if (all.isEmpty()) {
-			throw new IllegalStateException("Yahoo has no candles for " + symbol);
-		}
-		String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
-		List<Bar> recent = all.stream().filter(bar -> bar.time().compareTo(since) >= 0).toList();
-		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all, false)));
-		daily.put(symbol, fresh);
+		int turn = (now.getHour() * 60 + now.getMinute()) / SLOT_MINUTES % FRESH_SPREAD;
+		universe.stream().map(WealthDiscoveryStockEntity::getSymbol).filter(symbol -> Math.floorMod(symbol.hashCode(), FRESH_SPREAD) == turn).forEach(fresh::add);
 		return fresh;
 	}
 
-	// One daily call of about five years: the last DAILY_DAYS days are the daily candles as before, the whole run is built into weekly candles for the long-term blocks.
-	private DailyKept dailyKept(String baseUrl, Credentials login, String token, String symbol, String symbolToken, ZonedDateTime now) {
+	// The share's daily candles for today's rounds: the last DAILY_DAYS days as they are, the whole stored run built into weekly candles for the long-term blocks. Kept in memory for the day once a source
+	// topped them up. IllegalStateException when there are none at all, so the share counts as failed.
+	DailyKept dailyCandles(String symbol, ZonedDateTime now, Angel angel) {
 		DailyKept kept = daily.get(symbol);
 		if (kept != null && kept.day().equals(now.toLocalDate())) {
 			return kept;
 		}
-		OrderBlockServiceImple.pace();
-		List<Bar> all = angelOne.bars(baseUrl, login, token, WealthServiceConstants.EXCHANGE_NSE, symbolToken, DAILY, now.minusDays(OrderBlockServiceImple.LONG_DAYS).withHour(9).withMinute(15).format(ASK),
-				now.format(ASK));
+		Daily all = storedDaily(symbol, now, angel);
+		if (all.bars().isEmpty()) {
+			throw new IllegalStateException("No daily candles for " + symbol);
+		}
 		String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
-		List<Bar> recent = all.stream().filter(bar -> bar.time().length() >= 10 && bar.time().substring(0, 10).compareTo(since) >= 0).toList();
-		OrderBlockResultDto weekly = OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all, false));
-		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, weekly);
-		daily.put(symbol, fresh);
+		List<Bar> recent = all.bars().stream().filter(bar -> bar.time().length() >= 10 && bar.time().substring(0, 10).compareTo(since) >= 0).toList();
+		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all.bars(), false)));
+		if (all.fresh()) {
+			daily.put(symbol, fresh);
+		}
 		return fresh;
+	}
+
+	// About five years of daily candles of one share (or the index): the stored ones, and from a source only the days after the last stored one (all of them the first time), which are then stored too.
+	// With stored candles a refusal is not a failure: they stand.
+	Daily storedDaily(String symbol, ZonedDateTime now, Angel angel) {
+		LocalDate first = now.toLocalDate().minusDays(OrderBlockServiceImple.LONG_DAYS);
+		List<Bar> stored = stored(symbol, DAILY, first);
+		if (stored.isEmpty()) {
+			Fetched whole = fetch(symbol, DAILY, first, now, angel);
+			save(symbol, DAILY, whole, now);
+			return new Daily(whole.bars(), true);
+		}
+		try {
+			Fetched tail = fetch(symbol, DAILY, OrderBlockServiceImple.dayOf(stored.get(stored.size() - 1)).minusDays(OrderBlockServiceImple.OVERLAP_DAYS), now, angel);
+			if (OrderBlockServiceImple.repriced(stored, tail.bars(), OrderBlockServiceImple.REPRICED_PCT)) {
+				LOGGER.info("Order block candles were re-priced by the source, the history is taken again | symbol=" + symbol);
+				Fetched whole = fetch(symbol, DAILY, first, now, angel);
+				forget(symbol);
+				save(symbol, DAILY, whole, now);
+				return new Daily(whole.bars(), true);
+			}
+			save(symbol, DAILY, tail, now);
+			return new Daily(OrderBlockServiceImple.merge(stored, tail.bars()), true);
+		} catch (IllegalStateException e) {
+			if (!sourcesQuiet) {
+				LOGGER.warn("Order block daily candles not topped up, the stored ones stand | symbol=" + symbol + ": " + e.getMessage());
+			}
+			return new Daily(stored, false);
+		}
+	}
+
+	// The share's 15-minute candles of the last INTRADAY_DAYS days: the stored ones, topped up from the last stored day on when it is the share's turn this round or nothing is stored. A refusal leaves
+	// the stored ones (or none: the share is then scored from its daily candles alone).
+	List<Bar> quarterCandles(String symbol, ZonedDateTime now, Angel angel, boolean topUp) {
+		LocalDate first = now.toLocalDate().minusDays(INTRADAY_DAYS);
+		List<Bar> stored = stored(symbol, INTRADAY, first);
+		if (!topUp && !stored.isEmpty()) {
+			return stored;
+		}
+		try {
+			Fetched tail = fetch(symbol, INTRADAY, stored.isEmpty() ? first : OrderBlockServiceImple.dayOf(stored.get(stored.size() - 1)), now, angel);
+			if (OrderBlockServiceImple.repriced(stored, tail.bars(), OrderBlockServiceImple.REPRICED_PCT)) {
+				Fetched whole = fetch(symbol, INTRADAY, first, now, angel);
+				forget(symbol);
+				save(symbol, INTRADAY, whole, now);
+				return whole.bars();
+			}
+			save(symbol, INTRADAY, tail, now);
+			return OrderBlockServiceImple.merge(stored, tail.bars());
+		} catch (IllegalStateException e) {
+			if (!sourcesQuiet) {
+				LOGGER.warn("Order block 15-minute candles not topped up | symbol=" + symbol + ": " + e.getMessage());
+			}
+			return stored;
+		}
+	}
+
+	// Candles of one share (or the index) from a day to now, from the source that answers. After QUIET_AFTER_FAILURES refusals in a row the sources are left alone for the rest of the round.
+	Fetched fetch(String symbol, String timeframe, LocalDate from, ZonedDateTime now, Angel angel) {
+		if (sourcesQuiet) {
+			throw new IllegalStateException("the candle sources are left alone for the rest of this round");
+		}
+		try {
+			Fetched fetched = fetchOnce(symbol, timeframe, from, now, angel);
+			fetchFailures = 0;
+			return fetched;
+		} catch (IllegalStateException e) {
+			if (++fetchFailures >= QUIET_AFTER_FAILURES) {
+				sourcesQuiet = true;
+				LOGGER.warn("Order block scan: " + fetchFailures + " candle refusals in a row, the rest of this round reads the stored candles only");
+			}
+			throw e;
+		}
+	}
+
+	// Angel One when it is signed in, lists the share and has not refused as too fast this round; else Yahoo. IllegalStateException when neither gives the candles.
+	private Fetched fetchOnce(String symbol, String timeframe, LocalDate from, ZonedDateTime now, Angel angel) {
+		boolean isIndex = INDEX_SYMBOL.equals(symbol);
+		if (angel != null && !candlesRefused) {
+			try {
+				String symbolToken = isIndex ? INDEX_TOKEN : tokenOf(angel.baseUrl(), angel.login(), angel.token(), symbol);
+				if (symbolToken != null) {
+					OrderBlockServiceImple.pace();
+					sourceCalls++;
+					return new Fetched(angelOne.bars(angel.baseUrl(), angel.login(), angel.token(), WealthServiceConstants.EXCHANGE_NSE, symbolToken, timeframe, from.atTime(9, 15).format(ASK), now.format(ASK)),
+							WealthServiceConstants.BROKER_ANGEL_ONE);
+				}
+			} catch (IllegalStateException e) {
+				if (yahooBase == null) {
+					throw e;
+				}
+				candlesRefused = AngelOneClient.slowedDown(e);
+				LOGGER.warn("Order block candles from Angel One refused, using Yahoo" + (candlesRefused ? " for the rest of this round" : "") + " | symbol=" + symbol + ": " + e.getMessage());
+			}
+		}
+		if (yahoo == null || yahooBase == null) {
+			throw new IllegalStateException("No candle source for " + symbol);
+		}
+		OrderBlockServiceImple.pace();
+		sourceCalls++;
+		String name = isIndex ? INDEX_SYMBOL : symbol + WealthServiceConstants.YAHOO_SUFFIX_NSE;
+		return new Fetched(DAILY.equals(timeframe) ? yahoo.dailyBars(yahooBase, name, from, now.toLocalDate()) : yahoo.quarterBars(yahooBase, name, from, now.toLocalDate()), WealthServiceConstants.PRICE_SOURCE_YAHOO);
+	}
+
+	// The stored candles from a day on. When the store cannot be read (the table is missing, the database is away) the round goes on as if nothing were stored, and the store is not asked again this round.
+	private List<Bar> stored(String symbol, String timeframe, LocalDate from) {
+		if (storeDown) {
+			return List.of();
+		}
+		try {
+			return scanDao.findCandles(symbol, timeframe, from + OrderBlockServiceImple.DAY_START);
+		} catch (RuntimeException e) {
+			storeDown = true;
+			LOGGER.warn("Order block candles could not be read from the store, this round asks the sources for everything (" + e.getClass().getSimpleName() + ")");
+			return List.of();
+		}
+	}
+
+	// Stores the finished candles of what a source gave; the one still being made is used this round and stored once it is over. A failure to store never stops the scan.
+	private void save(String symbol, String timeframe, Fetched fetched, ZonedDateTime now) {
+		List<Bar> done = storeDown ? List.of() : OrderBlockServiceImple.finished(fetched.bars(), timeframe, now);
+		if (done.isEmpty()) {
+			return;
+		}
+		try {
+			scanDao.saveCandles(symbol, timeframe, fetched.source(), done);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block candles could not be stored | symbol=" + symbol + " (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// A re-priced share starts again: its stored daily and 15-minute candles go, and so do the ones kept in memory.
+	private void forget(String symbol) {
+		daily.remove(symbol);
+		try {
+			scanDao.deleteCandles(symbol, DAILY);
+			scanDao.deleteCandles(symbol, INTRADAY);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block candles could not be removed | symbol=" + symbol + " (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// Once a day the stored candles a scan no longer reads are removed.
+	private void prune(ZonedDateTime now) {
+		if (now.toLocalDate().equals(prunedOn)) {
+			return;
+		}
+		try {
+			int removed = scanDao.pruneCandles(INTRADAY, now.toLocalDate().minusDays(INTRADAY_DAYS + PRUNE_SLACK_DAYS) + OrderBlockServiceImple.DAY_START)
+					+ scanDao.pruneCandles(DAILY, now.toLocalDate().minusDays(OrderBlockServiceImple.LONG_DAYS + PRUNE_SLACK_DAYS) + OrderBlockServiceImple.DAY_START);
+			prunedOn = now.toLocalDate();
+			if (removed > 0) {
+				LOGGER.info("Order block candles too old to be read were removed | rows=" + removed);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("Old order block candles could not be removed (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	// The board row of one share from its daily and 15-minute results; null when neither has candles.

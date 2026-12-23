@@ -47,12 +47,13 @@ public class AngelOneClient {
 	private static final long SESSION_MILLIS = 6L * 60 * 60 * 1000;
 	private static final int TOTP_STEP_SECONDS = 30;
 	private static final int TOTP_DIGITS = 6;
-	// Every call from every job goes through one gate: at least GAP_MILLIS apart, and none at all for QUIET_MILLIS after Angel One refuses one as too fast, so the jobs do not keep a block alive.
+	// Every call from every job goes through one gate: at least GAP_MILLIS apart. After Angel One refuses a call as too fast, calls of that same kind (candles, login ...) are not sent
+	// for QUIET_MILLIS; the other kinds go on, so refused candles never stop the sign-in, the holdings or the balance.
 	static final long GAP_MILLIS = 600;
 	private static long gap = GAP_MILLIS;
 	static final long QUIET_MILLIS = 5L * 60 * 1000;
 	private static long lastCall;
-	private static volatile long quietUntil;
+	private static final Map<String, Long> QUIET_UNTIL = new ConcurrentHashMap<>();
 
 	// The values Angel One needs to sign in.
 	public record Credentials(String apiKey, String clientCode, String pin, String totpSecret, String macAddress) {
@@ -374,13 +375,13 @@ public class AngelOneClient {
 		long started = System.nanoTime();
 		boolean worked = false;
 		try {
-			gate();
+			gate(endpoint);
 			JsonNode answer;
 			try {
-				answer = exchange(request);
+				answer = exchange(endpoint, request);
 			} catch (IllegalStateException e) {
-				if (String.valueOf(e.getMessage()).startsWith(SLOW)) {
-					quietUntil = System.currentTimeMillis() + QUIET_MILLIS;
+				if (slowedDown(e)) {
+					QUIET_UNTIL.put(endpoint, System.currentTimeMillis() + QUIET_MILLIS);
 				}
 				throw e;
 			}
@@ -394,15 +395,21 @@ public class AngelOneClient {
 	}
 
 	static void resetGate(long gapMillis) {
-		quietUntil = 0;
+		QUIET_UNTIL.clear();
 		lastCall = 0;
 		gap = gapMillis;
 	}
 
 	private static final String SLOW = "Angel One asked to slow down";
 
-	private static synchronized void gate() throws InterruptedException {
+	// True for Angel One's "too fast" refusal and for a call not sent because that kind of call is being kept quiet.
+	public static boolean slowedDown(RuntimeException e) {
+		return e instanceof IllegalStateException && String.valueOf(e.getMessage()).startsWith(SLOW);
+	}
+
+	private static synchronized void gate(String endpoint) throws InterruptedException {
 		long now = System.currentTimeMillis();
+		long quietUntil = QUIET_UNTIL.getOrDefault(endpoint, 0L);
 		if (now < quietUntil) {
 			throw new IllegalStateException(SLOW + " (kept quiet for " + (quietUntil - now) / 1000 + " s more)");
 		}
@@ -414,7 +421,7 @@ public class AngelOneClient {
 	}
 
 	// The answer as JSON; a refusal (HTTP error, or status false) is an IllegalStateException with Angel One's own short message.
-	private JsonNode exchange(HttpRequest request) throws IOException, InterruptedException {
+	private JsonNode exchange(String endpoint, HttpRequest request) throws IOException, InterruptedException {
 		HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
 		JsonNode body;
 		try {
@@ -425,13 +432,21 @@ public class AngelOneClient {
 		boolean refused = response.statusCode() < 200 || response.statusCode() >= 300 || body.path("status").asText("true").equalsIgnoreCase("false");
 		if (refused) {
 			String message = body.path("message").asText("");
-			LOGGER.warn("Angel One refused a request: HTTP " + response.statusCode());
+			LOGGER.warn("Angel One refused a request: HTTP " + response.statusCode() + " | " + endpoint + " | " + said(response.body(), body));
 			// Angel One answers a request made too fast with a bare 403 (or 429) and no readable message: that is "slow down", which the price history retries after a pause.
 			boolean slowDown = message.isEmpty() && (response.statusCode() == 403 || response.statusCode() == 429);
 			throw new IllegalStateException(slowDown ? SLOW + " (HTTP " + response.statusCode() + ")"
 					: message.isEmpty() ? "Angel One refused the request (HTTP " + response.statusCode() + ")" : shorten(message));
 		}
 		return body;
+	}
+
+	// What Angel One said in a refusal, for the log only: its error code when the answer is JSON, else the first words of the text.
+	private static String said(String raw, JsonNode body) {
+		String code = body.path("errorcode").asText(body.path("errorCode").asText(""));
+		String text = code.isEmpty() ? String.valueOf(raw).replaceAll("<[^>]*>", " ") : code;
+		String clean = text.replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").trim();
+		return clean.length() > 80 ? clean.substring(0, 80) : clean;
 	}
 
 	private static String shorten(String message) {

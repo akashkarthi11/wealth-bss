@@ -1,7 +1,9 @@
 package com.wealth.bss.daoimplement;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.wealth.bss.common.model.dao.IfWealthOrderBlockDao;
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.query.OrderBlockQueryConstants;
 
 @Repository
@@ -56,6 +59,45 @@ public class WealthOrderBlockDaoImple extends WealthBaseDaoImple implements IfWe
 	@Transactional
 	public void resolveCheck(String id, String day, BigDecimal endPrice, BigDecimal returnPct, BigDecimal bestPct, BigDecimal worstPct, boolean worked) {
 		jdbcTemplate.update(OrderBlockQueryConstants.RESOLVE_OUTCOME, day, endPrice, returnPct, bestPct, worstPct, worked, id);
+	}
+
+	@Override
+	@Transactional
+	public int saveCandles(String symbol, String timeframe, String source, List<Bar> bars) {
+		// one candle per start: the statement cannot write the same row twice. A candle without a time or a price above zero is left out, so it never refuses the rest.
+		Map<String, Bar> byTime = new LinkedHashMap<>();
+		bars.stream().filter(bar -> bar.time() != null && bar.time().length() >= 19 && priced(bar.open()) && priced(bar.high()) && priced(bar.low()) && priced(bar.close())).forEach(bar -> byTime.put(bar.time(), bar));
+		if (byTime.isEmpty()) {
+			return 0;
+		}
+		StringBuilder json = new StringBuilder("[");
+		for (Bar bar : byTime.values()) {
+			json.append(json.length() > 1 ? "," : "").append("{\"t\":\"").append(bar.time().replace("\\", "").replace("\"", "")).append("\",\"o\":").append(bar.open().toPlainString()).append(",\"h\":")
+					.append(bar.high().toPlainString()).append(",\"l\":").append(bar.low().toPlainString()).append(",\"c\":").append(bar.close().toPlainString()).append(",\"v\":").append(Math.max(0, bar.volume())).append('}');
+		}
+		return jdbcTemplate.update(OrderBlockQueryConstants.UPSERT_CANDLES, symbol, timeframe, source, json.append(']').toString());
+	}
+
+	private static boolean priced(BigDecimal price) {
+		return price != null && price.signum() > 0;
+	}
+
+	@Override
+	public List<Bar> findCandles(String symbol, String timeframe, String from) {
+		return jdbcTemplate.query(OrderBlockQueryConstants.FIND_CANDLES, (rs, row) -> new Bar(rs.getString("BAR_TIME"), rs.getBigDecimal("OPEN_PRICE"), rs.getBigDecimal("HIGH_PRICE"), rs.getBigDecimal("LOW_PRICE"),
+				rs.getBigDecimal("CLOSE_PRICE"), rs.getLong("VOLUME")), symbol, timeframe, from);
+	}
+
+	@Override
+	@Transactional
+	public void deleteCandles(String symbol, String timeframe) {
+		jdbcTemplate.update(OrderBlockQueryConstants.DELETE_CANDLES, symbol, timeframe);
+	}
+
+	@Override
+	@Transactional
+	public int pruneCandles(String timeframe, String before) {
+		return jdbcTemplate.update(OrderBlockQueryConstants.PRUNE_CANDLES, timeframe, before);
 	}
 
 	@Override

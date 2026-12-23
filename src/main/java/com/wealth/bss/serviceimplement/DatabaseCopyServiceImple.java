@@ -64,8 +64,8 @@ public class DatabaseCopyServiceImple implements IfDatabaseCopyService {
 			new String[] { "wealth_stock_advisor_research_sources", "created_at", "updt_dt", "\"run_id\" IS NOT NULL OR \"source_type\" = 'web_news'" });
 	// Set by the main's own audit trigger on every write: a difference in these alone never makes a pulled row worth writing again.
 	private static final Set<String> AUDIT_COLUMNS = Set.of("updated_at", "updt_dt", "updt_by", "crtd_by", "crtd_dt");
-	// Logs and usage counters: the AI agent never reads them and nothing points at them, so the standby neither receives nor keeps them.
-	static final Set<String> NEVER_COPIED = Set.of("wealth_audit_log", "wealth_api_audit", "wealth_api_usage", "wealth_api_usage_batch");
+	// Logs, usage counters and the Order Blocks candles (market data that can be fetched again): the AI agent never reads them and nothing points at them, so the standby neither receives nor keeps them.
+	static final Set<String> NEVER_COPIED = Set.of("wealth_audit_log", "wealth_api_audit", "wealth_api_usage", "wealth_api_usage_batch", "wealth_order_block_candles");
 	private static final String TABLE_STATS ="SELECT relname, n_tup_ins || '/' || n_tup_upd || '/' || n_tup_del || '/' || n_live_tup FROM pg_stat_user_tables WHERE schemaname = 'public'";
 	private static final String AUDIT_STAMPED = "SELECT tgrelid::regclass::text FROM pg_trigger WHERE tgname = 'wealth_audit_cols' AND NOT tgisinternal AND tgenabled <> 'D'";
 	// A table this big that the audit trigger stamps sends only the rows stamped since the last copy, re-reading the last minutes for a write that was still open then.

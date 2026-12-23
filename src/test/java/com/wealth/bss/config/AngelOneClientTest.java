@@ -274,13 +274,24 @@ class AngelOneClientTest {
 	}
 
 	@Test
-	void afterASlowDownRefusalEveryCallIsKeptQuietWithoutReachingAngelOne() {
+	void afterASlowDownRefusalOnlyCallsOfThatKindAreKeptQuiet() {
 		candleAnswer = "Access denied because of exceeding access rate";
 		candleCode = 403;
-		assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)));
+		IllegalStateException refused = assertThrows(IllegalStateException.class,
+				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)));
+		assertEquals(true, AngelOneClient.slowedDown(refused));
 		candleCode = 200;
-		String message = assertThrows(IllegalStateException.class, () -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2))).getMessage();
-		assertEquals(true, message.startsWith("Angel One asked to slow down (kept quiet"));
+		candleBody.set(null);
+		IllegalStateException quiet = assertThrows(IllegalStateException.class,
+				() -> client.dailyCloses(base, credentials, "t", "NSE", "1", java.time.LocalDate.of(2026, 1, 1), java.time.LocalDate.of(2026, 1, 2)));
+		assertEquals(true, quiet.getMessage().startsWith("Angel One asked to slow down (kept quiet"));
+		assertEquals(true, AngelOneClient.slowedDown(quiet));
+		assertEquals(null, candleBody.get(), "the second candle call never reached Angel One");
+
+		assertEquals("the-jwt", client.login(base, credentials), "the sign-in goes on while candles are kept quiet");
+		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[]}}";
+		assertEquals(0, client.holdingsWith(base, credentials, "the-jwt").size(), "and so do the holdings");
+		assertEquals(false, AngelOneClient.slowedDown(new IllegalStateException("Invalid Token")));
 		AngelOneClient.resetGate(0);
 	}
 

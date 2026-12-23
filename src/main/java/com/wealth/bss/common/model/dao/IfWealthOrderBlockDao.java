@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import com.wealth.bss.common.model.entity.WealthOrderBlockScanEntity;
+import com.wealth.bss.config.AngelOneClient.Bar;
 
 public interface IfWealthOrderBlockDao {
 
@@ -27,6 +28,18 @@ public interface IfWealthOrderBlockDao {
 
 	// Fills the result of one check (direction-adjusted percentages); a check already resolved is left as it is.
 	void resolveCheck(String id, String day, BigDecimal endPrice, BigDecimal returnPct, BigDecimal bestPct, BigDecimal worstPct, boolean worked);
+
+	// Stores candles of one share and timeframe (ONE_DAY, FIFTEEN_MINUTE) with the source they came from; a candle already stored is replaced only when its figures differ. Returns how many were written.
+	int saveCandles(String symbol, String timeframe, String source, List<Bar> bars);
+
+	// The stored candles of one share and timeframe from a moment on (text with its offset, e.g. 2026-12-01T00:00:00+05:30), oldest first, time written as the sources write it.
+	List<Bar> findCandles(String symbol, String timeframe, String from);
+
+	// Removes every stored candle of one share and timeframe (its history was re-priced, so it is taken again).
+	void deleteCandles(String symbol, String timeframe);
+
+	// Removes the candles of a timeframe that started before a moment; returns how many.
+	int pruneCandles(String timeframe, String before);
 
 	record OpenCheck(String id, String symbol, String checkedOn, String bias, BigDecimal basePrice, int horizonDays) {
 	}

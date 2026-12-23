@@ -1,17 +1,24 @@
 package com.wealth.bss.serviceimplement;
 
 import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
@@ -24,6 +31,7 @@ import com.wealth.bss.config.AngelOneClient;
 import com.wealth.bss.config.AngelOneClient.Bar;
 import com.wealth.bss.config.AngelOneClient.Credentials;
 import com.wealth.bss.config.SettingsCipher;
+import com.wealth.bss.config.YahooClient;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfOrderBlockService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -62,6 +70,14 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 	static final int LONG_DAYS = 1800;
 	// At least this long between two Angel One calls from here, well under its per-second limit.
 	private static final long MIN_GAP_MILLIS = 500;
+	// How a stored day is written as a moment (Indian time), as the sources write a daily candle.
+	static final String DAY_START = "T00:00:00+05:30";
+	// A daily top-up starts this many days before the last stored candle: when a day read twice differs by more than REPRICED_PCT the source re-priced its history (a split, a bonus) and all of it is taken again.
+	static final int OVERLAP_DAYS = 7;
+	static final double REPRICED_PCT = 4.0;
+	private static final int QUARTER_MINUTES = 15;
+	private static final int SESSION_OPEN_MINUTE = 9 * 60 + 15;
+	private static final int SESSION_CLOSE_MINUTE = 15 * 60 + 30;
 
 	private final IfRequestContextService requestContextService;
 	private final IfWealthConnectionDao connectionDao;
@@ -70,6 +86,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 	private final AngelOneClient angelOne;
 	private final IfWealthOrderBlockDao scanDao;
 	private final Clock clock = Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE));
+	private YahooClient yahoo;
 	// One answer per share and interval, kept until the next candle of that interval starts: two users on one share cost one call.
 	private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 	private static long lastCall;
@@ -85,6 +102,12 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 		this.cipher = cipher;
 		this.angelOne = angelOne;
 		this.scanDao = scanDao;
+	}
+
+	// Optional: without Yahoo (tests) stored candles are never topped up, and with none stored the user's own Angel One login is asked.
+	@Autowired(required = false)
+	void setYahoo(YahooClient yahoo) {
+		this.yahoo = yahoo;
 	}
 
 	@Override
@@ -106,7 +129,7 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 			return kept.result();
 		}
 		boolean longTerm = WEEKLY.equals(interval) || MONTHLY.equals(interval);
-		List<Bar> bars = fetch(symbol, longTerm ? DAILY : interval, now, longTerm ? LONG_DAYS : -1);
+		List<Bar> bars = candles(symbol, longTerm ? DAILY : interval, now, longTerm ? LONG_DAYS : INTRADAY.equals(interval) ? INTRADAY_DAYS : DAILY_DAYS);
 		if (longTerm) {
 			bars = aggregate(bars, MONTHLY.equals(interval));
 		}
@@ -184,6 +207,204 @@ public class OrderBlockServiceImple implements IfOrderBlockService {
 
 	private static Double number(java.math.BigDecimal value) {
 		return value == null ? null : value.doubleValue();
+	}
+
+	// The candles of one share for the chart, for the last days asked: the stored ones when they reach the newest finished candle. Otherwise Yahoo gives the days after the last stored one (all of them
+	// when nothing is stored, or when a day read twice shows the history was re-priced) and the finished ones are stored. When Yahoo gives nothing the stored ones stand; with nothing stored the
+	// user's own Angel One login is asked, as before.
+	List<Bar> candles(String symbol, String timeframe, ZonedDateTime now, int days) {
+		LocalDate today = now.toLocalDate();
+		boolean dailyOnes = DAILY.equals(timeframe);
+		LocalDate first = today.minusDays(dailyOnes ? LONG_DAYS : INTRADAY_DAYS);
+		List<Bar> stored = stored(symbol, timeframe, first);
+		if (!stored.isEmpty() && current(stored, timeframe, now)) {
+			return since(dailyOnes ? withToday(symbol, stored, today) : stored, today.minusDays(days));
+		}
+		String yahooBase = yahooBase();
+		if (yahoo != null && yahooBase != null) {
+			try {
+				String name = symbol + WealthServiceConstants.YAHOO_SUFFIX_NSE;
+				boolean whole = stored.isEmpty();
+				List<Bar> fresh = yahooBars(yahooBase, name, dailyOnes, whole ? first : dayOf(stored.get(stored.size() - 1)).minusDays(dailyOnes ? OVERLAP_DAYS : 0), today);
+				if (!whole && repriced(stored, fresh, REPRICED_PCT)) {
+					LOGGER.info("Order block candles were re-priced by the source, the history is taken again | symbol=" + symbol);
+					whole = true;
+					fresh = yahooBars(yahooBase, name, dailyOnes, first, today);
+				}
+				if (!fresh.isEmpty()) {
+					store(symbol, timeframe, WealthServiceConstants.PRICE_SOURCE_YAHOO, finished(fresh, timeframe, now), whole && !stored.isEmpty());
+					return since(whole ? fresh : merge(stored, fresh), today.minusDays(days));
+				}
+			} catch (IllegalStateException e) {
+				LOGGER.warn("Yahoo candles failed for order blocks: " + e.getMessage());
+			}
+		}
+		if (!stored.isEmpty()) {
+			return since(dailyOnes ? withToday(symbol, stored, today) : stored, today.minusDays(days));
+		}
+		List<Bar> asked = fetch(symbol, timeframe, now, dailyOnes ? LONG_DAYS : INTRADAY_DAYS);
+		store(symbol, timeframe, WealthServiceConstants.BROKER_ANGEL_ONE, finished(asked, timeframe, now), false);
+		return since(asked, today.minusDays(days));
+	}
+
+	private List<Bar> yahooBars(String yahooBase, String name, boolean dailyOnes, LocalDate from, LocalDate to) {
+		pace();
+		return dailyOnes ? yahoo.dailyBars(yahooBase, name, from, to) : yahoo.quarterBars(yahooBase, name, from, to);
+	}
+
+	// While today's daily candle is not stored yet (the session is still on), it is built from today's stored 15-minute candles, so the chart's last candle is today so far. No source is asked.
+	private List<Bar> withToday(String symbol, List<Bar> stored, LocalDate today) {
+		if (!dayOf(stored.get(stored.size() - 1)).isBefore(today)) {
+			return stored;
+		}
+		List<Bar> quarters = stored(symbol, INTRADAY, today);
+		if (quarters.isEmpty()) {
+			return stored;
+		}
+		Bar day = aggregate(quarters, false).get(0);
+		List<Bar> all = new ArrayList<>(stored);
+		all.add(new Bar(today + DAY_START, day.open(), day.high(), day.low(), day.close(), day.volume()));
+		return all;
+	}
+
+	// Yahoo's address when it is set up and on; null otherwise.
+	private String yahooBase() {
+		return connectionDao.findAll().stream().filter(r -> WealthServiceConstants.PRICE_SOURCE_YAHOO.equals(r.getProvider()) && r.isEnabled() && r.getBaseUrl() != null && !r.getBaseUrl().isBlank())
+				.map(WealthConnectionEntity::getBaseUrl).findFirst().orElse(null);
+	}
+
+	// The stored candles from a day on; none when the store cannot be read, so the chart still gets its candles from a source.
+	private List<Bar> stored(String symbol, String timeframe, LocalDate from) {
+		try {
+			return scanDao.findCandles(symbol, timeframe, from + DAY_START);
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block candles could not be read from the store (" + e.getClass().getSimpleName() + ")");
+			return List.of();
+		}
+	}
+
+	// Stores what a source gave. A re-priced share starts again: its stored daily and 15-minute candles go first. A failure to store never stops the chart.
+	private void store(String symbol, String timeframe, String source, List<Bar> bars, boolean replace) {
+		try {
+			if (replace) {
+				scanDao.deleteCandles(symbol, DAILY);
+				scanDao.deleteCandles(symbol, INTRADAY);
+			}
+			if (!bars.isEmpty()) {
+				scanDao.saveCandles(symbol, timeframe, source, bars);
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("Order block candles could not be stored (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// The day a candle belongs to, from its time as the sources write it.
+	static LocalDate dayOf(Bar bar) {
+		return LocalDate.parse(bar.time().substring(0, 10));
+	}
+
+	// The candles of a day and later.
+	static List<Bar> since(List<Bar> bars, LocalDate day) {
+		String from = day.toString();
+		return bars.stream().filter(bar -> bar.time().length() >= 10 && bar.time().substring(0, 10).compareTo(from) >= 0).toList();
+	}
+
+	// The stored candles before the first new one, then the new ones: for a candle read twice the source's figures win.
+	static List<Bar> merge(List<Bar> stored, List<Bar> fresh) {
+		if (fresh.isEmpty()) {
+			return stored;
+		}
+		String from = fresh.get(0).time();
+		List<Bar> all = new ArrayList<>();
+		for (Bar bar : stored) {
+			if (bar.time().compareTo(from) < 0) {
+				all.add(bar);
+			}
+		}
+		all.addAll(fresh);
+		return all;
+	}
+
+	// True when a finished day read again from the source closes more than pct percent away from the stored one: the source re-priced its history (a split, a bonus). The last stored day is not
+	// compared, as it may have been stored while it was still forming.
+	static boolean repriced(List<Bar> stored, List<Bar> fresh, double pct) {
+		if (stored.isEmpty()) {
+			return false;
+		}
+		String last = stored.get(stored.size() - 1).time();
+		Map<String, Bar> byTime = new HashMap<>();
+		for (int i = Math.max(0, stored.size() - 30); i < stored.size(); i++) {
+			byTime.put(stored.get(i).time(), stored.get(i));
+		}
+		for (Bar bar : fresh) {
+			Bar before = byTime.get(bar.time());
+			if (before != null && bar.time().compareTo(last) < 0 && Math.abs(bar.close().doubleValue() - before.close().doubleValue()) / before.close().doubleValue() * 100 > pct) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The candles whose time is over, the only ones stored, so a stored candle is never a half-made one: a day before today, or today once the session has closed; a 15-minute candle that
+	// started at least 15 minutes ago.
+	static List<Bar> finished(List<Bar> bars, String timeframe, ZonedDateTime now) {
+		if (DAILY.equals(timeframe)) {
+			String today = now.toLocalDate().toString();
+			boolean closed = now.getHour() * 60 + now.getMinute() >= SESSION_CLOSE_MINUTE;
+			return bars.stream().filter(bar -> {
+				int order = bar.time().length() < 10 ? 1 : bar.time().substring(0, 10).compareTo(today);
+				return order < 0 || (order == 0 && closed);
+			}).toList();
+		}
+		Instant limit = now.minusMinutes(QUARTER_MINUTES).toInstant();
+		return bars.stream().filter(bar -> {
+			Instant start = startOf(bar);
+			return start != null && !start.isAfter(limit);
+		}).toList();
+	}
+
+	// The moment a candle starts; null when its time is not written as the sources write it.
+	static Instant startOf(Bar bar) {
+		try {
+			return OffsetDateTime.parse(bar.time()).toInstant();
+		} catch (DateTimeParseException e) {
+			return null;
+		}
+	}
+
+	private static boolean weekend(LocalDate day) {
+		return day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY;
+	}
+
+	// The last day whose session is over: today from the close (15:30) on a weekday, else the weekday before.
+	static LocalDate lastFinishedDay(ZonedDateTime now) {
+		LocalDate day = now.toLocalDate();
+		if (!weekend(day) && now.getHour() * 60 + now.getMinute() >= SESSION_CLOSE_MINUTE) {
+			return day;
+		}
+		do {
+			day = day.minusDays(1);
+		} while (weekend(day));
+		return day;
+	}
+
+	// The start of the last 15-minute candle that is over: during the session the one before the running one, else the last one (15:15) of the last finished day.
+	static ZonedDateTime lastFinishedQuarter(ZonedDateTime now) {
+		int minute = now.getHour() * 60 + now.getMinute();
+		if (!weekend(now.toLocalDate()) && minute >= SESSION_OPEN_MINUTE + QUARTER_MINUTES && minute < SESSION_CLOSE_MINUTE) {
+			return now.toLocalDate().atStartOfDay(now.getZone()).plusMinutes(minute - minute % QUARTER_MINUTES - QUARTER_MINUTES);
+		}
+		return lastFinishedDay(now).atStartOfDay(now.getZone()).plusMinutes(SESSION_CLOSE_MINUTE - QUARTER_MINUTES);
+	}
+
+	// True when the stored candles reach the newest finished candle the market can have made. On a market holiday this says false and the top-up simply finds nothing new.
+	static boolean current(List<Bar> stored, String timeframe, ZonedDateTime now) {
+		Bar last = stored.get(stored.size() - 1);
+		if (DAILY.equals(timeframe)) {
+			return !dayOf(last).isBefore(lastFinishedDay(now));
+		}
+		Instant start = startOf(last);
+		return start != null && !start.isBefore(lastFinishedQuarter(now).toInstant());
 	}
 
 	// One sign-in with the user's own Angel One login, the share's token, then one candle call. A refusal is a short message, never a secret.

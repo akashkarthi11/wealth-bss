@@ -77,6 +77,23 @@ class YahooClientTest {
 	}
 
 	@Test
+	void fifteenMinuteBarsAreTheSessionsCandlesWithTheirIndiaStartTime() {
+		// 2025-11-26: 09:00 (before the open), 09:15, 09:30 (no price), 15:15, 15:30 (the closing tick)
+		answer = "{\"chart\":{\"result\":[{\"timestamp\":[1764127800,1764128700,1764129600,1764150300,1764151200],\"indicators\":{\"quote\":[{\"open\":[99,100.0,null,102,103],\"high\":[99.5,101.25,102,104,103],"
+				+ "\"low\":[98,99.5,100,101.5,103],\"close\":[99,101,101,103.5,103],\"volume\":[10,5000,6000,7000,0]}]}}],\"error\":null}}";
+
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = client.quarterBars(base, "HAL.NS", LocalDate.of(2025, 11, 26), LocalDate.of(2025, 11, 26));
+
+		assertEquals("/v8/finance/chart/HAL.NS?period1=1764095400&period2=1764181800&interval=15m", seenPath.get());
+		assertEquals(2, bars.size(), "only whole-priced candles that start inside the session");
+		assertEquals("2025-11-26T09:15:00+05:30", bars.get(0).time());
+		assertEquals(0, new java.math.BigDecimal("101.25").compareTo(bars.get(0).high()));
+		assertEquals(5000L, bars.get(0).volume());
+		assertEquals("2025-11-26T15:15:00+05:30", bars.get(1).time());
+		assertEquals(0, new java.math.BigDecimal("103.5").compareTo(bars.get(1).close()));
+	}
+
+	@Test
 	void aCloseWrittenOutLongIsRoundedToThePriceThatWasMeant() {
 		answer = "{\"chart\":{\"result\":[{\"timestamp\":[1764115200],\"indicators\":{\"quote\":[{\"close\":[101.30000305175781]}]}}],\"error\":null}}";
 

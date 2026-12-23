@@ -35,6 +35,9 @@ public class YahooClient {
 	private static final String CHART = "/v8/finance/chart/";
 	private static final int SECONDS = 15;
 	private static final ZoneId ZONE = ZoneId.of(WealthServiceConstants.BROKER_ZONE);
+	private static final int SESSION_OPEN_MINUTE = 9 * 60 + 15;
+	private static final int SESSION_CLOSE_MINUTE = 15 * 60 + 30;
+	private static final java.time.format.DateTimeFormatter CANDLE_START = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
 	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NORMAL).build();
 	private final ObjectMapper mapper = new ObjectMapper();
@@ -78,6 +81,27 @@ public class YahooClient {
 			BigDecimal close = price(quote.path("close").get(i));
 			if (open != null && high != null && low != null && close != null) {
 				bars.add(new AngelOneClient.Bar(day(timestamps.get(i)) + "T00:00:00+05:30", open, high, low, close, quote.path("volume").path(i).asLong(0)));
+			}
+		}
+		return bars;
+	}
+
+	// The 15-minute candles of one symbol for the India days from..to whole, oldest first, time written as Angel One writes a candle's start. Only candles that start inside the NSE session
+	// (09:15 up to 15:30, which leaves out the closing-auction stub) and have every price. Yahoo keeps about 60 days of them. Same refusals as dailyCloses.
+	public List<AngelOneClient.Bar> quarterBars(String baseUrl, String symbol, LocalDate from, LocalDate to) {
+		JsonNode result = chart(baseUrl, symbol, from, to, "15m");
+		JsonNode timestamps = result.path("timestamp");
+		JsonNode quote = result.path("indicators").path("quote").path(0);
+		List<AngelOneClient.Bar> bars = new ArrayList<>();
+		for (int i = 0; i < timestamps.size(); i++) {
+			java.time.ZonedDateTime at = Instant.ofEpochSecond(timestamps.get(i).asLong()).atZone(ZONE);
+			int minute = at.getHour() * 60 + at.getMinute();
+			BigDecimal open = price(quote.path("open").get(i));
+			BigDecimal high = price(quote.path("high").get(i));
+			BigDecimal low = price(quote.path("low").get(i));
+			BigDecimal close = price(quote.path("close").get(i));
+			if (minute >= SESSION_OPEN_MINUTE && minute < SESSION_CLOSE_MINUTE && open != null && high != null && low != null && close != null) {
+				bars.add(new AngelOneClient.Bar(at.toLocalDateTime().format(CANDLE_START) + "+05:30", open, high, low, close, quote.path("volume").path(i).asLong(0)));
 			}
 		}
 		return bars;
