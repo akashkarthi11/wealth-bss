@@ -204,6 +204,23 @@ class TransactionsServiceImpleTest {
 	}
 
 	@Test
+	void askingOnlyForNotCategorisedRowsIsPassedToTheTableAndSkipsTheCache() {
+		when(dao.findPage(any())).thenReturn(List.of());
+		TransactionPageRequestDto request = new TransactionPageRequestDto();
+		request.setUncategorised(true);
+
+		service.list(request);
+
+		verify(dao).findPage(argThat(p -> p.isUncategorised() && p.getCategory() == null && p.getKind() == null));
+		verify(nexus, never()).read(any(), any(Class.class), any(java.util.function.Supplier.class));
+
+		request.setUncategorised(false);
+		service.list(request);
+
+		verify(nexus).read(any(), any(Class.class), any(java.util.function.Supplier.class));
+	}
+
+	@Test
 	void aTransactionCarriesTheExactTimeWithSecondsWhenTheSourceGaveOneAndNoneOtherwise() {
 		WealthTransactionEntity timed = row("a1111111-2222-3333-4444-555555555555", "2026-12-04", "2026-12-04T08:17:50.000000Z");
 		timed.setOccurredAt(java.sql.Timestamp.from(java.time.Instant.parse("2026-12-04T08:17:49Z")));

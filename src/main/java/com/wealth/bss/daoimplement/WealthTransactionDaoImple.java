@@ -56,7 +56,7 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String q = text(page.getSearchText());
 		List<WealthTransactionEntity> rows = jdbcTemplate.query(QueryConstants.FIND_TRANSACTION_PAGE, new BeanPropertyRowMapper<>(WealthTransactionEntity.class), page.getUserId(),
-				text(page.getKind()), text(page.getKind()), text(page.getCategory()), text(page.getCategory()), subCategories(page.getCategory()), text(page.getAccountId()), text(page.getAccountId()), text(page.getFromDay()), text(page.getFromDay()), text(page.getToDay()),
+				text(page.getKind()), text(page.getKind()), text(page.getCategory()), text(page.getCategory()), subCategories(page.getCategory()), page.isUncategorised() ? "1" : "", text(page.getAccountId()), text(page.getAccountId()), text(page.getFromDay()), text(page.getFromDay()), text(page.getToDay()),
 				text(page.getToDay()), q, like(q), text(page.getCursorDay()), text(page.getCursorDay()), text(page.getCursorCreated()), text(page.getCursorId()), page.getPageSize());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + rows.size());
 		return rows;
@@ -144,8 +144,20 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 		if (payee == null || kind == null) {
 			return null;
 		}
-		List<String> rows = jdbcTemplate.queryForList(CategoryQueryConstants.FIND_RULE_CATEGORY, String.class, userId, payee, kind);
+		// The rules of money going out are kept under spending, whichever group the category sits in.
+		List<String> rows = jdbcTemplate.queryForList(CategoryQueryConstants.FIND_RULE_CATEGORY, String.class, userId, payee, PayeeKey.ruleKind(kind));
 		return rows.isEmpty() ? null : rows.get(0);
+	}
+
+	@Override
+	@Transactional
+	public int groupByCategory(String userId, List<String> ids) {
+		if (ids == null || ids.isEmpty()) {
+			return 0;
+		}
+		setActor(new WealthTransactionEntity());
+		String joined = String.join(",", ids);
+		return jdbcTemplate.update(CategoryQueryConstants.GROUP_BY_CATEGORY, userId, joined, joined);
 	}
 
 	@Override

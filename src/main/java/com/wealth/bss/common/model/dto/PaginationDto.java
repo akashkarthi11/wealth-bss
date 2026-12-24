@@ -20,6 +20,8 @@ public class PaginationDto implements Serializable {
 	// a list's filters and the keyset position of its last row (empty = none): kind, account, days (YYYY-MM-DD), and the day, creation time and id of the row to continue after
 	private String kind;
 	private String category;
+	// only the rows that still carry an import default instead of a category
+	private boolean uncategorised;
 	private String accountId;
 	private String fromDay;
 	private String toDay;

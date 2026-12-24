@@ -459,6 +459,7 @@ public final class QueryConstants {
 	// the caller's transactions, newest first; each filter is skipped when its first parameter is empty; the last filter continues after a cursor row (keyset on day, creation time, id)
 	public static final String FIND_TRANSACTION_PAGE = "SELECT " + TRANSACTION_COLUMNS + " FROM WEALTH_TRANSACTIONS T LEFT JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.USER_ID = T.USER_ID AND A.ID = T.ACCOUNT_ID WHERE T.USER_ID = CAST(? AS UUID) AND (? = '' OR T.KIND = ?) AND (? = '' OR LOWER(TRIM(T.CATEGORY)) = LOWER(TRIM(?)) OR LOWER(T.CATEGORY) LIKE LOWER(?) ESCAPE '\\') "
+			+ "AND (? = '' OR T.CATEGORY IN " + CategoryQueryConstants.IMPORT_DEFAULTS + ") "
 			+ "AND (? = '' OR T.ACCOUNT_ID = CAST(NULLIF(?, '') AS UUID)) AND (? = '' OR T.OCCURRED_ON >= CAST(NULLIF(?, '') AS DATE)) "
 			+ "AND (? = '' OR T.OCCURRED_ON <= CAST(NULLIF(?, '') AS DATE)) "
 			+ "AND (? = '' OR LOWER(T.DESCRIPTION || ' ' || T.CATEGORY || ' ' || COALESCE(A.ACCOUNT_NAME, '') || ' ' || COALESCE(T.ACCOUNT, '')) LIKE ? ESCAPE '\\') "
@@ -478,9 +479,9 @@ public final class QueryConstants {
 
 	public static final String SUMMARY_TOTAL = "SELECT 'total' AS LABEL, " + SUMMARY_SUMS + SUMMARY_FROM;
 
-	// the biggest 12 categories of each kind, so spending, income, investments and loans each have their own list; names that differ only in case or outer spaces are one category
+	// every category of each kind (at most 300 a kind), so spending, income, investments and loans each have their own list; names that differ only in case or outer spaces are one category
 	public static final String SUMMARY_BY_CATEGORY = "SELECT LABEL, KIND, INCOMING, OUTGOING, COUNT FROM (SELECT MAX(TRIM(T.CATEGORY)) AS LABEL, T.KIND AS KIND, " + SUMMARY_SUMS
-			+ ", ROW_NUMBER() OVER (PARTITION BY T.KIND ORDER BY SUM(T.AMOUNT) DESC, LOWER(TRIM(T.CATEGORY))) AS RN" + SUMMARY_FROM + " GROUP BY LOWER(TRIM(T.CATEGORY)), T.KIND) X WHERE RN <= 12 "
+			+ ", ROW_NUMBER() OVER (PARTITION BY T.KIND ORDER BY SUM(T.AMOUNT) DESC, LOWER(TRIM(T.CATEGORY))) AS RN" + SUMMARY_FROM + " GROUP BY LOWER(TRIM(T.CATEGORY)), T.KIND) X WHERE RN <= 300 "
 			+ "ORDER BY OUTGOING DESC, INCOMING DESC, LABEL";
 
 	// per day, the latest 371 days with transactions (a year of weeks for the heatmap); the service reads them newest first

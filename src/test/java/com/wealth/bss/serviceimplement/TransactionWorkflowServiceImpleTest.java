@@ -109,6 +109,33 @@ class TransactionWorkflowServiceImpleTest {
 	}
 
 	@Test
+	void theGroupIsSettledAfterTheOwnTransferPairingAndOnlyForTheRowsThatWereStored() {
+		when(transactions.insert(any())).thenAnswer(invocation -> {
+			WealthTransactionEntity stored = invocation.getArgument(0);
+			stored.setId("sms:a".equals(stored.getExternalRef()) ? CANDIDATE : ITEM);
+			return "sms:gone".equals(stored.getExternalRef()) ? null : stored;
+		});
+		BankLineDto first = line("sms:a", "ZERODHA BROKING", "5000", true);
+		BankLineDto second = line("sms:b", "NEW SHOP", "40", true);
+		BankLineDto gone = line("sms:gone", "OTHER SHOP", "41", true);
+
+		service.importLines("alert", List.of(first, second, gone));
+
+		org.mockito.InOrder order = org.mockito.Mockito.inOrder(transactions);
+		order.verify(transactions).markSelfTransfers(USER, 10);
+		order.verify(transactions).groupByCategory(USER, List.of(CANDIDATE, ITEM));
+	}
+
+	@Test
+	void anImportThatStoresNothingSettlesNoGroup() {
+		when(transactions.findReferences(eq(USER), any())).thenReturn(List.of("sms:old"));
+
+		service.importLines("alert", List.of(line("sms:old", "SWIGGY", "250", true)));
+
+		verify(transactions, never()).groupByCategory(any(), any());
+	}
+
+	@Test
 	void aRuleIsLookedUpForTheKindOfTheLineSoARefundDoesNotTakeTheSpendingCategory() {
 		when(transactions.findRuleCategory(USER, "SWIGGY", "expense")).thenReturn("Food");
 		BankLineDto refund = line("sms:f", "SWIGGY", "250", false);

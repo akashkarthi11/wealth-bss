@@ -160,6 +160,7 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 		Set<String> seen = new HashSet<>(transactionDao.findReferences(userId, refs));
 		seen.addAll(workflowDao.findReferences(userId, refs));
 		Map<String, String> placed = new HashMap<>();
+		List<String> storedIds = new ArrayList<>();
 		for (BankLineDto line : lines) {
 			check(line);
 			String digits = line.getAccountDigits() == null ? "" : line.getAccountDigits().trim();
@@ -215,11 +216,15 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 				reason = WealthServiceConstants.WORKFLOW_POSSIBLE_DUPLICATE;
 			}
 			if (reason == null) {
-				if (transactionDao.insert(entityOf(userId, line, accountId, direction)) == null) {
+				WealthTransactionEntity stored = transactionDao.insert(entityOf(userId, line, accountId, direction));
+				if (stored == null) {
 					result.setRepeated(result.getRepeated() + 1);
 				} else {
 					result.setStored(result.getStored() + 1);
 					recordBalance(userId, accountId, line);
+					if (stored.getId() != null) {
+						storedIds.add(stored.getId());
+					}
 				}
 			} else if (workflowDao.insert(doubtOf(userId, source, line, accountId, digits, direction, reason, matches))) {
 				result.setReview(result.getReview() + 1);
@@ -228,6 +233,10 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			}
 		}
 		boolean paired = (result.getStored() > 0 || result.getMapped() > 0 || result.getFilled() > 0) && transactionDao.markSelfTransfers(userId, WealthServiceConstants.SELF_TRANSFER_WINDOW_MINUTES) > 0;
+		// Last, so the balance, the offers and the own-transfer pairing saw the payment as it came: a payment in one of the user's Investments categories is an investment.
+		if (!storedIds.isEmpty()) {
+			transactionDao.groupByCategory(userId, storedIds);
+		}
 		if (result.getStored() > 0 || result.getMapped() > 0 || paired) {
 			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 		}
@@ -525,7 +534,10 @@ public class TransactionWorkflowServiceImple implements IfBankImportService, IfT
 			entity.setOccurredOn(row.getOccurredOn());
 			entity.setExternalRef(row.getSourceRef());
 			entity.setReviewStatus(WealthServiceConstants.REVIEW_ACCEPTED);
-			transactionDao.insert(entity);
+			WealthTransactionEntity stored = transactionDao.insert(entity);
+			if (stored != null && stored.getId() != null) {
+				transactionDao.groupByCategory(userId, List.of(stored.getId()));
+			}
 			status = WealthServiceConstants.WORKFLOW_ACCEPTED;
 		}
 		case WealthServiceConstants.DECISION_DISMISS -> status = WealthServiceConstants.WORKFLOW_DISMISSED;

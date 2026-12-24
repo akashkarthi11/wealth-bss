@@ -13,6 +13,7 @@ import com.wealth.bss.common.model.entity.WealthTransactionEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.CategoryQueryConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.transaction.CategoryNameDto;
 
 @Repository
 public class WealthCategoryRuleDaoImple extends WealthBaseDaoImple implements IfWealthCategoryRuleDao {
@@ -55,29 +56,43 @@ public class WealthCategoryRuleDaoImple extends WealthBaseDaoImple implements If
 
 	@Override
 	@Transactional
-	public void saveCategory(String actor, String userId, String category, List<String> ids, String payee, String kind) {
+	public void saveCategory(String actor, String userId, String category, String toKind, List<String> ids, String payee, String ruleKind) {
 		String methodName = "saveCategory";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(actor);
 		for (String id : ids) {
-			jdbcTemplate.update(CategoryQueryConstants.SET_CATEGORY, category, id, userId);
+			jdbcTemplate.update(CategoryQueryConstants.SET_CATEGORY, category, toKind, id, userId);
 		}
 		if (payee != null) {
-			jdbcTemplate.update(CategoryQueryConstants.UPSERT_RULE, userId, payee, kind, category);
+			jdbcTemplate.update(CategoryQueryConstants.UPSERT_RULE, userId, payee, ruleKind, category);
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + ids.size() + " rule=" + (payee != null));
 	}
 
 	@Override
 	@Transactional
-	public int renameCategory(String actor, String userId, String kind, String from, String to) {
+	public int renameCategory(String actor, String userId, String kind, String from, String to, String toKind, String ruleKind) {
 		String methodName = "renameCategory";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		setActor(actor);
-		int changed = jdbcTemplate.update(CategoryQueryConstants.RENAME_TRANSACTIONS, to, userId, kind, from, to);
-		jdbcTemplate.update(CategoryQueryConstants.RENAME_RULES, to, userId, kind, from, to);
+		int changed = jdbcTemplate.update(CategoryQueryConstants.RENAME_TRANSACTIONS, to, toKind, userId, kind, from, to, toKind);
+		jdbcTemplate.update(CategoryQueryConstants.RENAME_RULES, to, userId, ruleKind, from, to);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
 		return changed;
+	}
+
+	@Override
+	public List<String> findCategoryKinds(String userId, String category) {
+		return jdbcTemplate.queryForList(CategoryQueryConstants.FIND_CATEGORY_KINDS, String.class, userId, category);
+	}
+
+	@Override
+	public List<CategoryNameDto> findCategoryNames(String userId, List<String> kinds) {
+		String methodName = "findCategoryNames";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		List<CategoryNameDto> rows = jdbcTemplate.query(CategoryQueryConstants.FIND_CATEGORY_NAMES, new BeanPropertyRowMapper<>(CategoryNameDto.class), userId, String.join(",", kinds));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + rows.size());
+		return rows;
 	}
 
 	@Override

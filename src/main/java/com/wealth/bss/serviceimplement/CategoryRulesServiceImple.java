@@ -17,6 +17,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.IdRequestDto;
+import com.wealth.common.model.dto.transaction.CategoryNameDto;
 import com.wealth.common.model.dto.transaction.CategoryRenameRequestDto;
 import com.wealth.common.model.dto.transaction.CategoryRuleDto;
 import com.wealth.common.model.dto.transaction.CategoryRuleListDto;
@@ -55,8 +56,15 @@ public class CategoryRulesServiceImple implements IfCategoryRulesService {
 		result.setPayee(payee);
 		result.setLocked(LOCKED.contains(own.getCategory()));
 		if (payee != null) {
-			result.setRuleCategory(ruleDao.findRuleCategory(userId, payee, own.getKind()));
-			result.setCount(earlier(userId, own, payee, asked).size());
+			result.setRuleCategory(ruleDao.findRuleCategory(userId, payee, PayeeKey.ruleKind(own.getKind())));
+			result.setCount(earlier(userId, own, payee, asked, kindFor(userId, own, request, asked)).size());
+		}
+		if (!result.isLocked()) {
+			for (CategoryNameDto name : ruleDao.findCategoryNames(userId, kindsLike(own.getKind()))) {
+				if (!lockedName(name.getName())) {
+					result.getNames().add(name);
+				}
+			}
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | count=" + result.getCount());
 		return result;
@@ -73,20 +81,21 @@ public class CategoryRulesServiceImple implements IfCategoryRulesService {
 				|| LOCKED.contains(own.getCategory())) {
 			throw new KarthiException(BaseError.TRANSACTION_INVALID);
 		}
+		String toKind = kindFor(userId, own, request, category);
 		String payee = PayeeKey.of(own.getDescription());
 		List<String> ids = new ArrayList<>(List.of(own.getId()));
 		if (request.isAlsoPast() && payee != null) {
-			earlier(userId, own, payee, category).forEach(row -> ids.add(row.getId()));
+			earlier(userId, own, payee, category, toKind).forEach(row -> ids.add(row.getId()));
 		}
 		boolean rule = request.isMakeRule() && payee != null;
-		ruleDao.saveCategory(WealthServiceConstants.ACTOR_OWNER, userId, category, ids, rule ? payee : null, own.getKind());
+		ruleDao.saveCategory(WealthServiceConstants.ACTOR_OWNER, userId, category, toKind, ids, rule ? payee : null, PayeeKey.ruleKind(own.getKind()));
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 		CategorySetResultDto result = new CategorySetResultDto();
 		result.setCategory(category);
 		result.setPayee(payee);
 		result.setRuleSaved(rule);
 		result.setChanged(ids.size() - 1);
-		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + ids.size() + " rule=" + rule);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + ids.size() + " rule=" + rule + " kind=" + toKind);
 		return result;
 	}
 
@@ -98,16 +107,24 @@ public class CategoryRulesServiceImple implements IfCategoryRulesService {
 		String kind = request == null || request.getKind() == null ? "" : request.getKind().trim();
 		String from = request == null || request.getFrom() == null ? "" : request.getFrom().trim();
 		String to = request == null || request.getTo() == null ? "" : request.getTo().trim();
+		String asked = request == null || request.getToKind() == null ? "" : request.getToKind().trim();
+		String toKind = asked.isEmpty() ? kind : asked;
+		// A category moves only between the two money-out groups (spending and investments): that changes no balance.
 		if (kind.isEmpty() || from.isEmpty() || to.isEmpty() || to.length() > WealthServiceConstants.TRANSACTION_CATEGORY_MAX_LENGTH || CONTROL.matcher(to).find()
-				|| lockedName(from) || lockedName(to)) {
+				|| lockedName(from) || lockedName(to) || (!toKind.equals(kind) && !(PayeeKey.MONEY_OUT.contains(kind) && PayeeKey.MONEY_OUT.contains(toKind)))) {
 			throw new KarthiException(BaseError.TRANSACTION_INVALID);
 		}
-		int changed = ruleDao.renameCategory(WealthServiceConstants.ACTOR_OWNER, userId, kind, from, to);
+		// A plain move takes the spelling the other group already uses, so one name does not sit there twice.
+		String name = to;
+		if (!toKind.equals(kind) && to.equalsIgnoreCase(from)) {
+			name = ruleDao.findCategoryNames(userId, List.of(toKind)).stream().map(CategoryNameDto::getName).filter(to::equalsIgnoreCase).findFirst().orElse(to);
+		}
+		int changed = ruleDao.renameCategory(WealthServiceConstants.ACTOR_OWNER, userId, kind, from, name, toKind, PayeeKey.ruleKind(kind));
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
 		CategorySetResultDto result = new CategorySetResultDto();
-		result.setCategory(to);
+		result.setCategory(name);
 		result.setChanged(changed);
-		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | changed=" + changed + " kind=" + toKind);
 		return result;
 	}
 
@@ -156,14 +173,41 @@ public class CategoryRulesServiceImple implements IfCategoryRulesService {
 		return own;
 	}
 
-	// The other transactions of the same kind and payee whose category is not locked and is not already the new one (every one when category is blank), at most PAST_MAX.
-	private List<WealthTransactionEntity> earlier(String userId, WealthTransactionEntity own, String payee, String category) {
+	// The kinds a transaction of this kind can share a category list with: the two money-out kinds go together, any other kind stands alone.
+	private static List<String> kindsLike(String kind) {
+		return PayeeKey.MONEY_OUT.contains(kind) ? PayeeKey.MONEY_OUT : List.of(kind);
+	}
+
+	// The kind the transaction gets with this category. Money going out: the group that was asked for, else the one group that already carries the category, else its own.
+	// Any other kind never changes, and asking for another one is refused.
+	private String kindFor(String userId, WealthTransactionEntity own, CategorySetRequestDto request, String category) {
+		String asked = request.getKind() == null ? "" : request.getKind().trim();
+		boolean movable = PayeeKey.MONEY_OUT.contains(own.getKind());
+		if (!asked.isEmpty() && !(movable ? PayeeKey.MONEY_OUT.contains(asked) : asked.equals(own.getKind()))) {
+			throw new KarthiException(BaseError.TRANSACTION_INVALID);
+		}
+		if (!movable || category.isEmpty()) {
+			return own.getKind();
+		}
+		if (!asked.isEmpty()) {
+			return asked;
+		}
+		List<String> carrying = ruleDao.findCategoryKinds(userId, category);
+		return carrying != null && carrying.size() == 1 && PayeeKey.MONEY_OUT.contains(carrying.get(0)) ? carrying.get(0) : own.getKind();
+	}
+
+	// The other transactions of the same payee (both money-out kinds together) whose category is not locked and that are not already in the new category and kind (every one when
+	// category is blank), at most PAST_MAX.
+	private List<WealthTransactionEntity> earlier(String userId, WealthTransactionEntity own, String payee, String category, String toKind) {
 		List<WealthTransactionEntity> found = new ArrayList<>();
-		for (WealthTransactionEntity row : ruleDao.findTransactionsOfKind(userId, own.getKind())) {
-			if (!row.getId().equals(own.getId()) && !LOCKED.contains(row.getCategory()) && !category.equals(row.getCategory()) && payee.equals(PayeeKey.of(row.getDescription()))) {
-				found.add(row);
-				if (found.size() == PAST_MAX) {
-					break;
+		for (String kind : kindsLike(own.getKind())) {
+			for (WealthTransactionEntity row : ruleDao.findTransactionsOfKind(userId, kind)) {
+				boolean there = category.equals(row.getCategory()) && toKind.equals(row.getKind());
+				if (!row.getId().equals(own.getId()) && !LOCKED.contains(row.getCategory()) && !there && payee.equals(PayeeKey.of(row.getDescription()))) {
+					found.add(row);
+					if (found.size() == PAST_MAX) {
+						return found;
+					}
 				}
 			}
 		}

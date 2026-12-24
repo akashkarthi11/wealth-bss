@@ -61,7 +61,7 @@ public class TransactionsServiceImple implements IfTransactionsService {
 		String methodName = "list";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		PaginationDto page = pageOf(request);
-		boolean first = page.getCursorId() == null && page.getKind() == null && page.getCategory() == null && page.getAccountId() == null && page.getFromDay() == null && page.getToDay() == null
+		boolean first = page.getCursorId() == null && page.getKind() == null && page.getCategory() == null && !page.isUncategorised() && page.getAccountId() == null && page.getFromDay() == null && page.getToDay() == null
 				&& page.getSearchText() == null && page.getPageSize() == WealthServiceConstants.TRANSACTIONS_PAGE_DEFAULT;
 		TransactionPageDto result = first ? stamp(nexusReadService.read(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, TransactionPageDto.class, this::firstPage)) : read(page);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | rows=" + result.getItems().size());
@@ -196,6 +196,7 @@ public class TransactionsServiceImple implements IfTransactionsService {
 		page.setPageSize(size);
 		page.setKind(kind);
 		page.setCategory(category);
+		page.setUncategorised(Boolean.TRUE.equals(asked.getUncategorised()));
 		page.setAccountId(accountId);
 		page.setFromDay(from);
 		page.setToDay(to);

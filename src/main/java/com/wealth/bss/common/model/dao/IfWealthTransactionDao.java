@@ -54,6 +54,9 @@ public interface IfWealthTransactionDao {
 	// The category the user's rule gives the payee named in this description in this kind; null when there is none.
 	String findRuleCategory(String userId, String description, String kind);
 
+	// The group follows the category: of these new transactions, a spending one whose category is only an Investments category of the user becomes an investment. Returns the rows changed.
+	int groupByCategory(String userId, List<String> ids);
+
 	// The ids of the caller's active accounts that carry those last digits (one, when the statement can be placed).
 	List<String> findAccountIdsByDigits(String userId, String digits);
 
