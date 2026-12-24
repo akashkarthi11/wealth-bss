@@ -129,7 +129,7 @@ public class Discover2ServiceImple implements IfDiscover2Service {
 		return switch (String.valueOf(scan.get("STATUS"))) {
 		case "collecting" -> "Collecting the evidence of the shortlist: " + collected + " of " + shortlisted + " done.";
 		case "researching" -> "The nine research roles are going through the shortlist: " + researched + " of " + shortlisted + " done.";
-		case "ranking" -> "The portfolio manager is ranking the researched shares.";
+		case "ranking" -> scan.get("NOTE") == null ? "The portfolio manager is ranking the researched shares." : String.valueOf(scan.get("NOTE"));
 		case "failed" -> String.valueOf(scan.get("NOTE"));
 		default -> scan.get("NOTE") == null ? "" : String.valueOf(scan.get("NOTE"));
 		};

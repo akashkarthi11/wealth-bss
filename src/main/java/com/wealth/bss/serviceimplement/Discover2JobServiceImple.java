@@ -14,10 +14,14 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -74,6 +78,10 @@ public class Discover2JobServiceImple implements IfDiscover2JobService {
 	private static final int TICK_SECONDS = 45;
 	private static final int MAX_ATTEMPTS = 3;
 	private static final int TOP = 10;
+	// Shares ranked in one call; how much trouble a share may give before it is left out; how long the Stock Advisor gives way to a ranking.
+	static final int RANK_GROUP = 6;
+	private static final int RANK_TROUBLE_LIMIT = 6;
+	static final int RANK_PRIORITY_MINUTES = 45;
 	private static final int PAUSE_MINUTES = 60;
 	private static final int MAX_PAUSE_MINUTES = 720;
 
@@ -94,7 +102,13 @@ public class Discover2JobServiceImple implements IfDiscover2JobService {
 	// Kept in memory: a restart ends the wait and the next tick simply tries again.
 	private volatile Instant pausedUntil = Instant.EPOCH;
 	private volatile int refusals;
-	private volatile int rankFailures;
+	// The ranking under way (worker thread only); a restart starts it again from the first group.
+	private String rankScanId;
+	private final Map<String, ObjectNode> rankEntries = new LinkedHashMap<>();
+	private final Set<String> rankHandled = new HashSet<>();
+	private final Map<String, Integer> rankTrouble = new HashMap<>();
+	private int rankLeftOut;
+	private volatile Instant rankingSince;
 
 	@Autowired
 	public Discover2JobServiceImple(IfWealthDiscover2Dao dao, NseFilingClient nse, IfStockEvidenceService evidence, IfDiscover2FinancialsService financials, IfWealthResearchSourceDao sourceDao, IfWealthConnectionDao connectionDao,
@@ -172,6 +186,7 @@ public class Discover2JobServiceImple implements IfDiscover2JobService {
 		String scanId = String.valueOf(open.get("ID"));
 		if (open.get("STARTED_AT") instanceof Timestamp started && started.toInstant().isBefore(Instant.now(clock).minus(Duration.ofHours(STALE_SCAN_HOURS)))) {
 			dao.finishScan(scanId, "failed", "The scan did not finish in a day and was closed.", "[]");
+			rankingSince = null;
 			return false;
 		}
 		return switch (String.valueOf(open.get("STATUS"))) {
@@ -532,16 +547,58 @@ public class Discover2JobServiceImple implements IfDiscover2JobService {
 
 	// ---- 4. rank
 
+	// One small group of shares per call, so a refusal by the shared free AI costs one group and not the whole ranking. Finished groups are kept until all are done, then the best scores make the list.
 	private boolean rankStep(String scanId, String[] connection) {
 		List<WealthDiscover2StockEntity> researched = dao.findByStatus("researched");
 		if (researched.isEmpty()) {
 			dao.finishScan(scanId, "done", "No share was researched this time, so nothing is listed.", "[]");
 			return true;
 		}
-		Map<String, WealthDiscover2StockEntity> bySymbol = new HashMap<>();
+		if (!scanId.equals(rankScanId)) {
+			rankScanId = scanId;
+			rankEntries.clear();
+			rankHandled.clear();
+			rankTrouble.clear();
+			rankLeftOut = 0;
+			rankingSince = Instant.now(clock);
+		}
+		List<WealthDiscover2StockEntity> group = nextRankGroup(researched);
+		if (!group.isEmpty()) {
+			ObjectNode request = MAPPER.createObjectNode();
+			request.put("top", Math.min(TOP, group.size()));
+			request.set("candidates", candidates(group));
+			JsonNode answer;
+			try {
+				answer = agent.rank(connection[0], connection[1], request);
+			} catch (AgentFailure failure) {
+				return failedRank(failure, group);
+			}
+			Map<String, WealthDiscover2StockEntity> bySymbol = new HashMap<>();
+			group.forEach(s -> bySymbol.put(s.getSymbol(), s));
+			for (JsonNode item : answer.path("ranked")) {
+				WealthDiscover2StockEntity s = bySymbol.get(item.path("ticker").asText(""));
+				if (s != null) {
+					rankEntries.put(s.getSymbol(), rankedEntry(item, s));
+				}
+			}
+			group.forEach(s -> rankHandled.add(s.getSymbol()));
+			dao.setScanStatus(scanId, "ranking", "The portfolio manager has gone through " + rankHandled.size() + " of " + researched.size() + " researched shares.");
+			if (!nextRankGroup(researched).isEmpty()) {
+				return true;
+			}
+		}
+		finishRanking(scanId, researched.size());
+		return true;
+	}
+
+	// The next shares to rank: the ones with the least trouble so far, so a group that keeps failing never holds up the others. Empty when every share is handled.
+	private List<WealthDiscover2StockEntity> nextRankGroup(List<WealthDiscover2StockEntity> researched) {
+		return researched.stream().filter(s -> !rankHandled.contains(s.getSymbol())).sorted(Comparator.comparingInt(s -> rankTrouble.getOrDefault(s.getSymbol(), 0))).limit(RANK_GROUP).toList();
+	}
+
+	private ArrayNode candidates(List<WealthDiscover2StockEntity> group) {
 		ArrayNode candidates = MAPPER.createArrayNode();
-		for (WealthDiscover2StockEntity s : researched) {
-			bySymbol.put(s.getSymbol(), s);
+		for (WealthDiscover2StockEntity s : group) {
 			ObjectNode c = MAPPER.createObjectNode();
 			c.put("ticker", s.getSymbol());
 			c.put("name", s.getName() == null ? s.getSymbol() : s.getName());
@@ -550,42 +607,59 @@ public class Discover2JobServiceImple implements IfDiscover2JobService {
 			c.set("notes", parseObject(s.getNotes()));
 			candidates.add(c);
 		}
-		ObjectNode request = MAPPER.createObjectNode();
-		request.put("top", TOP);
-		request.set("candidates", candidates);
-		JsonNode answer;
-		try {
-			answer = agent.rank(connection[0], connection[1], request);
-		} catch (AgentFailure failure) {
-			if (("BAD_ANSWER".equals(failure.getCode()) || "BAD_REQUEST".equals(failure.getCode())) && ++rankFailures >= MAX_ATTEMPTS) {
-				rankFailures = 0;
-				dao.finishScan(scanId, "failed", "The portfolio manager's answer could not be read.", "[]");
-				return false;
-			}
-			pausedUntil = Instant.now(clock).plusMillis(Math.max(60_000L, failure.getRetryAfterMillis()));
-			LOGGER.warn("AI Discover 2 waits: the AI agent answered " + failure.getCode() + " to the ranking");
-			return false;
+		return candidates;
+	}
+
+	private ObjectNode rankedEntry(JsonNode item, WealthDiscover2StockEntity s) {
+		ObjectNode out = ((ObjectNode) item).deepCopy();
+		out.put("name", s.getName() == null ? s.getSymbol() : s.getName());
+		out.put("sector", s.getIndustry() == null ? "" : s.getIndustry());
+		if (s.getClosePrice() != null) {
+			out.put("price", s.getClosePrice());
 		}
-		rankFailures = 0;
+		out.set("notes", parseObject(s.getNotes()));
+		return out;
+	}
+
+	// Busy only waits. An unreadable answer (3 times) or a call that runs out of time (6 times) leaves the group's shares out; the scan's note says how many.
+	private boolean failedRank(AgentFailure failure, List<WealthDiscover2StockEntity> group) {
+		String code = failure.getCode();
+		boolean unreadable = "BAD_ANSWER".equals(code) || "BAD_REQUEST".equals(code);
+		if (unreadable || "AI_UNREACHABLE".equals(code)) {
+			for (WealthDiscover2StockEntity s : group) {
+				if (rankTrouble.merge(s.getSymbol(), unreadable ? 2 : 1, Integer::sum) >= RANK_TROUBLE_LIMIT) {
+					rankHandled.add(s.getSymbol());
+					rankLeftOut++;
+				}
+			}
+		}
+		pausedUntil = Instant.now(clock).plusMillis(Math.min(Math.max(30_000L, failure.getRetryAfterMillis()), (long) PAUSE_MINUTES * 60_000L));
+		LOGGER.warn("AI Discover 2 waits: the AI agent answered " + code + " to the ranking");
+		return false;
+	}
+
+	private void finishRanking(String scanId, int researched) {
+		rankingSince = null;
+		rankScanId = null;
+		if (rankLeftOut >= researched) {
+			dao.finishScan(scanId, "failed", "The portfolio manager's answer could not be read.", "[]");
+			return;
+		}
 		ArrayNode top = MAPPER.createArrayNode();
-		for (JsonNode item : answer.path("ranked")) {
-			WealthDiscover2StockEntity s = bySymbol.get(item.path("ticker").asText(""));
-			if (s == null) {
-				continue;
-			}
-			ObjectNode out = ((ObjectNode) item).deepCopy();
-			out.put("name", s.getName() == null ? s.getSymbol() : s.getName());
-			out.put("sector", s.getIndustry() == null ? "" : s.getIndustry());
-			if (s.getClosePrice() != null) {
-				out.put("price", s.getClosePrice());
-			}
-			out.set("notes", parseObject(s.getNotes()));
-			top.add(out);
-		}
-		String note = top.isEmpty() ? "No share qualified this time; fewer than 10 is normal." : top.size() + " shares ranked from " + researched.size() + " researched.";
+		rankEntries.values().stream().sorted(Comparator.comparingDouble((ObjectNode e) -> e.path("score").asDouble(0)).reversed()).limit(TOP).forEach(e -> {
+			e.put("rank", top.size() + 1);
+			top.add(e);
+		});
+		String note = (top.isEmpty() ? "No share qualified this time; fewer than 10 is normal." : top.size() + " shares ranked from " + researched + " researched.")
+				+ (rankLeftOut > 0 ? " " + rankLeftOut + " could not be ranked: the AI gave no usable answer for them." : "");
 		dao.finishScan(scanId, "done", note, top.toString());
 		LOGGER.info("AI Discover 2 finished scan " + scanId + ": " + note);
-		return true;
+	}
+
+	@Override
+	public boolean needsTheAi() {
+		Instant since = rankingSince;
+		return since != null && Instant.now(clock).isBefore(since.plus(Duration.ofMinutes(RANK_PRIORITY_MINUTES)));
 	}
 
 	// ---- helpers

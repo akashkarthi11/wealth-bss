@@ -372,6 +372,114 @@ class Discover2JobServiceImpleTest {
 		assertEquals(8, saved.get(0).path("notes").path("growth").path("score").asInt());
 	}
 
+	private static List<WealthDiscover2StockEntity> researched(int count) {
+		List<WealthDiscover2StockEntity> shares = new java.util.ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			shares.add(share("S" + i, "researched", null));
+		}
+		return shares;
+	}
+
+	// Ranks every candidate it is given; S7 scores 7.
+	private static JsonNode rankAll(ObjectNode request) {
+		ObjectNode answer = MAPPER.createObjectNode();
+		com.fasterxml.jackson.databind.node.ArrayNode ranked = answer.putArray("ranked");
+		request.path("candidates").forEach(c -> ranked.addObject().put("ticker", c.path("ticker").asText()).put("rank", 1).put("score", Integer.parseInt(c.path("ticker").asText().substring(1))));
+		return answer;
+	}
+
+	@Test
+	void theSharesAreRankedInSmallGroupsAndTheBestTenOfAllAreListed() throws Exception {
+		when(dao.findOpenScan()).thenReturn(scan("ranking"));
+		when(dao.findByStatus("researched")).thenReturn(researched(20));
+		List<Integer> sizes = new java.util.ArrayList<>();
+		when(agent.rank(anyString(), anyString(), any(ObjectNode.class))).thenAnswer(call -> {
+			assertTrue(sizes.isEmpty() || service.needsTheAi(), "the Stock Advisor gives way while a ranking is under way");
+			sizes.add(((ObjectNode) call.getArgument(2)).path("candidates").size());
+			return rankAll(call.getArgument(2));
+		});
+		assertFalse(service.needsTheAi());
+		for (int i = 0; i < 4; i++) {
+			assertTrue(service.step());
+		}
+		assertEquals(List.of(6, 6, 6, 2), sizes);
+		ArgumentCaptor<String> top = ArgumentCaptor.forClass(String.class);
+		verify(dao).finishScan(eq("scan-1"), eq("done"), eq("10 shares ranked from 20 researched."), top.capture());
+		JsonNode saved = MAPPER.readTree(top.getValue());
+		assertEquals("S19", saved.get(0).path("ticker").asText());
+		assertEquals(1, saved.get(0).path("rank").asInt());
+		assertEquals("S10", saved.get(9).path("ticker").asText());
+		assertEquals(10, saved.get(9).path("rank").asInt());
+		assertFalse(service.needsTheAi());
+	}
+
+	@Test
+	void aBusyAiKeepsTheFinishedGroupsAndNeverGivesUp() {
+		Clock clock = mock(Clock.class);
+		java.util.concurrent.atomic.AtomicReference<java.time.Instant> now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+		when(clock.instant()).thenAnswer(call -> now.get());
+		service = new Discover2JobServiceImple(dao, nse, evidence, financials, sourceDao, connectionDao, cipher, agent, cache, "service-key", clock, ARCHIVE, Runnable::run);
+		when(dao.findOpenScan()).thenReturn(scan("ranking"));
+		when(dao.findByStatus("researched")).thenReturn(researched(8));
+		java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+		when(agent.rank(anyString(), anyString(), any(ObjectNode.class))).thenAnswer(call -> {
+			int n = calls.incrementAndGet();
+			if (n > 1 && n < 12) {
+				throw new AgentFailure("AI_DEFERRED", 30000);
+			}
+			return rankAll(call.getArgument(2));
+		});
+		assertTrue(service.step());
+		for (int i = 0; i < 10; i++) {
+			assertFalse(service.step());
+			assertFalse(service.step(), "it waits before it asks again");
+			now.set(now.get().plusSeconds(31));
+		}
+		assertTrue(service.step());
+		assertEquals(12, calls.get(), "the first group is asked once only");
+		verify(dao).finishScan(eq("scan-1"), eq("done"), eq("8 shares ranked from 8 researched."), anyString());
+	}
+
+	@Test
+	void sharesTheAiCannotRankAreLeftOutAndCounted() {
+		Clock clock = mock(Clock.class);
+		java.util.concurrent.atomic.AtomicReference<java.time.Instant> now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+		when(clock.instant()).thenAnswer(call -> now.get());
+		service = new Discover2JobServiceImple(dao, nse, evidence, financials, sourceDao, connectionDao, cipher, agent, cache, "service-key", clock, ARCHIVE, Runnable::run);
+		when(dao.findOpenScan()).thenReturn(scan("ranking"));
+		when(dao.findByStatus("researched")).thenReturn(researched(12));
+		when(agent.rank(anyString(), anyString(), any(ObjectNode.class))).thenAnswer(call -> {
+			ObjectNode request = call.getArgument(2);
+			for (JsonNode c : request.path("candidates")) {
+				if ("S0".equals(c.path("ticker").asText())) {
+					throw new AgentFailure("BAD_ANSWER", 0);
+				}
+			}
+			return rankAll(request);
+		});
+		for (int i = 0; i < 5; i++) {
+			service.step();
+			now.set(now.get().plusSeconds(31));
+		}
+		verify(dao).finishScan(eq("scan-1"), eq("done"), eq("6 shares ranked from 12 researched. 6 could not be ranked: the AI gave no usable answer for them."), anyString());
+	}
+
+	@Test
+	void aRankingWithNoReadableAnswerAtAllFails() {
+		Clock clock = mock(Clock.class);
+		java.util.concurrent.atomic.AtomicReference<java.time.Instant> now = new java.util.concurrent.atomic.AtomicReference<>(NOW);
+		when(clock.instant()).thenAnswer(call -> now.get());
+		service = new Discover2JobServiceImple(dao, nse, evidence, financials, sourceDao, connectionDao, cipher, agent, cache, "service-key", clock, ARCHIVE, Runnable::run);
+		when(dao.findOpenScan()).thenReturn(scan("ranking"));
+		when(dao.findByStatus("researched")).thenReturn(researched(3));
+		when(agent.rank(anyString(), anyString(), any(ObjectNode.class))).thenThrow(new AgentFailure("BAD_ANSWER", 0));
+		for (int i = 0; i < 4; i++) {
+			service.step();
+			now.set(now.get().plusSeconds(31));
+		}
+		verify(dao).finishScan(eq("scan-1"), eq("failed"), anyString(), eq("[]"));
+	}
+
 	@Test
 	void anEmptyRankingIsAnHonestResult() {
 		when(dao.findOpenScan()).thenReturn(scan("ranking"));

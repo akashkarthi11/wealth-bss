@@ -701,4 +701,20 @@ class StockAdvisorServiceImpleTest {
 		assertEquals(RUN, service.startDiscovery(USER, "ABB"));
 		assertTrue(queued.isEmpty());
 	}
+
+	@Test
+	void aDebateGivesWayWhileDiscover2IsRanking() {
+		agentOn();
+		com.wealth.bss.serviceinterface.IfDiscover2JobService discover2 = mock(com.wealth.bss.serviceinterface.IfDiscover2JobService.class);
+		when(discover2.needsTheAi()).thenReturn(true, true, false);
+		service.useDiscover2(discover2);
+		when(agent.run(anyString(), anyString(), anyString(), anyString())).thenReturn(json("{\"ok\":true,\"runId\":\"" + RUN + "\",\"status\":\"running\"}"));
+		when(agent.advance(anyString(), anyString(), anyString())).thenReturn(json("{\"ok\":true,\"status\":\"completed\",\"done\":true}"));
+		AdvisorRequestDto request = new AdvisorRequestDto();
+		request.setSymbol("AAA");
+		service.run(request);
+		queued.forEach(Runnable::run);
+		assertEquals(List.of(20000L, 20000L), waits);
+		verify(agent, times(1)).advance(anyString(), anyString(), anyString());
+	}
 }

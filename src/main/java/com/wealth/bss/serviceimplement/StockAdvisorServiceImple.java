@@ -34,6 +34,7 @@ import com.wealth.bss.config.AiAgentClient.AgentFailure;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfDiscover2FinancialsService;
+import com.wealth.bss.serviceinterface.IfDiscover2JobService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorService;
 import com.wealth.common.generic.KarthiException;
@@ -60,6 +61,7 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private static final Set<String> GIVE_UP = Set.of("RUN_NOT_FOUND", "UNAUTHORIZED", "BAD_REQUEST", "NOT_HELD", "NOT_FOUND");
 	private static final long DEFAULT_WAIT_MILLIS = 5000L;
 	private static final long MAX_WAIT_MILLIS = 60000L;
+	private static final long YIELD_MILLIS = 20000L;
 
 	private final IfRequestContextService requestContextService;
 	private final IfWealthAdvisorDao advisorDao;
@@ -78,12 +80,19 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 	private final Map<String, Integer> resumes = new ConcurrentHashMap<>();
 	// Reads a share's earlier filed results before its debate, so the agent can compare periods; null in tests that do not need it.
 	private IfDiscover2FinancialsService financials;
+	// Says when AI Discover 2 is ranking, so the debates give way to it; null in tests that do not need it.
+	private IfDiscover2JobService discover2;
 
 	@Autowired
 	public StockAdvisorServiceImple(IfRequestContextService requestContextService, IfWealthAdvisorDao advisorDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, AiAgentClient agent,
-			IfDiscover2FinancialsService financials) {
+			IfDiscover2FinancialsService financials, IfDiscover2JobService discover2) {
 		this(requestContextService, advisorDao, connectionDao, cipher, agent, pool("stock-advisor", PARALLEL_DEBATES), pool("stock-discovery", PARALLEL_DEBATES), StockAdvisorServiceImple::sleep);
 		this.financials = financials;
+		this.discover2 = discover2;
+	}
+
+	void useDiscover2(IfDiscover2JobService discover2) {
+		this.discover2 = discover2;
 	}
 
 	void useFinancials(IfDiscover2FinancialsService financials) {
@@ -510,6 +519,13 @@ public class StockAdvisorServiceImple implements IfStockAdvisorService {
 		int failures = 0;
 		try {
 			while (System.currentTimeMillis() - started < WealthServiceConstants.ADVISOR_MAX_MILLIS) {
+				// The time given to a ranking does not count towards this run's 30 minutes.
+				if (discover2 != null && discover2.needsTheAi()) {
+					long from = System.currentTimeMillis();
+					sleeper.accept(YIELD_MILLIS);
+					started += System.currentTimeMillis() - from;
+					continue;
+				}
 				try {
 					JsonNode out = agent.advance(base, key, runId);
 					failures = 0;
