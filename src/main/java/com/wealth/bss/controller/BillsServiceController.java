@@ -79,4 +79,10 @@ public class BillsServiceController implements IfBillsServiceContract {
 		LOGGER.info("Entering bills linkSubscriptionPayment");
 		return responseTemplate.apires(billsService.linkSubscriptionPayment(request), BaseError.Success);
 	}
+
+	@Override
+	public ResponseEntity<ApiResponse<SubscriptionsDto, Void>> skipSubscription(IdRequestDto request) throws KarthiException {
+		LOGGER.info("Entering bills skipSubscription");
+		return responseTemplate.apires(billsService.skipSubscription(request), BaseError.Success);
+	}
 }

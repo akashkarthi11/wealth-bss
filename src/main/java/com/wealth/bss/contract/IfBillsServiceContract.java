@@ -44,4 +44,7 @@ public interface IfBillsServiceContract {
 
 	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTION_LINK)
 	ResponseEntity<ApiResponse<SubscriptionsDto, Void>> linkSubscriptionPayment(@RequestBody SubscriptionLinkRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.BILLS_SUBSCRIPTION_SKIP)
+	ResponseEntity<ApiResponse<SubscriptionsDto, Void>> skipSubscription(@RequestBody IdRequestDto request) throws KarthiException;
 }

@@ -124,6 +124,19 @@ public class WealthBillDaoImple extends WealthBaseDaoImple implements IfWealthBi
 
 	@Override
 	@Transactional
+	public boolean reopenOccurrence(String userId, String obligationId, String dueDate) {
+		setActor(new WealthSubscriptionEntity());
+		return jdbcTemplate.update(BillQueryConstants.REOPEN_OCCURRENCE, userId, obligationId, dueDate) == 1;
+	}
+
+	@Override
+	public boolean isClosed(String userId, String obligationId, String dueDate) {
+		Integer rows = jdbcTemplate.queryForObject(BillQueryConstants.COUNT_CLOSED_OCCURRENCE, Integer.class, userId, obligationId, dueDate);
+		return rows != null && rows > 0;
+	}
+
+	@Override
+	@Transactional
 	public boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount) {
 		setActor(new WealthSubscriptionEntity());
 		return jdbcTemplate.update(BillQueryConstants.MARK_PAID, transactionId, amount, userId, occurrenceId) == 1;

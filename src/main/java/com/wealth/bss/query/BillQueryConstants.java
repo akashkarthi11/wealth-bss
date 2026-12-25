@@ -88,6 +88,13 @@ public final class BillQueryConstants {
 	public static final String RELEASE_PAYMENT = "UPDATE " + OCCURRENCES + " SET STATUS = 'skipped', TRANSACTION_ID = NULL, ACTUAL_AMOUNT = NULL, PAID_AT = NULL, UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND OBLIGATION_ID = CAST(? AS UUID) AND TRANSACTION_ID = CAST(? AS UUID) AND STATUS = 'paid'";
 
+	// A bill already closed is opened again, so another payment (or the same one) can be linked to it.
+	public static final String REOPEN_OCCURRENCE = "UPDATE " + OCCURRENCES + " SET STATUS = 'planned', TRANSACTION_ID = NULL, ACTUAL_AMOUNT = NULL, PAID_AT = NULL, UPDATED_AT = NOW() "
+			+ "WHERE USER_ID = CAST(? AS UUID) AND OBLIGATION_ID = CAST(? AS UUID) AND DUE_DATE = CAST(? AS DATE) AND STATUS IN ('paid', 'skipped')";
+
+	public static final String COUNT_CLOSED_OCCURRENCE = "SELECT COUNT(*) FROM " + OCCURRENCES + " WHERE USER_ID = CAST(? AS UUID) AND OBLIGATION_ID = CAST(? AS UUID) AND DUE_DATE = CAST(? AS DATE) "
+			+ "AND STATUS IN ('paid', 'skipped')";
+
 	public static final String MARK_PAID = "UPDATE " + OCCURRENCES + " SET STATUS = 'paid', TRANSACTION_ID = CAST(? AS UUID), ACTUAL_AMOUNT = ?, PAID_AT = NOW(), UPDATED_AT = NOW() "
 			+ "WHERE USER_ID = CAST(? AS UUID) AND ID = CAST(? AS UUID) AND STATUS = 'planned'";
 

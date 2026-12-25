@@ -614,6 +614,10 @@ public class SmsServiceImple implements IfSmsService {
 			if (existing == null) {
 				return billDao.insertSubscription(entity) != null;
 			}
+			// the phone sends old messages again: a notice for a bill already paid or closed must not move the next date back
+			if (isOldNotice(existing, due.dueDate(), today, userId)) {
+				return false;
+			}
 			entity.setId(existing.getId());
 			if (entity.getSourceAccountId() == null) {
 				entity.setSourceAccountId(existing.getSourceAccountId());
@@ -627,6 +631,14 @@ public class SmsServiceImple implements IfSmsService {
 			LOGGER.warn("A due notice was not noted (" + e.getClass().getSimpleName() + ")");
 			return false;
 		}
+	}
+
+	private boolean isOldNotice(WealthSubscriptionEntity existing, String dueDate, LocalDate today, String userId) {
+		LocalDate due = LocalDate.parse(dueDate);
+		if (existing.getNextDueDate() == null || !due.isBefore(LocalDate.parse(existing.getNextDueDate()))) {
+			return false;
+		}
+		return due.isBefore(today) || (existing.getObligationId() != null && billDao.isClosed(userId, existing.getObligationId(), dueDate));
 	}
 
 	// A card's bill from the bank: the figures are brought up to today first, then split into the bill and the rest. An old message sent again, a bill already noted,

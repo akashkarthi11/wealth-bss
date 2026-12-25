@@ -39,4 +39,7 @@ public interface IfBillsService {
 	// The user says a transaction paid the subscription's next payment: it is linked and the next date moves one period on. BILL_SUBSCRIPTION_NOT_FOUND when it is not theirs or has no next date;
 	// TRANSACTION_INVALID for a transaction that is not theirs. Returns the screen after.
 	SubscriptionsDto linkSubscriptionPayment(SubscriptionLinkRequestDto request);
+
+	// Closes the next payment without a transaction and moves the next date one period on. BILL_SUBSCRIPTION_NOT_FOUND when it is not theirs, not active or has no next date.
+	SubscriptionsDto skipSubscription(IdRequestDto request);
 }

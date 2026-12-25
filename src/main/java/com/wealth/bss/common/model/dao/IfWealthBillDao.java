@@ -56,6 +56,12 @@ public interface IfWealthBillDao {
 	// Frees the payment linked to a bill of that obligation (the bill is closed as skipped). Returns false when it was not linked.
 	boolean releasePayment(String userId, String obligationId, String transactionId);
 
+	// Opens a paid or skipped bill of that date again. Returns false when there was none.
+	boolean reopenOccurrence(String userId, String obligationId, String dueDate);
+
+	// True when the bill of that date is already paid or skipped.
+	boolean isClosed(String userId, String obligationId, String dueDate);
+
 	// Marks the waiting payment paid and links the transaction. Returns false when it was not waiting.
 	boolean markPaid(String userId, String occurrenceId, String transactionId, BigDecimal amount);
 

@@ -458,6 +458,27 @@ class BillsServiceImpleTest {
 	}
 
 	@Test
+	void aNextDateStandingOnABillAlreadyPaidIsOpenedAgainLinkedAndMovesOn() {
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
+		WealthTransactionEntity tx = new WealthTransactionEntity();
+		tx.setId(TX2);
+		tx.setAmount(new BigDecimal("199.00"));
+		when(transactions.findByIds(USER, List.of(TX2))).thenReturn(List.of(tx));
+		when(bills.reopenOccurrence(USER, "obl-sub", "2026-12-20")).thenAnswer(call -> {
+			when(bills.findOpenOccurrences(USER, "2026-12-20")).thenReturn(List.of(subscriptionDue("2026-12-20")));
+			return true;
+		});
+		when(bills.markPaid(USER, OCC, TX2, new BigDecimal("199.00"))).thenReturn(true);
+		SubscriptionLinkRequestDto request = new SubscriptionLinkRequestDto();
+		request.setId(SUB);
+		request.setTransactionId(TX2);
+
+		service.linkSubscriptionPayment(request);
+
+		verify(bills).advanceSubscription(USER, SUB, "2027-01-20");
+	}
+
+	@Test
 	void linkingBySubscriptionRefusesABadRequestAnUnknownSubscriptionAndATransactionThatIsNotTheirs() {
 		SubscriptionLinkRequestDto bad = new SubscriptionLinkRequestDto();
 		bad.setId("x");
@@ -662,5 +683,29 @@ class BillsServiceImpleTest {
 		assertEquals("Spotify", result.getSuggestions().get(0).getName());
 		assertEquals("2026-12-12", result.getSuggestions().get(0).getNextDueOn(), "the next monthly date that is not in the past");
 		assertEquals("monthly", result.getSuggestions().get(0).getFrequency());
+	}
+
+	@Test
+	void skippingASubscriptionClosesItsNextPaymentAndMovesTheDateOnePeriodOn() {
+		com.wealth.common.model.dto.IdRequestDto request = new com.wealth.common.model.dto.IdRequestDto();
+		request.setId(SUB);
+		assertEquals(BaseError.BILL_SUBSCRIPTION_NOT_FOUND, code(() -> service.skipSubscription(request)));
+		WealthSubscriptionEntity paused = subscription("2026-12-20", "monthly");
+		paused.setStatus("paused");
+		when(bills.findSubscription(USER, SUB)).thenReturn(paused);
+		assertEquals(BaseError.BILL_SUBSCRIPTION_NOT_FOUND, code(() -> service.skipSubscription(request)));
+		verify(bills, never()).advanceSubscription(anyString(), anyString(), anyString());
+
+		when(bills.findSubscription(USER, SUB)).thenReturn(subscription("2026-12-20", "monthly"));
+		service.skipSubscription(request);
+
+		verify(bills).ensureOccurrence(USER, "obl-sub", "2026-12-20", new BigDecimal("199.00"));
+		verify(bills).skipWaitingBefore(USER, "obl-sub", "2026-12-21");
+		verify(bills).advanceSubscription(USER, SUB, "2027-01-20");
+		verify(bills, never()).markPaid(anyString(), anyString(), anyString(), any());
+		verify(nexus).evict(anyString(), eq(USER));
+
+		request.setId("x");
+		assertEquals(BaseError.INVALID_REQUEST, code(() -> service.skipSubscription(request)));
 	}
 }

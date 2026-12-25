@@ -537,6 +537,10 @@ public class BillsServiceImple implements IfBillsService {
 		}
 		BigDecimal expected = subscription.getAmount() != null && subscription.getAmount().signum() > 0 ? subscription.getAmount() : PLACEHOLDER_AMOUNT;
 		billDao.ensureOccurrence(userId, obligation, subscription.getNextDueDate(), expected);
+		// the next date can stand on a bill already closed; the user's choice opens it again and the date moves on
+		if ("active".equals(subscription.getStatus())) {
+			billDao.reopenOccurrence(userId, obligation, subscription.getNextDueDate());
+		}
 		WealthBillOccurrenceEntity waiting = null;
 		for (WealthBillOccurrenceEntity row : billDao.findOpenOccurrences(userId, subscription.getNextDueDate())) {
 			if (subscription.getId().equals(row.getSubscriptionId()) && subscription.getNextDueDate().equals(row.getDueDate())) {
@@ -553,6 +557,33 @@ public class BillsServiceImple implements IfBillsService {
 		if (waiting == null || !link(userId, waiting, found.get(0).getId(), found.get(0).getAmount(), subscriptions)) {
 			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
 		}
+		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		return subscriptions();
+	}
+
+	@Override
+	public SubscriptionsDto skipSubscription(IdRequestDto request) {
+		String methodName = "skipSubscription";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		if (request == null || request.getId() == null || !ID_SHAPE.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		WealthSubscriptionEntity subscription = billDao.findSubscription(userId, request.getId());
+		LocalDate due = subscription == null || !"active".equals(subscription.getStatus()) ? null : dayOf(subscription.getNextDueDate());
+		LocalDate next = due == null ? null : nextDate(due, subscription.getFrequency());
+		if (next == null) {
+			throw new KarthiException(BaseError.BILL_SUBSCRIPTION_NOT_FOUND);
+		}
+		String obligation = obligationOf(userId, subscription);
+		if (obligation != null) {
+			// the bill is kept as skipped, so an old notice for it cannot bring the date back; a paid one stays paid
+			BigDecimal expected = subscription.getAmount() != null && subscription.getAmount().signum() > 0 ? subscription.getAmount() : PLACEHOLDER_AMOUNT;
+			billDao.ensureOccurrence(userId, obligation, due.toString(), expected);
+			billDao.skipWaitingBefore(userId, obligation, due.plusDays(1).toString());
+		}
+		billDao.advanceSubscription(userId, subscription.getId(), next.toString());
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ALERTS, userId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return subscriptions();

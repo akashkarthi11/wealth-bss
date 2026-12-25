@@ -398,6 +398,38 @@ class SmsServiceTest {
 		return card;
 	}
 
+	private com.wealth.bss.common.model.entity.WealthSubscriptionEntity emiNextDueOn(String day) {
+		com.wealth.bss.common.model.entity.WealthSubscriptionEntity emi = new com.wealth.bss.common.model.entity.WealthSubscriptionEntity();
+		emi.setId("s1111111-1111-4111-8111-111111111111");
+		emi.setProviderKey("sms-emi-hdfc");
+		emi.setNextDueDate(day);
+		emi.setObligationId("obl-emi");
+		return emi;
+	}
+
+	@Test
+	void anOldNoticeForABillAlreadyPaidDoesNotMoveTheNextDateBack() {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		when(accounts.findByUser(any())).thenReturn(List.of());
+		String notice = "EMI of Rs 4,500.00 for your HDFC Bank loan A/c XX5544 is due on 05-12-2026. Keep sufficient balance.";
+		when(bills.updateSubscription(any())).thenReturn(true);
+		when(bills.findSubscriptions(USER)).thenReturn(List.of(emiNextDueOn("2027-01-05")));
+		when(bills.isClosed(USER, "obl-emi", "2026-12-05")).thenReturn(true);
+		assertEquals(0, service.push(push(TOKEN, message("VM-HDFCBK-S", notice, Instant.parse("2026-11-28T04:30:00Z").toEpochMilli()))).getBills());
+		verify(bills, never()).updateSubscription(any());
+
+		// a date that has passed is old too, even when no bill was kept for it
+		String passed = notice.replace("05-12-2026", "20-11-2026");
+		assertEquals(0, service.push(push(TOKEN, message("VM-HDFCBK-S", passed, Instant.parse("2026-11-15T04:30:00Z").toEpochMilli()))).getBills());
+		verify(bills, never()).updateSubscription(any());
+
+		// an open bill still follows its latest notice, to an earlier date as well
+		when(bills.isClosed(USER, "obl-emi", "2026-12-05")).thenReturn(false);
+		assertEquals(1, service.push(push(TOKEN, message("VM-HDFCBK-S", notice, Instant.parse("2026-11-28T04:31:00Z").toEpochMilli()))).getBills());
+		verify(bills).updateSubscription(argThat(s -> "2026-12-05".equals(s.getNextDueDate())));
+	}
+
 	private static final String CARD_BILL = "Your HDFC Bank Credit Card XX9229 statement is generated. Total amount due Rs 12,345.67, minimum due Rs 1,000 by 15/12/2026.";
 
 	@Test
