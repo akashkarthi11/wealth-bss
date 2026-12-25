@@ -27,7 +27,6 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.assembler.GenericAssembler;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.CachedValueDto;
-import com.wealth.common.model.dto.invest.BrokerCashDto;
 import com.wealth.common.model.dto.invest.HoldingCloseRequestDto;
 import com.wealth.common.model.dto.invest.HoldingDto;
 import com.wealth.common.model.dto.invest.HoldingSaveRequestDto;
@@ -257,20 +256,12 @@ public class InvestmentsServiceImple implements IfInvestmentsService {
 		InvestmentsDto result = new InvestmentsDto();
 		BigDecimal cash = null;
 		java.sql.Timestamp cashAsOf = null;
-		List<BrokerCashDto> brokerCash = new ArrayList<>();
 		for (WealthAccountBalanceEntity row : wealthInvestmentDao.findHoldingAccountCashByUser(paginationDto)) {
 			cash = (cash == null ? BigDecimal.ZERO : cash).add(row.getBalance());
 			cashAsOf = cashAsOf == null || row.getAsOf().after(cashAsOf) ? row.getAsOf() : cashAsOf;
-			BrokerCashDto one = new BrokerCashDto();
-			one.setAccountId(row.getAccountId());
-			one.setBroker(row.getBankName());
-			one.setAmount(row.getBalance());
-			one.setAsOf(row.getAsOf());
-			brokerCash.add(one);
 		}
 		result.setCash(cash);
 		result.setCashAsOf(cashAsOf);
-		result.setBrokerCash(brokerCash);
 		result.setHoldings(holdings);
 		result.setHoldingCount(holdings.size());
 		result.setUnpricedCount(unpriced);
