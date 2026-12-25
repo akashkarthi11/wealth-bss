@@ -143,6 +143,22 @@ public class StatementReaderTest {
 	}
 
 	@Test
+	void aBillPaymentOnAnHdfcCardIsATransferAndCashbackStaysIncome() {
+		var lines = StatementReader.lines("01/09/2026| 10:00 BPPY CC PAYMENT DP0162441203497R7bB (Ref# ST262450083000010358295) + C 1,478.00 l\n"
+				+ "06/10/2026| 11:00 CREDIT CARD PAYMENTNet Banking (Ref# 00000000001006017184439) + C 627.00 l\n24/10/2026| 10:09 BPPY PYMT DP016297100901Ksgi64 (Ref# 938056864672993) + C 6,811.00 l\n"
+				+ "23/10/2026| 00:00 5% Swiggy ORNGE CB + C 97.15 l\n25/10/2026| 12:00 CC PAYMENT SHOP C 50.00 l");
+		assertEquals(5, lines.size());
+		for (int i = 0; i < 3; i++) {
+			assertEquals("transfer", lines.get(i).kind(), "money moved from the holder's bank account");
+			assertTrue(!lines.get(i).debit() && lines.get(i).sure());
+			assertTrue(lines.get(i).description().toLowerCase(java.util.Locale.ROOT).contains("payment"), "the card counts it as paid only with this word");
+		}
+		assertEquals("BPPY CC PAYMENT DP0162441203497R7bB (Ref# ST262450083000010358295)", lines.get(0).description());
+		assertEquals(null, lines.get(3).kind(), "cashback stays income");
+		assertEquals(null, lines.get(4).kind(), "a row without + is spending");
+	}
+
+	@Test
 	void anotherLayoutIsReadByTheGeneralRuleAndNotMarkedSure() {
 		var lines = StatementReader.lines("Txn Date Description Amount\n05-Nov-2026 UPI/PAYEE ONE/123 250.00 Dr\n06/11/2026 SALARY CREDIT 10,000.00 Cr\n07 Nov, 2026 CARD PURCHASE 99.50\n31-31-2026 BAD DATE 5.00 Dr");
 		assertEquals(3, lines.size());

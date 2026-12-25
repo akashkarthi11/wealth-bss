@@ -195,6 +195,8 @@ public final class StatementReader {
 
 	// HDFC credit card row: "23/10/2026| 00:00 5% Swiggy ORNGE CB + C 97.15 l": the date and time, the description, "+" for money in (payments, cashback), the rupee sign read as "C".
 	private static final Pattern HDFC_ROW = Pattern.compile("^\\s*(\\d{2})/(\\d{2})/(\\d{4})\\|\\s*(\\d{2}:\\d{2})\\s+(.+?)\\s+(\\+\\s+)?C\\s*([\\d,]+\\.\\d{2})(?:\\s+l)?\\s*$");
+	// The bill payments among the "+" rows: "BPPY CC PAYMENT ...", "BPPY PYMT ...", "CREDIT CARD PAYMENTNet Banking ...". Cashback and refunds stay income.
+	private static final Pattern HDFC_BILL_PAYMENT = Pattern.compile("^(?:(?:BPPY\\s+)?CC PAYMENT\\b|BPPY\\s+PYMT\\b|CREDIT CARD PAYMENT)", Pattern.CASE_INSENSITIVE);
 	// The general rule: a row that starts with a date and ends with an amount (with Cr or Dr when the bank prints it).
 	private static final Pattern GENERAL_ROW = Pattern.compile("^\\s*(\\d{2}[/-]\\d{2}[/-]\\d{4}|\\d{2}-[A-Za-z]{3}-\\d{2,4}|\\d{1,2} [A-Za-z]{3},? \\d{4})\\s+(.+?)\\s+(?:Rs\\.?|INR|₹)?\\s*([\\d,]+\\.\\d{2})\\s*(Cr|Dr|CR|DR)?\\s*$");
 	private static final List<DateTimeFormatter> GENERAL_DATES = List.of(DateTimeFormatter.ofPattern("dd/MM/uuuu", Locale.ENGLISH), DateTimeFormatter.ofPattern("dd-MM-uuuu", Locale.ENGLISH),
@@ -459,7 +461,14 @@ public final class StatementReader {
 				BigDecimal amount = number(card.group(7));
 				String day = card.group(3) + "-" + card.group(2) + "-" + card.group(1);
 				if (amount != null && amount.signum() > 0 && validDay(day)) {
-					found.add(new Line(day, card.group(4), card.group(5).trim(), amount, card.group(6) == null, true));
+					boolean debit = card.group(6) == null;
+					String name = card.group(5).trim();
+					boolean billPayment = !debit && HDFC_BILL_PAYMENT.matcher(name).find();
+					// The word "payment" makes the card count a transfer as paid, and HDFC sometimes prints only PYMT.
+					if (billPayment && !name.toLowerCase(Locale.ROOT).contains("payment")) {
+						name = "Card payment " + name;
+					}
+					found.add(new Line(day, card.group(4), name, amount, debit, true, billPayment ? "transfer" : null));
 				}
 				continue;
 			}
