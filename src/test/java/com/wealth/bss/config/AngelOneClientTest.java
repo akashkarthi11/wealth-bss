@@ -34,6 +34,7 @@ class AngelOneClientTest {
 	private volatile String loginAnswer = "{\"status\":true,\"data\":{\"jwtToken\":\"the-jwt\"}}";
 	private volatile int loginCode = 200;
 	private volatile String holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[]}}";
+	private volatile int holdingsCode = 200;
 	private volatile String fundsAnswer = "{\"status\":true,\"data\":{\"net\":\"1300.00\",\"availablecash\":\"1250.75\"}}";
 	private volatile int fundsCode = 200;
 	private final java.util.concurrent.atomic.AtomicInteger logins = new java.util.concurrent.atomic.AtomicInteger();
@@ -57,7 +58,7 @@ class AngelOneClientTest {
 		});
 		server.createContext("/rest/secure/angelbroking/portfolio/v1/getAllHolding", exchange -> {
 			holdingsAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
-			reply(exchange, 200, holdingsAnswer);
+			reply(exchange, holdingsCode, holdingsAnswer);
 		});
 		server.createContext("/rest/secure/angelbroking/user/v1/getRMS", exchange -> {
 			fundsAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -174,7 +175,7 @@ class AngelOneClientTest {
 	@Test
 	void everyCallToAngelOneIsCountedOnceWithItsResult() {
 		com.wealth.bss.nexus.service.IfApiUsageService usage = org.mockito.Mockito.mock(com.wealth.bss.nexus.service.IfApiUsageService.class);
-		AngelOneClient counted = new AngelOneClient(usage);
+		AngelOneClient counted = new AngelOneClient(new ExternalApiCaller(usage));
 
 		counted.holdings(base, credentials);
 		org.mockito.Mockito.verify(usage).recordExternal(org.mockito.ArgumentMatchers.eq("angel-one"), org.mockito.ArgumentMatchers.eq("login"),
@@ -215,6 +216,34 @@ class AngelOneClientTest {
 		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[]}}";
 		client.portfolio(base, credentials);
 		assertEquals(2, logins.get(), "the replacement is kept");
+	}
+
+	@Test
+	void aServerErrorOrARateLimitKeepsTheSignInAndABare403MakesANewOneAtTheNextRun() {
+		client.portfolio(base, credentials);
+		holdingsCode = 500;
+		assertEquals(ExternalApiException.Code.REMOTE_ERROR, assertThrows(ExternalApiException.class, () -> client.portfolio(base, credentials)).code());
+		holdingsCode = 200;
+		holdingsAnswer = "{\"status\":false,\"message\":\"Access denied because of exceeding access rate\",\"errorcode\":\"AB1021\"}";
+		assertEquals(ExternalApiException.Code.SLOW_DOWN, assertThrows(ExternalApiException.class, () -> client.portfolio(base, credentials)).code());
+		assertEquals(1, logins.get(), "neither says the sign-in ended");
+
+		holdingsCode = 403;
+		holdingsAnswer = "Access denied";
+		assertThrows(ExternalApiException.class, () -> client.portfolio(base, credentials));
+		assertEquals(1, logins.get(), "no sign-in at once after a bare 403");
+		AngelOneClient.resetGate(0);
+		holdingsCode = 200;
+		holdingsAnswer = "{\"status\":true,\"data\":{\"holdings\":[]}}";
+		client.portfolio(base, credentials);
+		assertEquals(2, logins.get(), "the next run signs in again");
+	}
+
+	@Test
+	void theKeysAreNeverSentToAnAddressThatIsNotHttpsOrLocal() {
+		for (String address : new String[] { "http://example.com", "http://127.0.0.1.example.com", "ftp://127.0.0.1", "", null }) {
+			assertEquals(ExternalApiException.Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.login(address, credentials)).code());
+		}
 	}
 
 	@Test

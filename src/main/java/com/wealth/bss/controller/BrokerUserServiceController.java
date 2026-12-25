@@ -4,12 +4,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfBrokerUserServiceContract;
+import com.wealth.bss.serviceinterface.IfBrokerAllService;
 import com.wealth.bss.serviceinterface.IfBrokerSyncService;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.admin.BrokerFetchAllDto;
 import com.wealth.common.model.dto.admin.BrokerHistoryRequestDto;
 import com.wealth.common.model.dto.admin.BrokerHistoryResultDto;
 import com.wealth.common.model.dto.admin.BrokerUserSaveRequestDto;
@@ -21,10 +23,12 @@ public class BrokerUserServiceController implements IfBrokerUserServiceContract 
 	private static final KarthiLogger LOGGER = new KarthiLogger(BrokerUserServiceController.class);
 
 	private final IfBrokerSyncService brokerService;
+	private final IfBrokerAllService allService;
 	private final ApiResponseTemplate responseTemplate;
 
-	public BrokerUserServiceController(IfBrokerSyncService brokerService, ApiResponseTemplate responseTemplate) {
+	public BrokerUserServiceController(IfBrokerSyncService brokerService, IfBrokerAllService allService, ApiResponseTemplate responseTemplate) {
 		this.brokerService = brokerService;
+		this.allService = allService;
 		this.responseTemplate = responseTemplate;
 	}
 
@@ -50,6 +54,12 @@ public class BrokerUserServiceController implements IfBrokerUserServiceContract 
 	public ResponseEntity<ApiResponse<BrokerUserStatusDto, Void>> fetch() throws KarthiException {
 		LOGGER.info("Entering broker fetch");
 		return responseTemplate.apires(brokerService.userFetch(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<BrokerFetchAllDto, Void>> fetchAll() throws KarthiException {
+		LOGGER.info("Entering broker fetch all");
+		return responseTemplate.apires(allService.fetchAll(), BaseError.Success);
 	}
 
 	@Override

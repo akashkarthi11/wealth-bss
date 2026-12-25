@@ -541,6 +541,15 @@ public final class WealthServiceConstants {
 	public static final String BROKER_SAVE = "/save";
 	public static final String BROKER_TEST = "/test";
 	public static final String BROKER_FETCH = "/fetch";
+	public static final String BROKER_FETCH_ALL = "/fetch-all";
+	// wealth-ui stops waiting after 20 s, so the brokers together get less; a slower one goes on in the background.
+	public static final long BROKER_FETCH_ALL_WAIT_MILLIS = 15_000L;
+	public static final String BROKER_DONE = "done";
+	public static final String BROKER_FAILED = "failed";
+	public static final String BROKER_SIGN_IN = "sign_in_needed";
+	public static final String BROKER_NOT_CONNECTED = "not_connected";
+	public static final String BROKER_RUNNING = "running";
+	public static final String BROKER_CASH_NOT_READ = "; cash not read";
 	public static final String BROKER_REMOVE = "/remove";
 	public static final String BROKER_VALUES = "/values";
 	public static final int BROKER_VALUE_MAX = 200;

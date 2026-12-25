@@ -59,12 +59,12 @@ class IndstocksTokenTest {
 	void aFourHundredIsARefusalAndAServerErrorOrAMissingTokenIsNot() {
 		code = 401;
 		answer = "{\"message\":\"bad code\"}";
-		assertTrue(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
+		assertTrue(assertThrows(ExternalApiException.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
 		code = 500;
-		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
+		assertFalse(assertThrows(ExternalApiException.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
 		code = 200;
 		answer = "{}";
-		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
+		assertFalse(assertThrows(ExternalApiException.class, () -> new IndstocksClient().generateToken(base, "c", "1234", "JBSWY3DPEHPK3PXP", 0L)).refused());
 	}
 
 	@Test
@@ -77,9 +77,9 @@ class IndstocksTokenTest {
 		assertEquals(0, new java.math.BigDecimal("217.3").compareTo(list.get(0).averagePrice()));
 		assertTrue(sent.get().startsWith("GET /portfolio/holdings"));
 		code = 401;
-		assertTrue(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
+		assertTrue(assertThrows(ExternalApiException.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
 		code = 500;
-		assertFalse(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
+		assertFalse(assertThrows(ExternalApiException.class, () -> new IndstocksClient().holdings(base, "tok")).refused());
 	}
 
 	@Test
@@ -91,6 +91,6 @@ class IndstocksTokenTest {
 		assertEquals(0, new java.math.BigDecimal("0.0265").compareTo(list.get(0).quantity()));
 		assertTrue(sent.get().startsWith("GET /global/v1/portfolio"));
 		code = 403;
-		assertTrue(assertThrows(UpstoxClient.Failure.class, () -> new IndstocksClient().usHoldings(base, "tok")).refused());
+		assertTrue(assertThrows(ExternalApiException.class, () -> new IndstocksClient().usHoldings(base, "tok")).refused());
 	}
 }

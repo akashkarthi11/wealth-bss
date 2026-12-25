@@ -7,7 +7,7 @@ import com.wealth.common.model.dto.admin.ProviderRequestDto;
 import com.wealth.common.model.dto.admin.ThirdPartyDto;
 
 // Reads the holdings from the broker and writes them to the investment tables (instruments, holdings, prices). Only Angel One for now.
-public interface IfBrokerSyncService {
+public interface IfBrokerSyncService extends IfBrokerHoldingsService {
 
 	// Admin only. Fetches now for the provider (angel-one). CREDENTIALS_INCOMPLETE when a login value is missing, BROKER_FETCH_FAILED when the broker refuses or cannot be reached.
 	// The row's last-fetch note is saved either way; the row is returned.

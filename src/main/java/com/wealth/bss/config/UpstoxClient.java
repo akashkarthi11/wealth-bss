@@ -1,14 +1,9 @@
 package com.wealth.bss.config;
 
-import java.io.IOException;
 import java.math.BigDecimal;
-import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,8 +14,8 @@ import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.constants.WealthServiceConstants;
-import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
 
 // Upstox calls. Read-only: the sign-in exchange, the holdings and the cash; no order is ever placed. Only an https address is called (or a local one for tests).
@@ -30,7 +25,7 @@ public class UpstoxClient {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(UpstoxClient.class);
 	private static final String PROVIDER = "upstox";
-	private static final int SECONDS = 15;
+	private static final String LABEL = "Upstox";
 	private static final int TRADE_PAGE_SIZE = 100;
 	private static final int TRADE_PAGES_MAX = 50;
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -40,37 +35,21 @@ public class UpstoxClient {
 			BigDecimal collateralQuantity, BigDecimal close, BigDecimal profitAndLoss) {
 	}
 
-	// refused: Upstox answered that the token is not valid (the user must sign in again); otherwise the call could not be made or was not understood.
-	public static class Failure extends IllegalStateException {
-		private static final long serialVersionUID = 1L;
-		private final boolean refused;
-
-		public Failure(String message, boolean refused) {
-			super(message);
-			this.refused = refused;
-		}
-
-		public boolean refused() {
-			return refused;
-		}
-	}
-
-	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(SECONDS)).followRedirects(HttpClient.Redirect.NEVER).build();
-	private final IfApiUsageService usage;
+	private final ExternalApiCaller caller;
 
 	public UpstoxClient() {
-		this(null);
+		this(new ExternalApiCaller(null));
 	}
 
 	@Autowired
-	public UpstoxClient(IfApiUsageService usage) {
-		this.usage = usage;
+	public UpstoxClient(ExternalApiCaller caller) {
+		this.caller = caller;
 	}
 
 	// Exchanges the code of one sign-in for the day's access token (good until Upstox's next 3:30 in the morning). A code works once.
 	public String session(String baseUrl, String apiKey, String apiSecret, String redirectUri, String code) {
 		String form = "code=" + encode(code) + "&client_id=" + encode(apiKey) + "&client_secret=" + encode(apiSecret) + "&redirect_uri=" + encode(redirectUri) + "&grant_type=authorization_code";
-		HttpRequest request = builder(root(baseUrl) + WealthServiceConstants.UPSTOX_SESSION_PATH).header("Content-Type", "application/x-www-form-urlencoded")
+		HttpRequest request = builder(ExternalApiCaller.root(LABEL, baseUrl) + WealthServiceConstants.UPSTOX_SESSION_PATH).header("Content-Type", "application/x-www-form-urlencoded")
 				.POST(HttpRequest.BodyPublishers.ofString(form)).build();
 		return tokenOf(send("session", request, false));
 	}
@@ -80,7 +59,7 @@ public class UpstoxClient {
 		ObjectNode body = JSON.createObjectNode();
 		body.put("totp", totpCode(totpSecret, nowMillis));
 		body.put("pin", pin);
-		HttpRequest request = builder(root(baseUrl) + WealthServiceConstants.UPSTOX_TOTP_PATH).header("Content-Type", "application/json").header("x-api-key", apiKey)
+		HttpRequest request = builder(ExternalApiCaller.root(LABEL, baseUrl) + WealthServiceConstants.UPSTOX_TOTP_PATH).header("Content-Type", "application/json").header("x-api-key", apiKey)
 				.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build();
 		return tokenOf(send("totp-session", request, false));
 	}
@@ -91,7 +70,7 @@ public class UpstoxClient {
 			token = answer.path("data").path("access_token").asText("");
 		}
 		if (token.isBlank()) {
-			throw new Failure("Upstox did not return an access token", false);
+			throw new ExternalApiException(Code.MAPPING_FAILED, "Upstox did not return an access token");
 		}
 		return token;
 	}
@@ -109,7 +88,7 @@ public class UpstoxClient {
 			int binary = ((hash[offset] & 0x7f) << 24) | ((hash[offset + 1] & 0xff) << 16) | ((hash[offset + 2] & 0xff) << 8) | (hash[offset + 3] & 0xff);
 			return String.format("%06d", binary % 1_000_000);
 		} catch (java.security.GeneralSecurityException e) {
-			throw new Failure("The one-time code could not be made", true);
+			throw new ExternalApiException(Code.AUTH_REFUSED, "The one-time code could not be made");
 		}
 	}
 
@@ -122,7 +101,7 @@ public class UpstoxClient {
 		for (char c : clean.toCharArray()) {
 			int value = alphabet.indexOf(c);
 			if (value < 0) {
-				throw new Failure("The TOTP secret is not valid", true);
+				throw new ExternalApiException(Code.AUTH_REFUSED, "The TOTP secret is not valid");
 			}
 			buffer = (buffer << 5) | value;
 			bits += 5;
@@ -132,15 +111,15 @@ public class UpstoxClient {
 			}
 		}
 		if (out.size() == 0) {
-			throw new Failure("The TOTP secret is not valid", true);
+			throw new ExternalApiException(Code.AUTH_REFUSED, "The TOTP secret is not valid");
 		}
 		return out.toByteArray();
 	}
 
 	public List<Holding> holdings(String baseUrl, String accessToken) {
-		JsonNode list = send("holdings", signed(root(baseUrl) + WealthServiceConstants.UPSTOX_HOLDINGS_PATH, accessToken), true).path("data");
+		JsonNode list = send("holdings", signed(ExternalApiCaller.root(LABEL, baseUrl) + WealthServiceConstants.UPSTOX_HOLDINGS_PATH, accessToken), true).path("data");
 		if (!list.isArray()) {
-			throw new Failure("Upstox did not return a holdings list", false);
+			throw new ExternalApiException(Code.MAPPING_FAILED, "Upstox did not return a holdings list");
 		}
 		List<Holding> result = new ArrayList<>();
 		for (JsonNode item : list) {
@@ -166,7 +145,7 @@ public class UpstoxClient {
 		List<Trade> result = new ArrayList<>();
 		int pages = 1;
 		for (int page = 1; page <= pages && page <= TRADE_PAGES_MAX; page++) {
-			String url = root(baseUrl) + WealthServiceConstants.UPSTOX_TRADES_PATH + "?segment=EQ&start_date=" + from + "&end_date=" + to + "&page_number=" + page + "&page_size=" + TRADE_PAGE_SIZE;
+			String url = ExternalApiCaller.root(LABEL, baseUrl) + WealthServiceConstants.UPSTOX_TRADES_PATH + "?segment=EQ&start_date=" + from + "&end_date=" + to + "&page_number=" + page + "&page_size=" + TRADE_PAGE_SIZE;
 			JsonNode answer = send("trades", signed(url, accessToken), true);
 			pages = answer.path("meta_data").path("page").path("total_pages").asInt(1);
 			JsonNode rows = answer.path("data");
@@ -196,9 +175,9 @@ public class UpstoxClient {
 	// The cash available for the equity segment; null when it could not be read (the holdings fetch still counts).
 	public BigDecimal cash(String baseUrl, String accessToken) {
 		try {
-			return optional(send("funds", signed(root(baseUrl) + WealthServiceConstants.UPSTOX_MARGINS_PATH, accessToken), true).path("data").path("equity"), "available_margin");
+			return optional(send("funds", signed(ExternalApiCaller.root(LABEL, baseUrl) + WealthServiceConstants.UPSTOX_MARGINS_PATH, accessToken), true).path("data").path("equity"), "available_margin");
 		} catch (RuntimeException e) {
-			LOGGER.warn("Upstox cash was not read (" + e.getClass().getSimpleName() + ")");
+			LOGGER.warn("Upstox cash was not read: " + e.getMessage());
 			return null;
 		}
 	}
@@ -208,66 +187,39 @@ public class UpstoxClient {
 	}
 
 	private HttpRequest.Builder builder(String url) {
-		return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(SECONDS)).header("Accept", "application/json");
+		return ExternalApiCaller.request(url);
 	}
 
-	// checkStatus: the data calls answer {"status":"success", ...}; the token call answers the token itself.
-	private JsonNode send(String name, HttpRequest request, boolean checkStatus) {
-		long started = System.nanoTime();
-		boolean worked = false;
-		try {
-			HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-			int status = response.statusCode();
-			if (status >= 400 && status < 500) {
-				logRefusal(name, status, response.body());
+	// data: a data call, which answers {"status":"success", ...} and may be tried again; the token calls answer the token itself and are sent once.
+	private JsonNode send(String name, HttpRequest request, boolean data) {
+		return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, name, request, data), reply -> {
+			int status = reply.status();
+			if (!reply.ok()) {
+				Code code = ExternalApiCaller.codeOf(status);
+				if (status >= 400 && status < 500) {
+					logRefusal(name, reply);
+				}
+				if (code == Code.AUTH_REFUSED) {
+					throw new ExternalApiException(code, status, "Upstox refused the sign-in (HTTP " + status + ")");
+				}
+				if (code == Code.REFUSED && name.startsWith("totp")) {
+					throw new ExternalApiException(Code.AUTH_REFUSED, status, "Upstox refused the automatic sign-in (HTTP " + status + ")");
+				}
+				throw new ExternalApiException(code, status, "Upstox answered HTTP " + status);
 			}
-			if (status == 401 || status == 403) {
-				throw new Failure("Upstox refused the sign-in (HTTP " + status + ")", true);
+			JsonNode answer = reply.json();
+			if (data && !"success".equals(answer.path("status").asText(""))) {
+				throw new ExternalApiException(Code.REFUSED, status, "Upstox did not accept the call");
 			}
-			if (status >= 400 && status < 500 && status != 429 && name.startsWith("totp")) {
-				throw new Failure("Upstox refused the automatic sign-in (HTTP " + status + ")", true);
-			}
-			if (status < 200 || status >= 300) {
-				throw new Failure("Upstox answered HTTP " + status, false);
-			}
-			JsonNode answer = JSON.readTree(response.body());
-			if (checkStatus && !"success".equals(answer.path("status").asText(""))) {
-				throw new Failure("Upstox did not accept the call", false);
-			}
-			worked = true;
 			return answer;
-		} catch (IOException e) {
-			throw new Failure("Upstox could not be reached", false);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new Failure("The Upstox call was interrupted", false);
-		} finally {
-			if (usage != null) {
-				usage.recordExternal(PROVIDER, name, worked, (System.nanoTime() - started) / 1_000_000L);
-			}
-		}
+		});
 	}
 
 	// Logs only Upstox's own error code and message, never the request.
-	private static void logRefusal(String name, int status, String body) {
-		try {
-			JsonNode error = JSON.readTree(body).path("errors").path(0);
-			String text = error.path("errorCode").asText("") + " " + error.path("message").asText("");
-			LOGGER.warn("Upstox " + name + " answered HTTP " + status + ": " + (text.length() > 160 ? text.substring(0, 160) : text.trim()));
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("Upstox " + name + " answered HTTP " + status);
-		}
-	}
-
-	private static String root(String baseUrl) {
-		String root = baseUrl == null ? "" : baseUrl.trim();
-		while (root.endsWith("/")) {
-			root = root.substring(0, root.length() - 1);
-		}
-		if (!(root.startsWith("https://") || root.startsWith("http://127.0.0.1") || root.startsWith("http://localhost"))) {
-			throw new Failure("The Upstox address is not usable", false);
-		}
-		return root;
+	private static void logRefusal(String name, ExternalApiCaller.Reply reply) {
+		JsonNode error = reply.json().path("errors").path(0);
+		String text = (error.path("errorCode").asText("") + " " + error.path("message").asText("")).trim();
+		LOGGER.warn("Upstox " + name + " answered HTTP " + reply.status() + (text.isEmpty() ? "" : ": " + (text.length() > 160 ? text.substring(0, 160) : text)));
 	}
 
 	private static String firstText(JsonNode item, String... fields) {

@@ -33,6 +33,7 @@ import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
+import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.UpstoxClient;
 import com.wealth.bss.config.UpstoxClient.Holding;
@@ -201,7 +202,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		String access;
 		try {
 			access = client.session(provider.getBaseUrl(), values.get(KEY_API), values.get(KEY_SECRET), values.get(KEY_REDIRECT), code);
-		} catch (UpstoxClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("Upstox sign-in was not completed: " + e.getMessage());
 			if (e.refused()) {
 				userDao.saveCheck(userId, WealthServiceConstants.UPSTOX, "failed");
@@ -302,7 +303,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 			write(userId, values);
 			userDao.saveCheck(userId, WealthServiceConstants.UPSTOX, "ok");
 			return true;
-		} catch (UpstoxClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("Upstox automatic sign-in was not completed: " + e.getMessage());
 			if (e.refused()) {
 				values.put(KEY_AUTO_OFF, "1");
@@ -314,6 +315,26 @@ public class UpstoxServiceImple implements IfUpstoxService {
 			write(userId, values);
 			return false;
 		}
+	}
+
+	@Override
+	public String brokerProvider() {
+		return WealthServiceConstants.UPSTOX;
+	}
+
+	@Override
+	public boolean brokerConnected() {
+		return usable(providerRow()) && filled(valuesOf(userDao.find(currentUser(), WealthServiceConstants.UPSTOX)).get(KEY_API));
+	}
+
+	@Override
+	public void fetchHoldings() {
+		fetch();
+	}
+
+	@Override
+	public String brokerNote() {
+		return status().getFetchNote();
 	}
 
 	private void fetchFor(String userId, String actor) {
@@ -328,7 +349,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		List<Holding> fetched;
 		try {
 			fetched = client.holdings(provider.getBaseUrl(), values.get(KEY_ACCESS));
-		} catch (UpstoxClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("Upstox fetch failed: " + e.getMessage());
 			if (e.refused()) {
 				// the access no longer works: it is dropped so the screen asks for a new sign-in
@@ -357,7 +378,7 @@ public class UpstoxServiceImple implements IfUpstoxService {
 		captureTrades(provider.getBaseUrl(), values.get(KEY_ACCESS), userId, actor);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
-		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
+		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed" + (cash == null ? WealthServiceConstants.BROKER_CASH_NOT_READ : ""));
 		write(userId, values);
 		userDao.saveCheck(userId, WealthServiceConstants.UPSTOX, "ok");
 		LOGGER.info("Upstox fetch done | holdings=" + result[0]);

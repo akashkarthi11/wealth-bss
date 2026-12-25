@@ -31,6 +31,7 @@ import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
+import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.ZerodhaClient;
 import com.wealth.bss.config.ZerodhaClient.Holding;
@@ -161,7 +162,7 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 		String access;
 		try {
 			access = client.session(provider.getBaseUrl(), values.get(KEY_API), values.get(KEY_SECRET), requestToken);
-		} catch (ZerodhaClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("Zerodha sign-in was not completed: " + e.getMessage());
 			if (e.refused()) {
 				userDao.saveCheck(userId, WealthServiceConstants.ZERODHA, "failed");
@@ -213,6 +214,27 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 		return tasks;
 	}
 
+	@Override
+	public String brokerProvider() {
+		return WealthServiceConstants.ZERODHA;
+	}
+
+	@Override
+	public boolean brokerConnected() {
+		ZerodhaStatusDto status = status();
+		return status.isProviderOn() && status.isApiKeySet() && status.isSecretSet();
+	}
+
+	@Override
+	public void fetchHoldings() {
+		fetch();
+	}
+
+	@Override
+	public String brokerNote() {
+		return status().getFetchNote();
+	}
+
 	private void fetchFor(String userId, String actor) {
 		WealthConnectionEntity provider = providerRow();
 		if (!usable(provider)) {
@@ -225,7 +247,7 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 		List<Holding> fetched;
 		try {
 			fetched = client.holdings(provider.getBaseUrl(), values.get(KEY_API), values.get(KEY_ACCESS));
-		} catch (ZerodhaClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("Zerodha fetch failed: " + e.getMessage());
 			if (e.refused()) {
 				// the access no longer works: it is dropped so the screen asks for a new sign-in
@@ -253,7 +275,7 @@ public class ZerodhaServiceImple implements IfZerodhaService {
 		saveCash(userId, accountId, cash, now);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, userId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, userId);
-		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed");
+		note(values, result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed" + (cash == null ? WealthServiceConstants.BROKER_CASH_NOT_READ : ""));
 		write(userId, values);
 		userDao.saveCheck(userId, WealthServiceConstants.ZERODHA, "ok");
 		LOGGER.info("Zerodha fetch done | holdings=" + result[0]);

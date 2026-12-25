@@ -22,8 +22,8 @@ class UpstoxTotpTest {
 	@Test
 	void theSecretMayHaveSpacesDashesAndLowerCaseAndAnythingElseIsRefused() {
 		assertEquals(UpstoxClient.totpCode(SECRET, 59_000L), UpstoxClient.totpCode("gezd gnbv-gy3t qojq gezd gnbv gy3t qojq", 59_000L));
-		UpstoxClient.Failure bad = assertThrows(UpstoxClient.Failure.class, () -> UpstoxClient.totpCode("not base32 !", 0L));
+		ExternalApiException bad = assertThrows(ExternalApiException.class, () -> UpstoxClient.totpCode("not base32 !", 0L));
 		assertTrue(bad.refused());
-		assertThrows(UpstoxClient.Failure.class, () -> UpstoxClient.totpCode("", 0L));
+		assertThrows(ExternalApiException.class, () -> UpstoxClient.totpCode("", 0L));
 	}
 }

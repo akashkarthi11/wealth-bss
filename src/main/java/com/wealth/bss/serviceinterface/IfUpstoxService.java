@@ -9,7 +9,7 @@ import com.wealth.common.model.dto.admin.UpstoxStatusDto;
 
 // The signed-in user's own Upstox connection. Read-only: holdings and cash. Every call is for the caller's own keys, kept encrypted and never returned.
 // Upstox has no sign-in a server can do by itself: the user signs in at Upstox once a day and the code it hands back is exchanged here for that day's access.
-public interface IfUpstoxService {
+public interface IfUpstoxService extends IfBrokerHoldingsService {
 
 	UpstoxStatusDto status();
 

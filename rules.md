@@ -99,6 +99,8 @@ Owner rule, 2026-11-27. Plan: `wealth/docs/plans/2026-11-27-api-usage-counting-p
 - Redis Inactive or down: the counts stay in memory and are saved to the database directly (rules 10a). Counting never fails or slows a call, and a failure in it is swallowed.
 - Only names, counts and milliseconds are stored: no user id, email, token or body.
 - Any new outgoing call to an outside API must go through the one counted place for that provider (or add one), so the numbers stay complete.
+- In the BSS that place is `ExternalApiCaller`: it sends the call, sets the time limit, counts it and gives every failure one code (`ExternalApiException`). The four brokers use it; new clients must, older ones move to it. Only reads may ask for its one retry, never a sign-in.
+- A new broker implements `IfBrokerHoldingsService`, and `POST /broker/fetch-all` (every connected broker, then all holdings) includes it by itself.
 
 ### 12. Performance: what runs in the request, what runs behind it
 Owner rule, 2026-11-28. Measured from the laptop: one Redis or Neon round trip is about 80 ms (58 to 112), so the number of trips a call makes **one after another** sets its time. On the Oracle server the trips are much shorter: judge a cache there, not here.

@@ -289,7 +289,7 @@ class BrokerSyncServiceImpleTest {
 		org.mockito.Mockito.doThrow(new IllegalStateException("Angel One refused the request")).when(angel).trades(any(), any());
 		when(accounts.findByUser(any())).thenReturn(List.of(account("demat-1")));
 
-		assertEquals("2 holdings, 1 closed", service.userFetch().getFetchNote());
+		assertEquals("2 holdings, 1 closed; cash not read", service.userFetch().getFetchNote());
 		verify(investments, never()).saveBrokerTrades(any(), any(), any(), anyList());
 	}
 
@@ -306,7 +306,7 @@ class BrokerSyncServiceImpleTest {
 
 		var status = service.userFetch();
 
-		assertEquals("2 holdings, 1 closed", status.getFetchNote());
+		assertEquals("2 holdings, 1 closed; cash not read", status.getFetchNote());
 		assertTrue(status.getFetchAt() != null);
 		verify(investments).saveBrokerHoldings(eq("owner"), eq("demat-1"), any(), anyList());
 		verify(nexusRead, org.mockito.Mockito.atLeastOnce()).evict(any(), eq(OWNER));
@@ -403,7 +403,7 @@ class BrokerSyncServiceImpleTest {
 		verify(nexusRead).evict("accounts-overview", OWNER);
 		ArgumentCaptor<WealthConnectionEntity> note = ArgumentCaptor.forClass(WealthConnectionEntity.class);
 		verify(connections).saveFetchResult(note.capture());
-		assertEquals("2 holdings, 1 closed", note.getValue().getLastFetchNote());
+		assertEquals("2 holdings, 1 closed; cash not read", note.getValue().getLastFetchNote());
 		assertEquals("owner", note.getValue().getActor());
 	}
 

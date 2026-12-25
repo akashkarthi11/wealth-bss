@@ -31,9 +31,9 @@ import com.wealth.bss.common.model.entity.WealthBrokerTradeEntity;
 import com.wealth.bss.common.model.entity.WealthHoldingEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthUserConnectionEntity;
+import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.IndstocksClient;
 import com.wealth.bss.config.SettingsCipher;
-import com.wealth.bss.config.UpstoxClient;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfIndstocksService;
@@ -233,6 +233,27 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		return userDao.delete(currentUser(), WealthServiceConstants.INDSTOCKS);
 	}
 
+	@Override
+	public String brokerProvider() {
+		return WealthServiceConstants.INDSTOCKS;
+	}
+
+	@Override
+	public boolean brokerConnected() {
+		IndstocksStatusDto status = status();
+		return status.isProviderOn() && (status.isTokenSet() || status.isAutoSignIn());
+	}
+
+	@Override
+	public void fetchHoldings() {
+		test();
+	}
+
+	@Override
+	public String brokerNote() {
+		return status().getFetchNote();
+	}
+
 	private boolean signIn(String userId, WealthConnectionEntity provider, Map<String, String> values) {
 		values.put(KEY_AUTO_AT, String.valueOf(clock.millis()));
 		try {
@@ -243,7 +264,7 @@ public class IndstocksServiceImple implements IfIndstocksService {
 			write(userId, values);
 			userDao.saveCheck(userId, WealthServiceConstants.INDSTOCKS, "ok");
 			return true;
-		} catch (UpstoxClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("INDstocks automatic sign-in was not completed: " + e.getMessage());
 			if (e.refused()) {
 				values.put(KEY_AUTO_OFF, "1");
@@ -262,7 +283,7 @@ public class IndstocksServiceImple implements IfIndstocksService {
 		List<IndstocksClient.Holding> fetched;
 		try {
 			fetched = client.holdings(provider.getBaseUrl(), values.get(KEY_TOKEN));
-		} catch (UpstoxClient.Failure e) {
+		} catch (ExternalApiException e) {
 			LOGGER.warn("INDstocks fetch failed: " + e.getMessage());
 			if (e.refused()) {
 				values.remove(KEY_TOKEN);

@@ -474,7 +474,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_INVESTMENTS, ownerUserId);
 		nexusReadService.evict(WealthServiceConstants.NEXUS_READ_ACCOUNTS, ownerUserId);
-		return result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed";
+		return result[0] + (result[0] == 1 ? " holding" : " holdings") + ", " + result[1] + " closed" + (cash == null ? WealthServiceConstants.BROKER_CASH_NOT_READ : "");
 	}
 
 	// Saves today's Angel One trades (the trade book has no older ones) and never fails the fetch. At most one ask per user every TRADES_EVERY_MINUTES.
@@ -693,6 +693,27 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		}
 		userDao.saveCheck(userId, WealthServiceConstants.BROKER_ANGEL_ONE, worked ? "ok" : "failed");
 		return userStatus();
+	}
+
+	@Override
+	public String brokerProvider() {
+		return WealthServiceConstants.BROKER_ANGEL_ONE;
+	}
+
+	@Override
+	public boolean brokerConnected() {
+		BrokerUserStatusDto status = userStatus();
+		return status.isProviderOn() && status.isSaved();
+	}
+
+	@Override
+	public void fetchHoldings() {
+		userFetch();
+	}
+
+	@Override
+	public String brokerNote() {
+		return userStatus().getFetchNote();
 	}
 
 	@Override

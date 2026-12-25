@@ -146,7 +146,7 @@ class IndstocksServiceImpleTest {
 		assertEquals("buy", row.getSide());
 		assertEquals("EQ-1", row.getTradeId());
 
-		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks answered HTTP 500", false)).when(client).trades(any(), any());
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.ExternalApiException(com.wealth.bss.config.ExternalApiException.Code.REMOTE_ERROR, "INDstocks answered HTTP 500")).when(client).trades(any(), any());
 		service = new IndstocksServiceImple(connections, users, accounts, investments, cipher, client, nexus);
 		assertEquals("ok", service.test().getStatus(), "the holdings fetch still works");
 	}
@@ -161,12 +161,12 @@ class IndstocksServiceImpleTest {
 		assertEquals("ok", worked.getStatus());
 		assertEquals("1 holding, 0 closed", worked.getFetchNote());
 		verify(investments).saveBrokerHoldings(org.mockito.ArgumentMatchers.eq("owner"), org.mockito.ArgumentMatchers.eq("acc-1"), org.mockito.ArgumentMatchers.eq("indstocks"), any());
-		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks refused the token (HTTP 401)", true)).when(client).holdings(any(), any());
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.ExternalApiException(com.wealth.bss.config.ExternalApiException.Code.AUTH_REFUSED, "INDstocks refused the token (HTTP 401)")).when(client).holdings(any(), any());
 		assertEquals("failed", service.test().getStatus());
 		assertFalse(service.status().isTokenSet(), "a refused token is dropped");
 		service.save(token("tok-1234"));
 
-		org.mockito.Mockito.doThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks answered HTTP 429", false)).when(client).holdings(any(), any());
+		org.mockito.Mockito.doThrow(new com.wealth.bss.config.ExternalApiException(com.wealth.bss.config.ExternalApiException.Code.REMOTE_ERROR, "INDstocks answered HTTP 429")).when(client).holdings(any(), any());
 		assertEquals(BaseError.BROKER_FETCH_FAILED, codeOf(() -> service.test()));
 		org.mockito.Mockito.doThrow(new IllegalStateException("INDstocks could not be reached")).when(client).holdings(any(), any());
 		assertEquals(BaseError.BROKER_FETCH_FAILED, codeOf(() -> service.test()));
@@ -223,7 +223,7 @@ class IndstocksServiceImpleTest {
 	@Test
 	void aRefusedSignInStopsTheTriesUntilTheDetailsAreSavedAgain() {
 		clockAt("2026-12-10T10:00:00");
-		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenThrow(new com.wealth.bss.config.UpstoxClient.Failure("INDstocks refused the sign-in (HTTP 401)", true));
+		when(client.generateToken(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong())).thenThrow(new com.wealth.bss.config.ExternalApiException(com.wealth.bss.config.ExternalApiException.Code.AUTH_REFUSED, "INDstocks refused the sign-in (HTTP 401)"));
 		assertEquals("failed", service.save(auto()).getStatus());
 		when(users.findByProvider("indstocks")).thenReturn(List.of(store.get(USER + "|indstocks")));
 		assertTrue(service.dueTasks(15).isEmpty(), "no tries after a refusal");

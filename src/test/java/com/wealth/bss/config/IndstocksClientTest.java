@@ -48,7 +48,7 @@ class IndstocksClientTest {
 	@Test
 	void theTokenIsSentRawInTheAuthorizationHeaderToTheHoldingsPathAndTheStatusIsReturned() {
 		IfApiUsageService usage = mock(IfApiUsageService.class);
-		IndstocksClient client = new IndstocksClient(usage);
+		IndstocksClient client = new IndstocksClient(new ExternalApiCaller(usage));
 		assertEquals(200, client.probe(base + "/", "tok-123"));
 		assertEquals("tok-123", auth.get(), "no Bearer prefix");
 		assertEquals("GET /portfolio/holdings", path.get());

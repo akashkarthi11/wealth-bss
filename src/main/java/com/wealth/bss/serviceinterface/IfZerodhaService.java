@@ -9,7 +9,7 @@ import com.wealth.common.model.dto.admin.ZerodhaStatusDto;
 
 // The signed-in user's own Zerodha (Kite Connect) connection. Read-only: holdings and cash. Every call is for the caller's own keys, kept encrypted and never returned.
 // Zerodha has no sign-in a server can do by itself: the user signs in at Zerodha once a day and the request token it hands back is exchanged here for that day's access.
-public interface IfZerodhaService {
+public interface IfZerodhaService extends IfBrokerHoldingsService {
 
 	ZerodhaStatusDto status();
 
