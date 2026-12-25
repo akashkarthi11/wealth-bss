@@ -88,19 +88,20 @@ class StockAdvisorPackServiceImpleTest {
 		source("financial_statement", "verified", 24 * 20, 24 * 20, "{\"company\":\"Hindustan Aeronautics Limited\",\"figures\":{\"revenue\":{\"value\":76132500000}}}");
 		source("technical_indicator", "verified", 30, 2, "{\"indicators\":{\"rsi14\":58.1}}");
 		source("corporate_announcement", "unverified", 24 * 3, 24 * 3, "{}");
+		source("corporate_action", "verified", 2, 2, "{\"changes\":[]}");
 
 		Map<String, Object> pack = service.build(instrument("HAL"));
 
 		assertEquals("EVIDENCE_READY", pack.get("action_gate"));
 		assertEquals(List.of(), list(pack, "missing_evidence_types"));
-		assertEquals(List.of("financial_statement", "technical_indicator", "market_price"), list(pack, "verified_evidence_types"));
+		assertEquals(List.of("financial_statement", "technical_indicator", "corporate_action", "market_price"), list(pack, "verified_evidence_types"));
 		assertEquals("indian_equity", pack.get("asset_type"));
 		@SuppressWarnings("unchecked")
 		Map<String, Object> shown = (Map<String, Object>) pack.get("instrument");
 		assertEquals("Hindustan Aeronautics Limited", shown.get("name"));
 		assertEquals("HAL", shown.get("ticker"));
-		assertEquals(3, ((List<?>) pack.get("sources")).size());
-		assertEquals(3, ((List<?>) pack.get("evidence_refs")).size());
+		assertEquals(4, ((List<?>) pack.get("sources")).size());
+		assertEquals(4, ((List<?>) pack.get("evidence_refs")).size());
 		@SuppressWarnings("unchecked")
 		Map<String, Object> first = ((List<Map<String, Object>>) pack.get("sources")).get(0);
 		assertEquals(600, ((String) first.get("excerpt")).length(), "excerpts are cut");
@@ -117,7 +118,7 @@ class StockAdvisorPackServiceImpleTest {
 		Map<String, Object> pack = service.build(instrument("HAL"));
 
 		assertEquals("DATA_REQUIRED", pack.get("action_gate"));
-		assertEquals(List.of("market_price", "financial_statement", "technical_indicator"), list(pack, "missing_evidence_types"));
+		assertEquals(List.of("market_price", "financial_statement", "technical_indicator", "split_and_bonus_check"), list(pack, "missing_evidence_types"));
 		assertEquals(1, ((List<?>) pack.get("sources")).size(), "the technical row is 100 hours old and left out");
 		assertEquals("stale", ((List<Map<String, Object>>) pack.get("prices")).get(0).get("status"));
 	}
@@ -148,6 +149,7 @@ class StockAdvisorPackServiceImpleTest {
 		technical.setVerificationStatus("verified");
 		stored.add(technical);
 		source("financial_statement", "verified", 24 * 20, 24 * 20, "{}");
+		source("corporate_action", "verified", 2, 2, "{\"changes\":[]}");
 
 		Map<String, Object> pack = service.build(instrument("HAL"));
 
@@ -198,5 +200,49 @@ class StockAdvisorPackServiceImpleTest {
 		String text = service.build(instrument("HAL")).toString();
 
 		assertFalse(text.contains("quantity") || text.contains("current_value") || text.contains("portfolio") || text.contains("balance"), text);
+	}
+
+	private static final String BOSCH = "{\"changes\":[{\"ex_date\":\"2026-11-25\",\"shares_for_one\":5,\"subject\":\"Split\"},{\"ex_date\":\"2026-11-25\",\"shares_for_one\":4,\"subject\":\"Bonus 3:1\"}]}";
+	private static final String FILED = "{\"company\":\"Bosch Limited\",\"figures\":{\"eps\":{\"value\":284.97,\"raw_value\":\"284.97\"},\"revenue\":{\"value\":76551000000}}}";
+
+	private Map<String, Object> bosch(String changes, String historyChanges) {
+		price(2);
+		source("financial_statement", "verified", 24 * 20, 24 * 20, FILED);
+		source("technical_indicator", "verified", 30, 2, "{}");
+		source("financial_history", "verified", 24 * 9, 24 * 9, "{\"share_changes\":\"" + historyChanges + "\"}");
+		if (changes != null) {
+			source("corporate_action", "verified", 2, 2, changes);
+		}
+		return service.build(instrument("BOSCHLTD"));
+	}
+
+	@Test
+	void afterASplitTheStatementsEarningsPerShareAreShownPerTodaysShare() {
+		Map<String, Object> pack = bosch(BOSCH, "2026-11-25x4,2026-11-25x5");
+		assertEquals("EVIDENCE_READY", pack.get("action_gate"));
+		@SuppressWarnings("unchecked")
+		com.fasterxml.jackson.databind.JsonNode shown = (com.fasterxml.jackson.databind.JsonNode) ((List<Map<String, Object>>) pack.get("sources")).get(0).get("evidence");
+		assertEquals(14.2485, shown.path("figures").path("eps").path("value").asDouble(), 0.0001, "284.97 over 20");
+		assertEquals(76551000000L, shown.path("figures").path("revenue").path("value").asLong(), "amounts of money do not change");
+	}
+
+	@Test
+	void aHistoryFromBeforeTheSplitClosesTheGateInsteadOfGivingAWrongPriceToEarnings() {
+		Map<String, Object> pack = bosch(BOSCH, "");
+		assertEquals("DATA_REQUIRED", pack.get("action_gate"));
+		assertTrue(list(pack, "missing_evidence_types").contains("split_and_bonus_check"));
+	}
+
+	@Test
+	void aShareNeverCheckedForSplitsClosesTheGate() {
+		Map<String, Object> pack = bosch(null, "");
+		assertEquals("DATA_REQUIRED", pack.get("action_gate"));
+		assertEquals(List.of("split_and_bonus_check"), list(pack, "missing_evidence_types"));
+	}
+
+	@Test
+	void aPriceFromBeforeTheExDateWithAHistoryAlreadyBroughtToTheNewShareClosesTheGate() {
+		Map<String, Object> pack = bosch("{\"changes\":[{\"ex_date\":\"2026-12-02\",\"shares_for_one\":2,\"subject\":\"Bonus 1:1\"}]}", "2026-12-02x2");
+		assertEquals(List.of("split_and_bonus_check"), list(pack, "missing_evidence_types"));
 	}
 }

@@ -36,6 +36,7 @@ import com.wealth.bss.config.NseFilingClient.BoardMeeting;
 import com.wealth.bss.config.NseFilingClient.Filing;
 import com.wealth.bss.config.NseFilingClient.Holding;
 import com.wealth.bss.config.NseXbrlParser;
+import com.wealth.bss.config.ShareChanges;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfStockAdvisorPackService;
@@ -514,6 +515,11 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				return false;
 			}
 			double[] values = closes.stream().mapToDouble(close -> close.getPrice().doubleValue()).toArray();
+			// prices of before and after a split, bonus or demerger in one series: every average, RSI and 52-week figure would be wrong, so none is given
+			if (ShareChanges.steps(values, values.length - WealthServiceConstants.TECHNICAL_YEAR_CLOSES, WealthServiceConstants.TECHNICAL_BREAK_TIMES)) {
+				LOGGER.warn("No technical figures: the stored closes hold prices of two different shares (split, bonus or demerger) | symbol=" + instrument.getSymbol());
+				return false;
+			}
 			sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, technicalSource(instrument.getSymbol(), values, last));
 			return true;
 		} catch (IllegalStateException | IllegalArgumentException | NullPointerException e) {

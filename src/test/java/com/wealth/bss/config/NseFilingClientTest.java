@@ -75,16 +75,21 @@ class NseFilingClientTest {
 			listQuery.set(exchange.getRequestURI().getRawQuery());
 			reply(exchange, 200, meetAnswer);
 		});
+		server.createContext("/api/changes", exchange -> {
+			listQuery.set(exchange.getRequestURI().getRawQuery());
+			reply(exchange, 200, changeAnswer);
+		});
 		server.start();
 		base = "http://127.0.0.1:" + server.getAddress().getPort();
 		usage = mock(IfApiUsageService.class);
-		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", base + "/old/api/corporate-announcements", base + "/api/shareholdings", base + "/api/meetings",
+		client = new NseFilingClient(usage, base + "/old/api/integrated-filing-results", base + "/old/api/corporate-announcements", base + "/api/shareholdings", base + "/api/meetings", base + "/api/changes",
 				uri -> uri != null && "127.0.0.1".equals(uri.getHost()));
 	}
 
 	private final AtomicReference<String> listQuery = new AtomicReference<>();
 	private volatile String holdAnswer = "[]";
 	private volatile String meetAnswer = "[]";
+	private volatile String changeAnswer = "[]";
 
 	private String hold(String symbol, String date, String promoter, String publicShare, String broadcast, String file) {
 		return "{\"symbol\":\"" + symbol + "\",\"name\":\"Hindustan Aeronautics Limited\",\"date\":\"" + date + "\",\"pr_and_prgrp\":\"" + promoter + "\",\"public_val\":\"" + publicShare + "\",\"broadcastDate\":\"" + broadcast
@@ -332,5 +337,27 @@ class NseFilingClientTest {
 		indexAnswer = "not json";
 		IllegalStateException unreadable = assertThrows(IllegalStateException.class, () -> client.latestFiling("HAL"));
 		assertFalse(unreadable instanceof NseFilingClient.Unavailable, "another shape is not a refusal");
+	}
+
+	private static String change(String symbol, String exDate, String subject) {
+		return "{\"symbol\":\"" + symbol + "\",\"exDate\":\"" + exDate + "\",\"subject\":\"" + subject + "\",\"faceVal\":\"2\"}";
+	}
+
+	@Test
+	void splitsBonusesAndDemergersComeBackOldestFirstWithoutDividendsOthersSharesOrOldOnes() {
+		changeAnswer = "[" + change("BOSCHLTD", "23-Dec-2026", "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share") + "," + change("BOSCHLTD", "23-Dec-2026", "Bonus 3:1") + ","
+				+ change("BOSCHLTD", "04-Aug-2026", "Dividend - Rs 270 Per Share") + "," + change("OTHER", "23-Dec-2026", "Bonus 1:1") + "," + change("BOSCHLTD", "01-Feb-2025", "Demerger") + ","
+				+ change("BOSCHLTD", "01-Feb-2015", "Bonus 1:1") + "]";
+		var found = client.shareChanges("BOSCHLTD", java.time.LocalDate.of(2022, 12, 25));
+		assertEquals("index=equities&symbol=BOSCHLTD", listQuery.get());
+		assertEquals(java.util.List.of("Demerger", "Bonus 3:1", "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"), found.stream().map(ShareChanges.ShareChange::subject).toList());
+	}
+
+	@Test
+	void aSplitWithoutAReadableDateOrAnAnswerOfAnotherShapeIsARefusalNotNothing() {
+		changeAnswer = "[" + change("BOSCHLTD", "-", "Bonus 3:1") + "]";
+		assertThrows(IllegalStateException.class, () -> client.shareChanges("BOSCHLTD", java.time.LocalDate.of(2022, 12, 25)));
+		changeAnswer = "{\"data\":[]}";
+		assertThrows(IllegalStateException.class, () -> client.shareChanges("BOSCHLTD", java.time.LocalDate.of(2022, 12, 25)));
 	}
 }

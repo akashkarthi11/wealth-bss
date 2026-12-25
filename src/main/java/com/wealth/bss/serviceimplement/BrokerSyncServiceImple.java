@@ -50,6 +50,7 @@ import com.wealth.bss.config.AngelOneClient.Holding;
 import com.wealth.bss.config.JobSettings;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YahooClient;
+import com.wealth.bss.config.ShareChanges;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.bss.nexus.service.IfNexusCacheService;
@@ -111,6 +112,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	private static final int STORE_SKIPPED = -2;
 	// Stocks that were asked for days older than their first stored close and had none (a recent listing), so they are not asked again until the BSS restarts.
 	private final java.util.Set<String> noOlderHistory = ConcurrentHashMap.newKeySet();
+	// the stocks whose stored closes were looked through for a price step (once per run of the program)
+	private final java.util.Set<String> stepsChecked = ConcurrentHashMap.newKeySet();
 	// The prices that come from Yahoo alone (US shares): once a day from 07:00 in India, looked for every tenth minute until the day's run has begun.
 	private static final int OTHER_PRICES_HOUR = 7;
 	private static final int OTHER_PRICES_CHECK_MINUTES = 10;
@@ -1058,12 +1061,38 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				start = last.plusDays(1);
 			}
 		}
+		List<WealthDailyCloseEntity> closes = enough && (!upToDate || !stepsChecked.contains(instrumentId))
+				? investmentDao.findDailyCloses(instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD) : List.of();
+		if (enough && !stepsChecked.contains(instrumentId)) {
+			if (ShareChanges.steps(closes.stream().mapToDouble(close -> close.getPrice().doubleValue()).toArray(), 1, WealthServiceConstants.BROKER_HISTORY_STEP_TIMES)) {
+				// old and new prices of a share that was split may have been joined: the history is read again once, and a real fall comes back the same
+				int again = readAgain(baseUrl, login, token, instrument, own, closes, from, today, todayIsFinal);
+				if (again != STORE_FAILED) {
+					stepsChecked.add(instrumentId);
+				}
+				return again;
+			}
+			stepsChecked.add(instrumentId);
+		}
 		if (upToDate && !older) {
 			return STORE_SKIPPED;
 		}
 		int stored = 0;
 		if (!upToDate) {
-			stored = storeRange(baseUrl, login, token, instrument, own, start, today, today, todayIsFinal, enough);
+			if (enough && !closes.isEmpty()) {
+				List<Candle> fresh = readRange(baseUrl, login, token, instrument, own, start.minusDays(WealthServiceConstants.BROKER_HISTORY_OVERLAP_DAYS), today, true);
+				if (fresh == null) {
+					return STORE_FAILED;
+				}
+				if (repriced(closes, fresh)) {
+					LOGGER.info("The price history was re-priced by its source (a split or bonus), all of it is read again | symbol=" + instrument.getSymbol());
+					return readAgain(baseUrl, login, token, instrument, own, closes, from, today, todayIsFinal);
+				}
+				LocalDate firstNew = start;
+				stored = save(instrumentId, fresh.stream().filter(candle -> !candle.day().isBefore(firstNew)).toList(), today, todayIsFinal, true, false);
+			} else {
+				stored = storeRange(baseUrl, login, token, instrument, own, start, today, today, todayIsFinal, enough);
+			}
 			if (stored == STORE_FAILED) {
 				return STORE_FAILED;
 			}
@@ -1080,10 +1109,43 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		return stored;
 	}
 
+	// The whole history again, in place of the stored one. Nothing is written when the source gives less than half of the days stored: a part of a history must not push out a whole one.
+	private int readAgain(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, List<WealthDailyCloseEntity> closes, LocalDate from, LocalDate today,
+			boolean todayIsFinal) {
+		LocalDate first = closes.get(0).getAsOf().toInstant().atZone(clock.getZone()).toLocalDate();
+		LocalDate askFrom = first.isBefore(from) ? first : from;
+		List<Candle> all = readRange(baseUrl, login, token, instrument, own, askFrom, today, false);
+		if (all == null || all.size() < closes.size() / 2) {
+			LOGGER.warn("The price history could not be read again in full | symbol=" + instrument.getSymbol() + " days=" + (all == null ? 0 : all.size()));
+			return STORE_FAILED;
+		}
+		return save(instrument.getId(), all, today, todayIsFinal, false, true);
+	}
+
+	// True when a stored day read again has another close: the source then re-priced its whole history.
+	static boolean repriced(List<WealthDailyCloseEntity> stored, List<Candle> fresh) {
+		Map<LocalDate, Double> known = new HashMap<>();
+		for (WealthDailyCloseEntity close : stored.subList(Math.max(0, stored.size() - 2 * WealthServiceConstants.BROKER_HISTORY_OVERLAP_DAYS), stored.size())) {
+			known.put(close.getAsOf().toInstant().atZone(ZoneId.of(WealthServiceConstants.BROKER_ZONE)).toLocalDate(), close.getPrice().doubleValue());
+		}
+		for (Candle candle : fresh) {
+			Double before = known.get(candle.day());
+			if (before != null && Math.abs(candle.close().doubleValue() / before - 1) > WealthServiceConstants.BROKER_HISTORY_REPRICED) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// One range of daily closes asked for and saved: how many were stored, 0 when there were none (when emptyIsFine), or STORE_FAILED. today and todayIsFinal keep a half-finished day out.
 	private int storeRange(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, LocalDate askFrom, LocalDate askTo, LocalDate today, boolean todayIsFinal,
 			boolean emptyIsFine) {
-		String instrumentId = instrument.getId();
+		List<Candle> candles = readRange(baseUrl, login, token, instrument, own, askFrom, askTo, emptyIsFine);
+		return candles == null ? STORE_FAILED : save(instrument.getId(), candles, today, todayIsFinal, emptyIsFine, false);
+	}
+
+	// The daily closes of one range from Angel One, or from Yahoo when Angel One does not give them; null when neither did.
+	private List<Candle> readRange(String baseUrl, Credentials login, String token, WealthInstrumentEntity instrument, Holding own, LocalDate askFrom, LocalDate askTo, boolean emptyIsFine) {
 		String symbol = instrument.getSymbol();
 		String exchange = own != null && own.exchange() != null && !own.exchange().isBlank() ? own.exchange()
 				: instrument.getExchange() == null || instrument.getExchange().isBlank() ? WealthServiceConstants.EXCHANGE_NSE : instrument.getExchange();
@@ -1107,12 +1169,14 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		if ((candles == null || (candles.isEmpty() && !emptyIsFine)) && yahooRow != null) {
 			candles = yahooCloses(yahooRow, symbol, exchange, askFrom, askTo);
 			if (candles.isEmpty()) {
-				return STORE_FAILED;
+				return null;
 			}
 		}
-		if (candles == null) {
-			return STORE_FAILED;
-		}
+		return candles;
+	}
+
+	// Saves the finished days among the candles; replace = in place of every stored day.
+	private int save(String instrumentId, List<Candle> candles, LocalDate today, boolean todayIsFinal, boolean emptyIsFine, boolean replace) {
 		List<Timestamp> asOf = new ArrayList<>();
 		List<BigDecimal> prices = new ArrayList<>();
 		for (Candle candle : candles) {
@@ -1126,7 +1190,8 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 			// a stock that has its history and got nothing new simply had no trading day since (a holiday); one with no history at all has none to give
 			return emptyIsFine ? 0 : STORE_FAILED;
 		}
-		return investmentDao.saveInstrumentPrices(WealthServiceConstants.ACTOR_OWNER, instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD, asOf, prices);
+		return replace ? investmentDao.replaceInstrumentPrices(WealthServiceConstants.ACTOR_OWNER, instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD, asOf, prices)
+				: investmentDao.saveInstrumentPrices(WealthServiceConstants.ACTOR_OWNER, instrumentId, WealthServiceConstants.BROKER_PRICE_SOURCE_EOD, asOf, prices);
 	}
 
 	// Yahoo's daily closes for the same range, used only when Angel One did not give the stock's; an empty list (never a thrown error) when Yahoo has none for the range or refuses,

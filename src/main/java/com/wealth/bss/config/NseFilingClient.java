@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.config.ShareChanges.ShareChange;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
 
@@ -40,6 +41,7 @@ public class NseFilingClient {
 	private static final String ANNOUNCEMENTS = "https://www.nseindia.com/api/corporate-announcements";
 	private static final String SHAREHOLDINGS = "https://www.nseindia.com/api/corporate-share-holdings-master";
 	private static final String BOARD_MEETINGS = "https://www.nseindia.com/api/corporate-board-meetings";
+	private static final String SHARE_CHANGES = "https://www.nseindia.com/api/corporates-corporateActions";
 	private static final int HOLDINGS_KEPT = 4;
 	private static final String FILING_TYPE = "Integrated Filing- Financials";
 	private static final String AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
@@ -98,6 +100,7 @@ public class NseFilingClient {
 	private final String announcementsAddress;
 	private final String shareholdingsAddress;
 	private final String boardMeetingsAddress;
+	private final String shareChangesAddress;
 	private final Predicate<URI> allowed;
 
 	public NseFilingClient() {
@@ -118,11 +121,17 @@ public class NseFilingClient {
 	}
 
 	NseFilingClient(IfApiUsageService usage, String indexAddress, String announcementsAddress, String shareholdingsAddress, String boardMeetingsAddress, Predicate<URI> allowed) {
+		this(usage, indexAddress, announcementsAddress, shareholdingsAddress, boardMeetingsAddress, SHARE_CHANGES, allowed);
+	}
+
+	NseFilingClient(IfApiUsageService usage, String indexAddress, String announcementsAddress, String shareholdingsAddress, String boardMeetingsAddress, String shareChangesAddress,
+			Predicate<URI> allowed) {
 		this.usage = usage;
 		this.indexAddress = indexAddress;
 		this.announcementsAddress = announcementsAddress;
 		this.shareholdingsAddress = shareholdingsAddress;
 		this.boardMeetingsAddress = boardMeetingsAddress;
+		this.shareChangesAddress = shareChangesAddress;
 		this.allowed = allowed;
 	}
 
@@ -273,6 +282,30 @@ public class NseFilingClient {
 			byDay.merge(day, meeting, (old, added) -> added.filedAt().compareTo(old.filedAt()) > 0 ? added : old);
 		}
 		return new ArrayList<>(byDay.values());
+	}
+
+	// The splits, bonuses and demergers NSE lists for the symbol with an ex-date from that day on (coming ones included), oldest first. Empty when there are none; IllegalStateException when NSE cannot be
+	// reached or answers with another shape than a list. A share change without a readable ex-date refuses the whole answer: leaving it out would make a wrong figure look right.
+	public List<ShareChange> shareChanges(String symbol, LocalDate from) {
+		List<ShareChange> changes = new ArrayList<>();
+		for (JsonNode row : list(shareChangesAddress + "?index=equities&symbol=" + enc(symbol), "share-changes")) {
+			if (!symbol.equalsIgnoreCase(row.path("symbol").asText("").trim())) {
+				continue;
+			}
+			LocalDate day = quarterEnd(row.path("exDate").asText(""));
+			ShareChange change = ShareChanges.parse(day, row.path("subject").asText(""));
+			if (change == null) {
+				continue;
+			}
+			if (day == null) {
+				throw new IllegalStateException("NSE lists a share change without a readable date");
+			}
+			if (!day.isBefore(from) && !changes.contains(change)) {
+				changes.add(change);
+			}
+		}
+		changes.sort(Comparator.comparing(ShareChange::exDate).thenComparing(ShareChange::subject));
+		return changes;
 	}
 
 	private JsonNode list(String address, String endpoint) {

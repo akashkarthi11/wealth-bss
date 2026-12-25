@@ -155,6 +155,18 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	@Override
 	@Transactional
 	public int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices) {
+		return writeInstrumentPrices(actor, instrumentId, source, asOf, prices, QueryConstants.INSERT_INSTRUMENT_PRICES_TAIL);
+	}
+
+	@Override
+	@Transactional
+	public int replaceInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices) {
+		int written = writeInstrumentPrices(actor, instrumentId, source, asOf, prices, QueryConstants.REPLACE_INSTRUMENT_PRICES_TAIL);
+		String days = "{" + String.join(",", asOf.stream().map(day -> "\"" + day.toInstant() + "\"").toList()) + "}";
+		return written + jdbcTemplate.update(QueryConstants.REJECT_OTHER_INSTRUMENT_PRICES, WealthServiceConstants.PRICE_REPRICED_REASON, instrumentId, source, days);
+	}
+
+	private int writeInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices, String tail) {
 		String methodName = "saveInstrumentPrices";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		WealthHoldingEntity who = new WealthHoldingEntity();
@@ -172,7 +184,7 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 				args.add(source);
 				args.add(prices.get(i));
 			}
-			stored += jdbcTemplate.update(QueryConstants.INSERT_INSTRUMENT_PRICES_HEAD + String.join(", ", rows) + QueryConstants.INSERT_INSTRUMENT_PRICES_TAIL, args.toArray());
+			stored += jdbcTemplate.update(QueryConstants.INSERT_INSTRUMENT_PRICES_HEAD + String.join(", ", rows) + tail, args.toArray());
 		}
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | stored=" + stored);
 		return stored;

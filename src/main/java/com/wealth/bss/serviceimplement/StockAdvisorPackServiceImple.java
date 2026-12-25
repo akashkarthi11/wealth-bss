@@ -1,5 +1,7 @@
 package com.wealth.bss.serviceimplement;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -20,11 +22,14 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dao.IfWealthResearchSourceDao;
 import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
+import com.wealth.bss.config.ShareChanges;
+import com.wealth.bss.config.ShareChanges.ShareChange;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfStockAdvisorPackService;
 import com.wealth.common.logger.KarthiLogger;
@@ -42,6 +47,9 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 	private static final List<String> ETF_REQUIRED = List.of("market_price", "expense_ratio", "tracking_error", "liquidity_spread", "nav_premium_discount", "underlying_exposure", "commodity_drivers");
 	private static final long HOUR = 3_600_000L;
 	private static final int EXCERPT_CHARS = 600;
+	// Named as missing when it is not certain that the price and the earnings per share are about the same share (see ShareChanges); NSE announces a split weeks ahead, so a list a week old still knows it.
+	static final String SHARE_CHECK = "split_and_bonus_check";
+	private static final long SHARE_CHECK_HOURS = 24 * 7;
 
 	private final IfWealthInvestmentDao investmentDao;
 	private final IfWealthResearchSourceDao sourceDao;
@@ -80,7 +88,11 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		List<Map<String, Object>> refs = new ArrayList<>();
 		Set<String> verified = new LinkedHashSet<>();
 		String company = null;
-		for (WealthResearchSourceEntity source : sourceDao.findPackSources(symbol)) {
+		List<WealthResearchSourceEntity> known = sourceDao.findPackSources(symbol);
+		List<ShareChange> changes = shareChanges(known, now);
+		LocalDate priceDay = prices.isEmpty() ? null : LocalDate.ofInstant(Instant.parse((String) prices.get(0).get("as_of")), MARKET_ZONE);
+		boolean sameShare = changes != null && priceDay != null;
+		for (WealthResearchSourceEntity source : known) {
 			Timestamp counted = counts(source);
 			if (counted == null || !withinLimit(source.getSourceType(), counted.getTime(), now)) {
 				continue;
@@ -92,6 +104,13 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 			JsonNode evidence = evidence(source);
 			if (company == null && evidence.path("company").isTextual() && !evidence.path("company").asText().isBlank()) {
 				company = evidence.path("company").asText().trim();
+			}
+			if (changes != null && priceDay != null) {
+				if (Discover2FinancialsServiceImple.TYPE.equals(source.getSourceType())) {
+					sameShare &= ShareChanges.inForce(changes, priceDay).equals(evidence.path("share_changes").asText(""));
+				} else if (WealthServiceConstants.SOURCE_TYPE_STATEMENT.equals(source.getSourceType())) {
+					perShareOn(evidence, counted, changes, priceDay);
+				}
 			}
 			Map<String, Object> row = new LinkedHashMap<>();
 			row.put("id", source.getId());
@@ -125,6 +144,9 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 				missing.add(type);
 			}
 		}
+		if (!sameShare && "indian_equity".equals(assetType)) {
+			missing.add(SHARE_CHECK);
+		}
 		Map<String, Object> shown = new LinkedHashMap<>();
 		shown.put("ticker", symbol);
 		shown.put("name", company == null ? symbol : company);
@@ -143,6 +165,32 @@ public class StockAdvisorPackServiceImple implements IfStockAdvisorPackService {
 		pack.put("evidence_refs", refs);
 		LOGGER.info("Evidence pack built: " + pack.get("action_gate") + ", " + sources.size() + " sources");
 		return pack;
+	}
+
+	// The share's splits, bonuses and demergers as last read from NSE; null when they were never read or too long ago.
+	private static List<ShareChange> shareChanges(List<WealthResearchSourceEntity> known, long now) {
+		for (WealthResearchSourceEntity source : known) {
+			if (ShareChanges.TYPE.equals(source.getSourceType()) && source.getRetrievedAt() != null && now - source.getRetrievedAt().getTime() <= SHARE_CHECK_HOURS * HOUR) {
+				return ShareChanges.read(evidence(source));
+			}
+		}
+		return null;
+	}
+
+	// A filed statement's earnings per share brought to the share the price is for; taken out when a demerger lies in between.
+	private static void perShareOn(JsonNode evidence, Timestamp filedAt, List<ShareChange> changes, LocalDate priceDay) {
+		if (!(evidence.path("figures") instanceof ObjectNode figures) || !(figures.path("eps") instanceof ObjectNode eps) || !eps.path("value").isNumber()) {
+			return;
+		}
+		BigDecimal factor = ShareChanges.factor(changes, filedAt.toInstant().atZone(MARKET_ZONE).toLocalDate(), priceDay);
+		if (factor == null) {
+			figures.remove("eps");
+		} else if (factor.compareTo(BigDecimal.ONE) != 0) {
+			BigDecimal today = new BigDecimal(eps.path("value").asText()).divide(factor, 4, RoundingMode.HALF_UP);
+			eps.put("value", today);
+			eps.put("raw_value", today.toPlainString());
+			((ObjectNode) evidence).put("eps_note", "Earnings per share brought to today's share after a split or bonus (" + factor.stripTrailingZeros().toPlainString() + " shares for one).");
+		}
 	}
 
 	// Prices and technical figures are refreshed on every collection, so their age is the retrieval time; a filing, statement, announcement or news item is as old as the day it was published.

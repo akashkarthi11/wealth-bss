@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,6 +27,8 @@ import com.wealth.bss.config.NseFilingClient.Filing;
 import com.wealth.bss.config.NseXbrlParser;
 import com.wealth.bss.config.NseXbrlParser.Figure;
 import com.wealth.bss.config.NseXbrlParser.Statement;
+import com.wealth.bss.config.ShareChanges;
+import com.wealth.bss.config.ShareChanges.ShareChange;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfDiscover2FinancialsService;
 import com.wealth.common.logger.KarthiLogger;
@@ -45,6 +48,11 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 	private static final String URL_PREFIX = "https://www.nseindia.com/companies-listing/corporate-integrated-filing?symbol=";
 	private static final String URL_MARK = "#results-history";
 	private static final int MAX_FILINGS = 12;
+	private static final String CHANGES_URL = "https://www.nseindia.com/companies-listing/corporate-filings-actions?symbol=";
+	// The list of splits and bonuses is asked for again after this long; the filings read go back about three years, so older changes are in every figure already.
+	private static final long CHANGES_FRESH_HOURS = 20;
+	private static final int CHANGES_YEARS = 4;
+	private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 	private static final long PAUSE_MILLIS = 1500L;
 	private static final BigDecimal CRORE = BigDecimal.valueOf(10_000_000L);
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -76,14 +84,20 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 		}
 		String newest = filings.get(0).get(0).periodEnd().toString();
 		String basis = filings.get(0).get(0).consolidated();
-		for (WealthResearchSourceEntity row : sourceDao.findPackSources(symbol)) {
-			if (TYPE.equals(row.getSourceType()) && newest.equals(Discover2JobServiceImple.parseObject(row.getEvidence()).path("latest_period_end").asText(""))) {
+		LocalDate today = LocalDate.now(IST);
+		List<WealthResearchSourceEntity> known = sourceDao.findPackSources(symbol);
+		List<ShareChange> changes = shareChanges(symbol, known, today);
+		String inForce = ShareChanges.inForce(changes, today);
+		for (WealthResearchSourceEntity row : known) {
+			ObjectNode stored = TYPE.equals(row.getSourceType()) ? Discover2JobServiceImple.parseObject(row.getEvidence()) : null;
+			// a split or bonus since the history was stored makes every earnings-per-share figure in it out of date, so it is worked out again
+			if (stored != null && newest.equals(stored.path("latest_period_end").asText("")) && inForce.equals(stored.path("share_changes").asText(""))) {
 				return "history up to date";
 			}
 		}
 		List<Period> periods = new ArrayList<>();
 		for (List<Filing> choices : filings.subList(0, Math.min(MAX_FILINGS, filings.size()))) {
-			Period period = read(choices, basis);
+			Period period = read(choices, basis, changes, today);
 			if (period != null) {
 				periods.add(period);
 			}
@@ -91,7 +105,13 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 		if (periods.isEmpty()) {
 			return "no readable filings";
 		}
-		ObjectNode evidence = evidence(periods, close, newest);
+		// on the ex-date itself the close handed in may still be the one of the old share: no P/E or P/B then
+		boolean changesToday = changes.stream().anyMatch(change -> change.exDate().equals(today));
+		ObjectNode evidence = evidence(periods, changesToday ? null : close, newest);
+		evidence.put("share_changes", inForce);
+		if (!inForce.isEmpty()) {
+			evidence.put("share_changes_note", "Earnings per share filed before a split or bonus are brought to today's share (ex-date x shares for one: " + inForce + "); ? = a demerger, earlier figures per share are left out.");
+		}
 		evidence.put("basis", basis == null ? "" : basis);
 		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
 		row.setTicker(symbol);
@@ -107,8 +127,50 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 		return "history stored, " + periods.size() + " filings";
 	}
 
+	// What NSE lists as splits, bonuses and demergers of the share: the stored list while it is fresh, else asked for again and stored. A refusal is passed on, never taken as "none".
+	private List<ShareChange> shareChanges(String symbol, List<WealthResearchSourceEntity> known, LocalDate today) {
+		for (WealthResearchSourceEntity row : known) {
+			if (ShareChanges.TYPE.equals(row.getSourceType()) && row.getRetrievedAt() != null && row.getRetrievedAt().toInstant().isAfter(Instant.now().minus(CHANGES_FRESH_HOURS, ChronoUnit.HOURS))) {
+				return ShareChanges.read(Discover2JobServiceImple.parseObject(row.getEvidence()));
+			}
+		}
+		List<ShareChange> changes = nse.shareChanges(symbol, today.minusYears(CHANGES_YEARS));
+		pause();
+		ObjectNode evidence = MAPPER.createObjectNode();
+		ShareChanges.write(evidence.putArray("changes"), changes);
+		evidence.put("since", today.minusYears(CHANGES_YEARS).toString());
+		evidence.put("note", "Splits, bonuses and demergers as NSE lists them. shares_for_one = how many shares one old share became; prices and earnings per share from before the ex-date are per old share.");
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setTicker(symbol);
+		row.setSourceType(ShareChanges.TYPE);
+		row.setTitle("Splits, bonuses and demergers - " + symbol);
+		row.setUrl(CHANGES_URL + URLEncoder.encode(symbol, StandardCharsets.UTF_8));
+		row.setPublisher(WealthServiceConstants.SOURCE_PUBLISHER_NSE);
+		row.setPublishedAt(Timestamp.from(Instant.now()));
+		row.setExcerpt(changes.isEmpty() ? "No split, bonus or demerger in the last " + CHANGES_YEARS + " years."
+				: String.join("; ", changes.stream().map(change -> change.exDate() + ": " + change.subject()).toList()));
+		row.setEvidence(evidence.toString());
+		row.setVerificationStatus(WealthServiceConstants.SOURCE_VERIFIED);
+		sourceDao.saveShared(WealthServiceConstants.ACTOR_OWNER, row);
+		return changes;
+	}
+
+	// The filed earnings per share brought to the share as it trades today; without them when a demerger lies in between. A result filed after a split already counts the new shares.
+	static Period perShareToday(Period period, String filedAt, List<ShareChange> changes, LocalDate today) {
+		if (period == null || period.eps() == null || changes.isEmpty()) {
+			return period;
+		}
+		LocalDate filedOn = filedAt == null ? period.end() : Instant.parse(filedAt).atZone(IST).toLocalDate();
+		BigDecimal factor = ShareChanges.factor(changes, filedOn, today);
+		if (factor != null && factor.compareTo(BigDecimal.ONE) == 0) {
+			return period;
+		}
+		BigDecimal eps = factor == null ? null : period.eps().divide(factor, 4, RoundingMode.HALF_UP);
+		return new Period(period.end(), period.months(), period.revenue(), period.profit(), period.pbt(), eps, period.assets(), period.equity(), period.ocf());
+	}
+
 	// One period from the first of its filings on the wanted basis that NSE still has and that can be read; null when none is. Another refusal than "not found" is passed on: NSE is then not answering at all.
-	private Period read(List<Filing> choices, String basis) {
+	private Period read(List<Filing> choices, String basis, List<ShareChange> changes, LocalDate today) {
 		for (Filing filing : choices) {
 			if (!String.valueOf(basis).equalsIgnoreCase(String.valueOf(filing.consolidated()))) {
 				continue;
@@ -117,7 +179,7 @@ public class Discover2FinancialsServiceImple implements IfDiscover2FinancialsSer
 				Period period = period(NseXbrlParser.parse(nse.xbrl(filing.xbrlUrl())));
 				pause();
 				if (period != null) {
-					return period;
+					return perShareToday(period, filing.filedAt(), changes, today);
 				}
 			} catch (NseFilingClient.NotFound e) {
 				pause();

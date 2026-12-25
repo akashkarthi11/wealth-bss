@@ -800,6 +800,12 @@ public final class QueryConstants {
 	public static final String INSERT_INSTRUMENT_PRICES_ROW = "(CAST(? AS UUID), ?, ?, ?)";
 	public static final String INSERT_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO NOTHING";
 
+	// The whole history again after the source re-priced it: a stored day gets the new price, and a stored day the new history does not have is set aside (rejected), never mixed with the new ones.
+	public static final String REPLACE_INSTRUMENT_PRICES_TAIL = " ON CONFLICT (INSTRUMENT_ID, AS_OF, SOURCE) DO UPDATE SET PRICE = EXCLUDED.PRICE, FETCHED_AT = NOW(), UPDT_DT = NOW(), REJECTED_AT = NULL, "
+			+ "REJECTED_BY = NULL, REJECTED_REASON = NULL WHERE WEALTH_INSTRUMENT_PRICES.PRICE <> EXCLUDED.PRICE OR WEALTH_INSTRUMENT_PRICES.REJECTED_AT IS NOT NULL";
+	public static final String REJECT_OTHER_INSTRUMENT_PRICES = "UPDATE WEALTH_INSTRUMENT_PRICES SET REJECTED_AT = NOW(), REJECTED_REASON = ?, UPDT_DT = NOW() WHERE INSTRUMENT_ID = CAST(? AS UUID) AND SOURCE = ? "
+			+ "AND REJECTED_AT IS NULL AND NOT (AS_OF = ANY(CAST(? AS TIMESTAMPTZ[])))";
+
 	// The same, with the day's FX rate to INR alongside each price (null for an instrument whose own currency needs none).
 	public static final String INSERT_INSTRUMENT_PRICES_FX_HEAD = "INSERT INTO WEALTH_INSTRUMENT_PRICES (INSTRUMENT_ID, AS_OF, SOURCE, PRICE, FX_TO_INR) VALUES ";
 	public static final String INSERT_INSTRUMENT_PRICES_FX_ROW = "(CAST(? AS UUID), ?, ?, ?, ?)";

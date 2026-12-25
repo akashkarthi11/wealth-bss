@@ -122,7 +122,7 @@ class Discover2FinancialsServiceImpleTest {
 		assertEquals("history up to date", service.collect("AAA", new BigDecimal("100")));
 
 		verify(nse, never()).xbrl(anyString());
-		verify(sourceDao, never()).saveShared(anyString(), any());
+		verify(sourceDao, never()).saveShared(anyString(), org.mockito.ArgumentMatchers.argThat(row -> "financial_history".equals(row.getSourceType())));
 	}
 
 	private static final String XBRL = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><xbrli:xbrl xmlns:xbrli=\"http://www.xbrl.org/2003/instance\" xmlns:in-capmkt=\"http://www.sebi.gov.in/xbrl/in-capmkt\">"
@@ -150,7 +150,7 @@ class Discover2FinancialsServiceImpleTest {
 
 		verify(nse, never()).xbrl("https://nse.test/standalone.xml");
 		ArgumentCaptor<WealthResearchSourceEntity> row = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
-		verify(sourceDao).saveShared(anyString(), row.capture());
+		verify(sourceDao, org.mockito.Mockito.times(2)).saveShared(anyString(), row.capture());
 		JsonNode evidence = Discover2JobServiceImple.parseObject(row.getValue().getEvidence());
 		assertEquals("Consolidated", evidence.path("basis").asText());
 		assertEquals(120.0, evidence.path("periods").get(0).path("revenue_cr").asDouble(), 0.001);
@@ -182,5 +182,75 @@ class Discover2FinancialsServiceImpleTest {
 		assertEquals("no filings", new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("ETF", null));
 		ArgumentCaptor<WealthResearchSourceEntity> row = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
 		verify(sourceDao, never()).saveShared(anyString(), row.capture());
+	}
+
+	private static com.wealth.bss.config.ShareChanges.ShareChange change(LocalDate exDate, String subject) {
+		return com.wealth.bss.config.ShareChanges.parse(exDate, subject);
+	}
+
+	// Bosch on 2026-12-25: the four filed quarters give 898.21 a share, all filed before one share became 20.
+	@Test
+	void earningsFiledBeforeASplitAndBonusAreBroughtToTodaysShareSoThePriceToEarningsIsRight() {
+		LocalDate ex = LocalDate.of(2026, 12, 23);
+		var changes = List.of(change(ex, "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"), change(ex, "Bonus 3:1"));
+		String[][] filed = { { "2026-09-30", "284.97", "840.5", "2026-11-06T09:25:24Z" }, { "2026-06-30", "239.41", "706.1", "2026-08-05T09:00:00Z" }, { "2026-03-31", "193.25", "570", "2026-05-20T09:00:00Z" },
+				{ "2025-12-31", "180.58", "532.6", "2026-02-17T09:00:00Z" } };
+		List<Period> periods = new ArrayList<>();
+		for (String[] q : filed) {
+			Period period = new Period(LocalDate.parse(q[0]), 3, cr(7000), CR.multiply(new BigDecimal(q[2])), null, new BigDecimal(q[1]), null, periods.isEmpty() ? CR.multiply(new BigDecimal("7667.1")) : null, null);
+			periods.add(Discover2FinancialsServiceImple.perShareToday(period, q[3], changes, LocalDate.of(2026, 12, 25)));
+		}
+		JsonNode m = Discover2FinancialsServiceImple.evidence(periods, new BigDecimal("2900"), "2026-09-30").path("metrics");
+		assertEquals(64.57, m.path("pe_ratio").asDouble(), 0.01, "not 3.2");
+		assertEquals(22.3, m.path("price_to_book").asDouble(), 0.05, "not 1.12");
+		assertEquals(58.99, m.path("shares_crore").asDouble(), 0.02, "not 2.95");
+	}
+
+	@Test
+	void aResultFiledAfterTheSplitIsLeftAloneAndADemergerTakesTheOldFigureOut() {
+		Period period = new Period(LocalDate.of(2026, 9, 30), 3, cr(100), cr(10), null, new BigDecimal("8"), null, null, null);
+		LocalDate day = LocalDate.of(2026, 12, 25);
+		assertEquals(new BigDecimal("8"), Discover2FinancialsServiceImple.perShareToday(period, "2026-11-06T09:00:00Z", List.of(change(LocalDate.of(2026, 10, 20), "Bonus 1:1")), day).eps());
+		assertEquals(new BigDecimal("8"), Discover2FinancialsServiceImple.perShareToday(period, "2026-11-06T09:00:00Z", List.of(change(LocalDate.of(2027, 1, 20), "Bonus 1:1")), day).eps(), "a coming one is not in force");
+		org.junit.jupiter.api.Assertions.assertNull(Discover2FinancialsServiceImple.perShareToday(period, "2026-11-06T09:00:00Z", List.of(change(LocalDate.of(2026, 12, 1), "Demerger")), day).eps());
+	}
+
+	@Test
+	void aSplitSinceTheHistoryWasStoredMakesItWorkedOutAgainOnce() {
+		NseFilingClient nse = mock(NseFilingClient.class);
+		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
+		when(nse.filingsByPeriod("AAA")).thenReturn(List.of(List.of(filing("https://nse.test/sept.xml", "Consolidated"))));
+		when(nse.xbrl(anyString())).thenReturn(XBRL);
+		LocalDate ex = LocalDate.now().minusDays(3);
+		when(nse.shareChanges(org.mockito.ArgumentMatchers.eq("AAA"), any())).thenReturn(List.of(change(ex, "Bonus 1:1")));
+		WealthResearchSourceEntity old = new WealthResearchSourceEntity();
+		old.setSourceType("financial_history");
+		old.setEvidence("{\"latest_period_end\": \"2026-09-30\", \"periods\": []}");
+		when(sourceDao.findPackSources("AAA")).thenReturn(List.of(old));
+		Discover2FinancialsServiceImple service = new Discover2FinancialsServiceImple(nse, sourceDao, 0);
+
+		assertEquals("history stored, 1 filings", service.collect("AAA", null));
+
+		ArgumentCaptor<WealthResearchSourceEntity> rows = ArgumentCaptor.forClass(WealthResearchSourceEntity.class);
+		verify(sourceDao, org.mockito.Mockito.times(2)).saveShared(anyString(), rows.capture());
+		WealthResearchSourceEntity list = rows.getAllValues().get(0);
+		WealthResearchSourceEntity history = rows.getAllValues().get(1);
+		assertEquals("corporate_action", list.getSourceType());
+		assertEquals(ex + "x2", Discover2JobServiceImple.parseObject(history.getEvidence()).path("share_changes").asText());
+
+		list.setRetrievedAt(java.sql.Timestamp.from(java.time.Instant.now()));
+		when(sourceDao.findPackSources("AAA")).thenReturn(List.of(list, history));
+		assertEquals("history up to date", service.collect("AAA", null));
+		verify(nse, org.mockito.Mockito.times(1)).shareChanges(anyString(), any());
+	}
+
+	@Test
+	void whenNseDoesNotGiveTheListNothingIsStored() {
+		NseFilingClient nse = mock(NseFilingClient.class);
+		IfWealthResearchSourceDao sourceDao = mock(IfWealthResearchSourceDao.class);
+		when(nse.filingsByPeriod("AAA")).thenReturn(List.of(List.of(filing("https://nse.test/sept.xml", "Consolidated"))));
+		when(nse.shareChanges(anyString(), any())).thenThrow(new NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+		org.junit.jupiter.api.Assertions.assertThrows(NseFilingClient.Unavailable.class, () -> new Discover2FinancialsServiceImple(nse, sourceDao, 0).collect("AAA", null));
+		verify(sourceDao, never()).saveShared(anyString(), any());
 	}
 }

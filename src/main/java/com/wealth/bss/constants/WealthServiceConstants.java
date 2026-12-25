@@ -793,6 +793,8 @@ public final class WealthServiceConstants {
 	public static final int BOARD_MEETING_BACK_DAYS = 30;
 	public static final int BOARD_MEETING_AHEAD_DAYS = 120;
 	public static final int TECHNICAL_YEAR_CLOSES = 252;
+	// two neighbouring closes this many times apart are prices of two different shares (a split, bonus or demerger), not a day's move
+	public static final double TECHNICAL_BREAK_TIMES = 1.8;
 	public static final int BOLLINGER_PERIOD = 20;
 	public static final double BOLLINGER_WIDTH = 2.0;
 	public static final String BROKER_HISTORY = "/history";
@@ -804,6 +806,12 @@ public final class WealthServiceConstants {
 	public static final int BROKER_HISTORY_MAX_STOCKS = 100;
 	// A stock with fewer closes than this is fetched in full again; one with at least this many only gets the days after its newest close.
 	public static final int BROKER_HISTORY_MIN_DAYS = 200;
+	// A top-up reads this many stored days again: when a close differs by more than this part, the source re-priced its history (a split or bonus) and all of it is read again.
+	public static final int BROKER_HISTORY_OVERLAP_DAYS = 7;
+	public static final double BROKER_HISTORY_REPRICED = 0.03;
+	// a step this large inside the stored closes is looked into once: the history is read again in full
+	public static final double BROKER_HISTORY_STEP_TIMES = 1.3;
+	public static final String PRICE_REPRICED_REASON = "Not in the history the source gives after a split, bonus or demerger";
 	public static final long BROKER_HISTORY_PAUSE_MILLIS = 3_000L;
 	public static final long[] BROKER_HISTORY_RETRY_PAUSES_MILLIS = { 10_000L, 20_000L, 40_000L, 60_000L };
 	public static final int MARKET_CLOSE_STAMP_HOUR = 15;

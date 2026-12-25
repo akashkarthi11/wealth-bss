@@ -56,6 +56,10 @@ public interface IfWealthInvestmentDao {
 	// Returns how many were newly stored.
 	int saveInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices);
 
+	// The full history of one instrument under one source again, after the source re-priced it (a split or bonus): a stored day gets the new price, a stored day that is not in the new history is set
+	// aside as rejected. Returns how many rows were written.
+	int replaceInstrumentPrices(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices);
+
 	// The same, with the USD (or other foreign currency) to INR rate of the same day stored alongside each price (asOf, prices and fxToInr are the same length), for an
 	// instrument whose own currency is not INR, so net worth can convert it. fxToInr is null for a currency that needs none.
 	int saveInstrumentPricesWithFx(String actor, String instrumentId, String source, List<Timestamp> asOf, List<BigDecimal> prices, List<BigDecimal> fxToInr);

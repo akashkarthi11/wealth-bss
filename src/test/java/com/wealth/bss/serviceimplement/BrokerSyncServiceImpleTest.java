@@ -1563,4 +1563,79 @@ class BrokerSyncServiceImpleTest {
 		service.syncDue(SERVICE_KEY);
 		verify(nexusCache).remove(WealthServiceConstants.BROKER_USER_FAILS + OWNER + ":wait");
 	}
+
+	private static List<com.wealth.bss.common.model.entity.WealthDailyCloseEntity> closesUpTo(String lastDay, String... prices) {
+		List<com.wealth.bss.common.model.entity.WealthDailyCloseEntity> rows = new java.util.ArrayList<>();
+		java.time.LocalDate last = java.time.LocalDate.parse(lastDay);
+		for (int i = 0; i < prices.length; i++) {
+			com.wealth.bss.common.model.entity.WealthDailyCloseEntity row = new com.wealth.bss.common.model.entity.WealthDailyCloseEntity();
+			row.setAsOf(java.sql.Timestamp.from(last.minusDays(prices.length - 1L - i).atTime(15, 30).atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant()));
+			row.setPrice(new BigDecimal(prices[i]));
+			rows.add(row);
+		}
+		return rows;
+	}
+
+	// Bosch, December 2026: Angel One divides its whole history by 20 on the ex-date; only the new days were added to the old prices.
+	@Test
+	void whenTheSourceRepricedItsHistoryAfterASplitAllOfItIsReadAgainAndReplaced() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-27"));
+		when(investments.findDailyCloses("inst-hal", "angel-one-eod")).thenReturn(closesUpTo("2026-11-27", "56000", "56500", "56900"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-26", "2825"), candle("2026-11-27", "2845"), candle("2026-11-30", "2900"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+		when(investments.replaceInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(3);
+
+		assertEquals(1, history.priceHistoryStart().getFetched());
+
+		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		verify(investments).replaceInstrumentPrices(any(), eq("inst-hal"), eq("angel-one-eod"), anyList(), prices.capture());
+		assertEquals(List.of(new BigDecimal("2825"), new BigDecimal("2845"), new BigDecimal("2900")), prices.getValue());
+		verify(angel).dailyCloses(any(), any(), any(), any(), any(), eq(java.time.LocalDate.of(2026, 11, 30).minusDays(1825)), eq(java.time.LocalDate.of(2026, 11, 30)));
+	}
+
+	@Test
+	void anOrdinaryTopUpOnlyAddsTheNewDays() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-27"));
+		when(investments.findDailyCloses("inst-hal", "angel-one-eod")).thenReturn(closesUpTo("2026-11-27", "100", "101", "102"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-27", "102"), candle("2026-11-30", "103"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		history.priceHistoryStart();
+
+		ArgumentCaptor<List<BigDecimal>> prices = ArgumentCaptor.forClass(List.class);
+		verify(investments).saveInstrumentPrices(any(), any(), any(), anyList(), prices.capture());
+		assertEquals(List.of(new BigDecimal("103")), prices.getValue());
+		verify(investments, never()).replaceInstrumentPrices(any(), any(), any(), anyList(), anyList());
+	}
+
+	@Test
+	void aHistoryAlreadyMixedIsHealedEvenWhenItIsUpToDateAndOnlyLookedIntoOnce() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-30"));
+		when(investments.findDailyCloses("inst-hal", "angel-one-eod")).thenReturn(closesUpTo("2026-11-30", "56900", "2845", "2900"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-28", "2845"), candle("2026-11-29", "2845"), candle("2026-11-30", "2900"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		history.priceHistoryStart();
+		history.priceHistoryStart();
+
+		verify(investments, org.mockito.Mockito.times(1)).replaceInstrumentPrices(any(), any(), any(), anyList(), anyList());
+	}
+
+	@Test
+	void aRepricedHistoryThatCannotBeReadInFullWritesNothingSoOldAndNewPricesAreNeverMixed() {
+		BrokerSyncServiceImple history = readyForHistory("2026-11-30T16:00:00");
+		oneStockHeld("inst-hal");
+		when(investments.findPriceHistoryByInstrument("inst-hal", "angel-one-eod")).thenReturn(stored(285, "2026-11-27"));
+		when(investments.findDailyCloses("inst-hal", "angel-one-eod")).thenReturn(closesUpTo("2026-11-27", "56000", "56100", "56200", "56300", "56400", "56900"));
+		org.mockito.Mockito.doReturn(List.of(candle("2026-11-27", "2845"), candle("2026-11-30", "2900"))).when(angel).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		assertEquals(1, history.priceHistoryStart().getFailed());
+
+		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
+		verify(investments, never()).replaceInstrumentPrices(any(), any(), any(), anyList(), anyList());
+	}
 }

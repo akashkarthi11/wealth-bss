@@ -710,4 +710,19 @@ class StockEvidenceServiceImpleTest {
 		long waitedMillis = (System.nanoTime() - started) / 1_000_000L;
 		assertTrue(waitedMillis >= 200, "three pauses of four times 20 ms lie between the four calls, waited " + waitedMillis + " ms");
 	}
+
+	@Test
+	void closesOfBeforeAndAfterASplitInOneSeriesGiveNoTechnicalFigures() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("BOSCHLTD")));
+		when(nse.latestFiling("BOSCHLTD")).thenReturn(Optional.empty());
+		List<WealthDailyCloseEntity> mixed = new java.util.ArrayList<>(closes(120, 56000, 5, Instant.now().minus(1, java.time.temporal.ChronoUnit.DAYS)));
+		for (WealthDailyCloseEntity close : mixed.subList(110, 120)) {
+			close.setPrice(close.getPrice().divide(BigDecimal.valueOf(20)));
+		}
+		when(investments.findDailyCloses("id-BOSCHLTD", "angel-one-eod")).thenReturn(mixed);
+
+		service.collect();
+
+		verify(sources, never()).saveShared(any(), org.mockito.ArgumentMatchers.argThat(row -> row != null && "technical_indicator".equals(row.getSourceType())));
+	}
 }
