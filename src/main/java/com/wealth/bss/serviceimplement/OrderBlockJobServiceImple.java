@@ -71,6 +71,8 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	static final int FIRST_MINUTE = 9 * 60 + 30;
 	static final int LAST_MINUTE = 16 * 60 + 15;
 	static final int SLOT_MINUTES = 15;
+	// From here on the day's own candle is final at the sources: the first round after it reads the daily candles once more.
+	static final int CLOSE_READ_MINUTE = 15 * 60 + 45;
 	private static final int SLOT_LOCK_MINUTES = 14;
 	private static final int FIRST_LOCK_HOURS = 20;
 	private static final int DAILY_DAYS = 200;
@@ -154,7 +156,24 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	record IndexKept(LocalDate day, List<BigDecimal> closes) {
 	}
 
-	record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
+	// afterClose is true when the candles were read once the session was over, so the day's own candle is final.
+	record DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly, boolean afterClose) {
+		DailyKept(LocalDate day, List<Bar> bars, OrderBlockResultDto weekly) {
+			this(day, bars, weekly, false);
+		}
+
+		// The newest day whose candle is final; null when there is none.
+		String closedDay() {
+			String today = day.toString();
+			for (int i = bars.size() - 1; i >= 0; i--) {
+				String time = bars.get(i).time();
+				int order = time.length() < 10 ? 1 : time.substring(0, 10).compareTo(today);
+				if (order < 0 || (order == 0 && afterClose)) {
+					return time.substring(0, 10);
+				}
+			}
+			return null;
+		}
 	}
 
 	@Autowired
@@ -306,7 +325,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 				DailyKept kept = dailyCandles(stock.getSymbol(), now, angel);
 				List<Bar> quarters = quarterCandles(stock.getSymbol(), now, angel, fresh.contains(stock.getSymbol()));
 				WealthOrderBlockScanEntity scan = summarise(stock.getSymbol(), stock.getName(), stock.getIndustry(), OrderBlockServiceImple.analyse(stock.getSymbol(), DAILY, kept.bars()),
-						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters), kept.weekly());
+						OrderBlockServiceImple.analyse(stock.getSymbol(), INTRADAY, quarters), kept.weekly(), kept.closedDay());
 				inARow = 0;
 				if (scan == null) {
 					skipped++;
@@ -678,10 +697,11 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 	// The share's daily candles for today's rounds: the last DAILY_DAYS days as they are, the whole stored run built into weekly candles for the long-term blocks. Kept in memory for the day once a source
-	// topped them up. IllegalStateException when there are none at all, so the share counts as failed.
+	// topped them up, and read once more after the close. IllegalStateException when there are none at all, so the share counts as failed.
 	DailyKept dailyCandles(String symbol, ZonedDateTime now, Angel angel) {
+		boolean afterClose = now.getHour() * 60 + now.getMinute() >= CLOSE_READ_MINUTE;
 		DailyKept kept = daily.get(symbol);
-		if (kept != null && kept.day().equals(now.toLocalDate())) {
+		if (kept != null && kept.day().equals(now.toLocalDate()) && (kept.afterClose() || !afterClose)) {
 			return kept;
 		}
 		Daily all = storedDaily(symbol, now, angel);
@@ -690,7 +710,7 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		}
 		String since = now.minusDays(DAILY_DAYS).toLocalDate().toString();
 		List<Bar> recent = all.bars().stream().filter(bar -> bar.time().length() >= 10 && bar.time().substring(0, 10).compareTo(since) >= 0).toList();
-		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all.bars(), false)));
+		DailyKept fresh = new DailyKept(now.toLocalDate(), recent, OrderBlockServiceImple.analyse(symbol, OrderBlockServiceImple.WEEKLY, OrderBlockServiceImple.aggregate(all.bars(), false)), afterClose && all.fresh());
 		if (all.fresh()) {
 			daily.put(symbol, fresh);
 		}
@@ -862,6 +882,11 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 	}
 
 	static WealthOrderBlockScanEntity summarise(String symbol, String name, String industry, OrderBlockResultDto day, OrderBlockResultDto quarter, OrderBlockResultDto weekly) {
+		return summarise(symbol, name, industry, day, quarter, weekly, null);
+	}
+
+	// closedDay is the newest day whose daily candle is final. The price is the last 15-minute one while a session runs; once its day is over it is the daily close, the same figure the chart shows.
+	static WealthOrderBlockScanEntity summarise(String symbol, String name, String industry, OrderBlockResultDto day, OrderBlockResultDto quarter, OrderBlockResultDto weekly, String closedDay) {
 		List<OrderBlockBarDto> dayBars = day.getBars();
 		List<OrderBlockBarDto> quarterBars = quarter.getBars();
 		if (dayBars.isEmpty() && quarterBars.isEmpty()) {
@@ -871,6 +896,15 @@ public class OrderBlockJobServiceImple implements IfOrderBlockJobService {
 		double price = useQuarter ? quarter.getLastPrice() : day.getLastPrice();
 		String priceDay = (useQuarter ? quarterBars.get(quarterBars.size() - 1) : dayBars.get(dayBars.size() - 1)).getTime();
 		priceDay = priceDay.length() >= 10 ? priceDay.substring(0, 10) : priceDay;
+		if (closedDay != null && useQuarter && closedDay.compareTo(priceDay) >= 0) {
+			for (int i = dayBars.size() - 1; i >= 0; i--) {
+				if (dayBars.get(i).getTime().startsWith(closedDay)) {
+					price = dayBars.get(i).getClose();
+					priceDay = closedDay;
+					break;
+				}
+			}
+		}
 		Double previous = null;
 		for (int i = dayBars.size() - 1; i >= 0; i--) {
 			String barDay = dayBars.get(i).getTime();

@@ -86,6 +86,28 @@ class OrderBlockJobServiceImpleTest {
 	}
 
 	@Test
+	void onceTheDayIsOverThePriceIsTheDailyCloseTheChartShows() {
+		OrderBlockResultDto day = result("ONE_DAY", "bullish", 105, days(), zone("bullish", "fresh", 99, 101));
+		OrderBlockResultDto quarter = result("FIFTEEN_MINUTE", "bullish", 102, quarter());
+		WealthOrderBlockScanEntity over = OrderBlockJobServiceImple.summarise("X", "X", "", day, quarter, null, "2026-12-10");
+		assertEquals(new BigDecimal("105.00"), over.getLastPrice());
+		assertEquals(new BigDecimal("5.00"), over.getChangePct());
+		assertEquals(new BigDecimal("3.81"), over.getZoneDistancePct());
+		WealthOrderBlockScanEntity running = OrderBlockJobServiceImple.summarise("X", "X", "", day, quarter, null, "2026-12-09");
+		assertEquals(new BigDecimal("102.00"), running.getLastPrice());
+	}
+
+	@Test
+	void aDayIsOnlyClosedWhenItIsPastOrWasReadAfterTheClose() {
+		List<com.wealth.bss.config.AngelOneClient.Bar> bars = weekdays("2026-12-09", "2026-12-10", 100);
+		java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 10);
+		assertEquals("2026-12-09", new OrderBlockJobServiceImple.DailyKept(today, bars, null).closedDay());
+		assertEquals("2026-12-10", new OrderBlockJobServiceImple.DailyKept(today, bars, null, true).closedDay());
+		assertEquals("2026-12-10", new OrderBlockJobServiceImple.DailyKept(today.plusDays(1), bars, null).closedDay());
+		assertNull(new OrderBlockJobServiceImple.DailyKept(today, List.of(), null, true).closedDay());
+	}
+
+	@Test
 	void oppositeDirectionsAreChoppyAndScoreNothing() {
 		OrderBlockResultDto day = result("ONE_DAY", "bullish", 105, days(), zone("bullish", "fresh", 99, 101), zone("bearish", "fresh", 108, 110));
 		OrderBlockResultDto quarter = result("FIFTEEN_MINUTE", "bearish", 102, quarter());
@@ -692,6 +714,28 @@ class OrderBlockJobServiceImpleTest {
 
 		job.dailyCandles("ITC", now, null);
 		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), any(), any(), any());
+	}
+
+	@Test
+	void afterTheCloseTheDailyCandlesAreReadOnceMoreSoTheDayHasItsFinalClose() {
+		IfWealthOrderBlockDao scans = mock(IfWealthOrderBlockDao.class);
+		when(scans.findCandles(eq("ITC"), eq("ONE_DAY"), any())).thenReturn(weekdays("2026-06-01", "2026-12-09", 100));
+		com.wealth.bss.config.YahooClient yahoo = mock(com.wealth.bss.config.YahooClient.class);
+		when(yahoo.dailyBars(any(), eq("ITC.NS"), any(), any())).thenReturn(weekdays("2026-12-02", "2026-12-10", 101)).thenThrow(new IllegalStateException("slow down")).thenReturn(weekdays("2026-12-02", "2026-12-10", 102));
+		OrderBlockJobServiceImple job = yahooJob(scans, yahoo, mock(IfWealthDiscoveryDao.class), TEN);
+		java.time.ZonedDateTime morning = java.time.ZonedDateTime.now(TEN);
+
+		assertEquals("2026-12-09", job.dailyCandles("ITC", morning, null).closedDay());
+		job.dailyCandles("ITC", morning.withHour(15).withMinute(44), null);
+		verify(yahoo, org.mockito.Mockito.times(1)).dailyBars(any(), any(), any(), any());
+
+		// a refusal leaves the stored days, and the next round asks again
+		assertEquals("2026-12-09", job.dailyCandles("ITC", morning.withHour(15).withMinute(45), null).closedDay());
+		OrderBlockJobServiceImple.DailyKept kept = job.dailyCandles("ITC", morning.withHour(16).withMinute(0), null);
+		assertEquals("2026-12-10", kept.closedDay());
+		assertEquals(0, new BigDecimal("102").compareTo(kept.bars().get(kept.bars().size() - 1).close()));
+		job.dailyCandles("ITC", morning.withHour(16).withMinute(15), null);
+		verify(yahoo, org.mockito.Mockito.times(3)).dailyBars(any(), any(), any(), any());
 	}
 
 	@Test
