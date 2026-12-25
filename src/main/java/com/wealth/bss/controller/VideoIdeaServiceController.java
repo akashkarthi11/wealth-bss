@@ -1,0 +1,53 @@
+package com.wealth.bss.controller;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.wealth.bss.contract.IfVideoIdeaServiceContract;
+import com.wealth.bss.serviceinterface.IfVideoIdeaService;
+import com.wealth.common.generic.ApiResponse;
+import com.wealth.common.generic.ApiResponseTemplate;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
+import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
+import com.wealth.common.model.dto.videoideas.VideoIdeasDto;
+
+@RestController
+public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(VideoIdeaServiceController.class);
+
+	private final IfVideoIdeaService videoIdeaService;
+	private final ApiResponseTemplate responseTemplate;
+
+	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, ApiResponseTemplate responseTemplate) {
+		this.videoIdeaService = videoIdeaService;
+		this.responseTemplate = responseTemplate;
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> view() throws KarthiException {
+		LOGGER.info("Entering Video ideas view");
+		return responseTemplate.apires(videoIdeaService.view(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> gather() throws KarthiException {
+		LOGGER.info("Entering Video ideas gather");
+		return responseTemplate.apires(videoIdeaService.gather(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> decide(VideoIdeaDecisionDto request) throws KarthiException {
+		LOGGER.info("Entering Video ideas decide");
+		return responseTemplate.apires(videoIdeaService.decide(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> add(VideoIdeaDto request) throws KarthiException {
+		LOGGER.info("Entering Video ideas add");
+		return responseTemplate.apires(videoIdeaService.add(request), BaseError.Success);
+	}
+}
