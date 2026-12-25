@@ -34,10 +34,12 @@ public final class SmsAlertParser {
 			Pattern.CASE_INSENSITIVE);
 	private static final Pattern DUE_TOTAL = Pattern.compile("\\b(?:total|bill|statement)\\b.{0,30}?(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DUE_CARD_WORD = Pattern.compile("\\bcard\\b", Pattern.CASE_INSENSITIVE);
+	// The words of a real card bill; an autopay or a mandate on the card is not one, so it never sets the billed amount.
+	private static final Pattern CARD_BILL_WORDS = Pattern.compile("\\btotal\\s+(?:(?:amount|amt\\.?|payment|outstanding)\\s+)?(?:is\\s+)?due\\b|\\b(?:bill|statement)\\b.{0,30}\\b(?:generated|ready)\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern DUE_EMI_WORD = Pattern.compile("\\bemi\\b|\\bloan\\b|\\binstal?lment\\b", Pattern.CASE_INSENSITIVE);
 	private static final Pattern OTP = Pattern.compile("\\botp\\b|one[- ]time|verification", Pattern.CASE_INSENSITIVE);
 
-	// Reads a due notice: null when the text is not one, has no amount, or names no day between the arrival day and sixty days on.
+	// Reads a due notice: null when the text is not one, is an autopay on a card, has no amount, or names no day between the arrival day and sixty days on.
 	public static Due parseDue(String bank, String text, LocalDate received) {
 		if (bank == null || text == null || received == null) {
 			return null;
@@ -47,8 +49,14 @@ public final class SmsAlertParser {
 			return null;
 		}
 		Matcher total = DUE_TOTAL.matcher(body);
+		boolean hasTotal = total.find();
+		boolean onCard = DUE_CARD_WORD.matcher(body).find();
+		boolean cardBill = onCard && hasTotal && CARD_BILL_WORDS.matcher(body).find();
+		if (onCard && !cardBill && !DUE_EMI_WORD.matcher(body).find()) {
+			return null;
+		}
 		Matcher any = AMOUNT.matcher(body);
-		BigDecimal amount = total.find() ? money(total.group(1)) : any.find() ? money(any.group(1)) : null;
+		BigDecimal amount = hasTotal ? money(total.group(1)) : any.find() ? money(any.group(1)) : null;
 		if (amount == null || amount.signum() <= 0) {
 			return null;
 		}
@@ -58,7 +66,7 @@ public final class SmsAlertParser {
 		}
 		Matcher digits = DIGITS.matcher(body);
 		String last = digits.find() ? digits.group(1) : "";
-		String kind = DUE_EMI_WORD.matcher(body).find() ? DUE_EMI : DUE_CARD_WORD.matcher(body).find() ? DUE_CARD : DUE_AUTOPAY;
+		String kind = cardBill ? DUE_CARD : DUE_EMI_WORD.matcher(body).find() ? DUE_EMI : DUE_AUTOPAY;
 		String what;
 		if (DUE_EMI.equals(kind)) {
 			what = "EMI";

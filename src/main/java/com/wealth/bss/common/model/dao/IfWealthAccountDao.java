@@ -35,6 +35,6 @@ public interface IfWealthAccountDao {
 	// Only the limit, the billed and the unbilled amount of the entity are written (a null clears one; the set time is now). Returns null when the account is not the owner's.
 	WealthAccountEntity updateCard(WealthAccountEntity entity);
 
-	// What each day did to a credit card from a day (YYYY-MM-DD) on: the spent and the paid amount, oldest first.
-	List<com.wealth.bss.common.model.entity.WealthCardDayEntity> findCardDays(String userId, String accountId, String fromDay);
+	// What each day did to a credit card since a moment: the spent and the paid amount, oldest first.
+	List<com.wealth.bss.common.model.entity.WealthCardDayEntity> findCardDays(String userId, String accountId, java.sql.Timestamp since);
 }

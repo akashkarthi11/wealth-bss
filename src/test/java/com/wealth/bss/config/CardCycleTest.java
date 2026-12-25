@@ -65,10 +65,11 @@ class CardCycleTest {
 		Amounts same = CardCycle.roll(n("52146"), n("20000"), SET, LocalDate.of(2026, 12, 15), 20, Map.of());
 		assertFalse(same.rolled());
 		assertEquals(n("52146.00"), same.billed());
-		// the day the amounts were set is already inside them, and so is a later day that has not come
+		// a spend after the set time on the set day counts, and the set day never moves the bill
 		Amounts today = CardCycle.roll(n("100"), n("50"), SET, SET, 1, Map.of(SET, spent("30")));
-		assertFalse(today.rolled());
-		assertEquals(n("100"), today.billed());
+		assertEquals(n("100.00"), today.billed());
+		assertEquals(n("80.00"), today.unbilled());
+		assertFalse(CardCycle.roll(n("100"), n("50"), SET, SET, 1, Map.of()).rolled());
 		Amounts future = CardCycle.roll(n("100"), n("50"), SET, LocalDate.of(2026, 11, 1), 1, Map.of());
 		assertFalse(future.rolled());
 	}
@@ -84,6 +85,29 @@ class CardCycleTest {
 		Amounts none = CardCycle.roll(n("0"), n("300"), set, LocalDate.of(2027, 2, 28), null, Map.of());
 		assertEquals(n("300.00"), none.unbilled());
 		assertFalse(none.rolled());
+	}
+
+	@Test
+	void theSliceCardOfDecember2026MovesItsBillAndTakesThePayment() {
+		Map<LocalDate, Day> days = Map.of(LocalDate.of(2026, 12, 18), spent("1113.00"), LocalDate.of(2026, 12, 19), new Day(n("2631.89"), n("75.00")), LocalDate.of(2026, 12, 20), spent("1776.39"),
+				LocalDate.of(2026, 12, 21), spent("245.00"), LocalDate.of(2026, 12, 22), spent("1197.00"), LocalDate.of(2026, 12, 23), new Day(n("485.00"), n("4812.09")), LocalDate.of(2026, 12, 24),
+				spent("859.00"), LocalDate.of(2026, 12, 25), spent("579.80"));
+		Amounts card = CardCycle.roll(n("0"), n("90795.58"), LocalDate.of(2026, 12, 17), LocalDate.of(2026, 12, 25), 20, days);
+		assertEquals(n("91429.77"), card.billed());
+		assertEquals(n("3365.80"), card.unbilled());
+	}
+
+	@Test
+	void theBanksBillSplitsWhatIsOwedAndTheLastBillDayIsBeforeToday() {
+		Amounts split = CardCycle.split(n("0"), n("1000"), n("900"));
+		assertEquals(n("900"), split.billed());
+		assertEquals(n("100"), split.unbilled());
+		assertEquals(BigDecimal.ZERO, CardCycle.split(n("0"), n("500"), n("900")).unbilled());
+		assertEquals(null, CardCycle.split(null, null, n("900")).unbilled());
+		assertEquals(LocalDate.of(2026, 12, 20), CardCycle.lastBillDay(LocalDate.of(2026, 12, 25), 20));
+		assertEquals(LocalDate.of(2026, 11, 20), CardCycle.lastBillDay(LocalDate.of(2026, 12, 20), 20));
+		assertEquals(LocalDate.of(2027, 2, 28), CardCycle.lastBillDay(LocalDate.of(2027, 3, 5), 31));
+		assertEquals(null, CardCycle.lastBillDay(LocalDate.of(2027, 3, 5), null));
 	}
 
 	@Test

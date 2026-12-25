@@ -22,17 +22,38 @@ public final class CardCycle {
 	public record Amounts(BigDecimal billed, BigDecimal unbilled, boolean rolled) {
 	}
 
+	// The latest bill day before today, or null when no bill day is set.
+	public static LocalDate lastBillDay(LocalDate today, Integer billDay) {
+		if (billDay == null) {
+			return null;
+		}
+		LocalDate d = today.minusDays(1);
+		while (!isBillDay(d, billDay)) {
+			d = d.minusDays(1);
+		}
+		return d;
+	}
+
+	// The bank's bill splits what is owed: the bill is the billed amount, the rest stays unbilled (nothing below zero).
+	public static Amounts split(BigDecimal billed, BigDecimal unbilled, BigDecimal bill) {
+		if (billed == null && unbilled == null) {
+			return new Amounts(bill, null, true);
+		}
+		BigDecimal owed = (billed == null ? BigDecimal.ZERO : billed).add(unbilled == null ? BigDecimal.ZERO : unbilled);
+		return new Amounts(bill, owed.subtract(bill).max(BigDecimal.ZERO), true);
+	}
+
 	// The bill day of a month: the chosen day, or the last day of a shorter month.
 	public static boolean isBillDay(LocalDate day, Integer billDay) {
 		return billDay != null && day.getDayOfMonth() == Math.min(billDay, day.lengthOfMonth());
 	}
 
-	// setDay is the day the amounts were set (what happened that day is inside them); the roll runs for the days after it through today.
+	// The roll runs from the set day through today. The set day's entry holds only what came after the amounts were set, and the set day itself never moves the bill.
 	public static Amounts roll(BigDecimal billed, BigDecimal unbilled, LocalDate setDay, LocalDate today, Integer billDay, Map<LocalDate, Day> days) {
 		BigDecimal b = billed == null ? BigDecimal.ZERO : billed;
 		BigDecimal u = unbilled == null ? BigDecimal.ZERO : unbilled;
 		boolean rolled = false;
-		LocalDate from = setDay.plusDays(1);
+		LocalDate from = setDay;
 		if (today.isBefore(from) || from.plusDays(MAX_DAYS).isBefore(today)) {
 			return new Amounts(billed, unbilled, false);
 		}
@@ -50,7 +71,7 @@ public final class CardCycle {
 					rolled = true;
 				}
 			}
-			if (isBillDay(d, billDay) && u.signum() != 0) {
+			if (d.isAfter(setDay) && isBillDay(d, billDay) && u.signum() != 0) {
 				b = b.add(u);
 				u = BigDecimal.ZERO;
 				rolled = true;

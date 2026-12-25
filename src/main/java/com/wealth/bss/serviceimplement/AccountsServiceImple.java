@@ -671,11 +671,11 @@ public class AccountsServiceImple implements IfAccountsService {
 			return null;
 		}
 		LocalDate setDay = entity.getCardAmountsAsOf().toInstant().atZone(ZoneId.of(WealthServiceConstants.BROKER_ZONE)).toLocalDate();
-		if (!today.isAfter(setDay)) {
+		if (today.isBefore(setDay)) {
 			return null;
 		}
 		java.util.Map<LocalDate, CardCycle.Day> days = new java.util.HashMap<>();
-		for (WealthCardDayEntity day : wealthAccountDao.findCardDays(entity.getUserId(), entity.getId(), setDay.plusDays(1).toString())) {
+		for (WealthCardDayEntity day : wealthAccountDao.findCardDays(entity.getUserId(), entity.getId(), entity.getCardAmountsAsOf())) {
 			days.put(LocalDate.parse(day.getDay()), new CardCycle.Day(day.getSpent(), day.getPaid()));
 		}
 		CardCycle.Amounts rolled = CardCycle.roll(entity.getBilledAmount(), entity.getUnbilledAmount(), setDay, today, entity.getBillDay(), days);

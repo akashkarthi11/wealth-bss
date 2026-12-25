@@ -882,7 +882,7 @@ class AccountsServiceImpleTest {
 		spend.setPaid(BigDecimal.ZERO);
 		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("credit_card", "LIABILITY")));
 		when(accounts.findByUser(any())).thenReturn(List.of(card));
-		when(accounts.findCardDays(org.mockito.ArgumentMatchers.eq(USER_ID), org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.anyString())).thenReturn(List.of(spend));
+		when(accounts.findCardDays(org.mockito.ArgumentMatchers.eq(USER_ID), org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.eq(card.getCardAmountsAsOf()))).thenReturn(List.of(spend));
 		when(balances.findLatestByUser(any())).thenReturn(List.of());
 
 		AccountsOverviewDto overview = service.overview();

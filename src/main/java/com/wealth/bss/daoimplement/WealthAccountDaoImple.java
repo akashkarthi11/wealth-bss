@@ -137,7 +137,7 @@ public class WealthAccountDaoImple extends WealthBaseDaoImple implements IfWealt
 	}
 
 	@Override
-	public List<com.wealth.bss.common.model.entity.WealthCardDayEntity> findCardDays(String userId, String accountId, String fromDay) {
-		return jdbcTemplate.query(com.wealth.bss.query.CardQueryConstants.FIND_CARD_DAYS, new BeanPropertyRowMapper<>(com.wealth.bss.common.model.entity.WealthCardDayEntity.class), userId, accountId, fromDay);
+	public List<com.wealth.bss.common.model.entity.WealthCardDayEntity> findCardDays(String userId, String accountId, java.sql.Timestamp since) {
+		return jdbcTemplate.query(com.wealth.bss.query.CardQueryConstants.FIND_CARD_DAYS, new BeanPropertyRowMapper<>(com.wealth.bss.common.model.entity.WealthCardDayEntity.class), since, userId, accountId);
 	}
 }

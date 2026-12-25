@@ -54,6 +54,9 @@ class SmsAlertParserTest {
 		assertEquals(new BigDecimal("12345.67"), card.amount());
 		assertEquals("9229", card.lastDigits());
 		assertEquals("2026-12-15", card.dueDate());
+		assertNull(SmsAlertParser.parseDue("slice", "Rs 399.00 will be debited from your slice credit card XX6136 on 02-12-2026 towards Google via UPI AutoPay.", DAY), "an autopay on a card is not its bill");
+		assertNull(SmsAlertParser.parseDue("slice", "UPI AutoPay mandate of Rs 15,000 is set on your slice credit card, starting 02-12-2026.", DAY), "a mandate on a card is not its bill");
+		assertNull(SmsAlertParser.parseDue("slice", "Minimum amount due Rs 1,000 on your slice credit card by 05/12/2026.", DAY), "the minimum is not the bill");
 		SmsAlertParser.Due emi = SmsAlertParser.parseDue("HDFC", "EMI of Rs 4,500.00 for your HDFC Bank loan A/c XX5544 is due on 05-Dec-2026. Keep sufficient balance.", DAY);
 		assertNotNull(emi);
 		assertEquals(SmsAlertParser.DUE_EMI, emi.kind());

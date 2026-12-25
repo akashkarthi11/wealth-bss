@@ -34,6 +34,7 @@ import com.wealth.bss.common.model.entity.WealthSmsOutboxEntity;
 import com.wealth.bss.common.model.entity.WealthSubscriptionEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BankAlertParser;
+import com.wealth.bss.config.CardCycle;
 import com.wealth.bss.config.SmsAlertParser;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
@@ -596,13 +597,7 @@ public class SmsServiceImple implements IfSmsService {
 					LOGGER.info("due notice skipped | sender=" + message.getSender() + " | no single card of that bank");
 					return false;
 				}
-				WealthAccountEntity change = new WealthAccountEntity();
-				change.setUserId(userId);
-				change.setId(card.getId());
-				change.setCreditLimit(card.getCreditLimit());
-				change.setBilledAmount(due.amount().setScale(2, RoundingMode.HALF_UP));
-				change.setUnbilledAmount(card.getUnbilledAmount());
-				return accountDao.updateCard(change) != null;
+				return noteCardBill(card, due.amount().setScale(2, RoundingMode.HALF_UP), message.getAt(), today, userId);
 			}
 			String name = cut(due.what() + " (" + bankName + ")", WealthServiceConstants.BILL_NAME_MAX_LENGTH);
 			String key = WealthServiceConstants.SMS_BILL_KEY_PREFIX + name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
@@ -632,6 +627,38 @@ public class SmsServiceImple implements IfSmsService {
 			LOGGER.warn("A due notice was not noted (" + e.getClass().getSimpleName() + ")");
 			return false;
 		}
+	}
+
+	// A card's bill from the bank: the figures are brought up to today first, then split into the bill and the rest. An old message sent again, a bill already noted,
+	// or one that was partly paid since the bill day changes nothing.
+	private boolean noteCardBill(WealthAccountEntity card, BigDecimal bill, long at, LocalDate today, String userId) {
+		if (at > 0 && card.getCardAmountsAsOf() != null && at <= card.getCardAmountsAsOf().getTime()) {
+			return false;
+		}
+		card.setUserId(userId);
+		CardCycle.Amounts rolled = AccountsServiceImple.rolledAmounts(accountDao, card, today);
+		BigDecimal billed = rolled != null ? rolled.billed() : card.getBilledAmount();
+		BigDecimal unbilled = rolled != null ? rolled.unbilled() : card.getUnbilledAmount();
+		if (billed != null && billed.compareTo(bill) == 0) {
+			return false;
+		}
+		LocalDate billDay = CardCycle.lastBillDay(today, card.getBillDay());
+		// a message from before the latest bill day is about an older bill
+		if (billDay != null && at > 0 && at < billDay.atStartOfDay(ZONE).toInstant().toEpochMilli()) {
+			return false;
+		}
+		if (billDay != null && accountDao.findCardDays(userId, card.getId(), java.sql.Timestamp.from(billDay.plusDays(1).atStartOfDay(ZONE).toInstant())).stream()
+				.anyMatch(d -> d.getPaid() != null && d.getPaid().signum() > 0)) {
+			return false;
+		}
+		CardCycle.Amounts split = CardCycle.split(billed, unbilled, bill);
+		WealthAccountEntity change = new WealthAccountEntity();
+		change.setUserId(userId);
+		change.setId(card.getId());
+		change.setCreditLimit(card.getCreditLimit());
+		change.setBilledAmount(split.billed());
+		change.setUnbilledAmount(split.unbilled());
+		return accountDao.updateCard(change) != null;
 	}
 
 	// A sender name this user suggested and that now carries a readable bank transaction has proved itself: it is approved for everyone without waiting for the admin.

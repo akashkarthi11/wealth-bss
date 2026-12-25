@@ -385,6 +385,45 @@ class SmsServiceTest {
 		verify(nexus).evict("bill-alerts", USER);
 	}
 
+	private WealthAccountEntity cardWithAmounts(String setAt) {
+		RequestHeaderUtil.setUserId(null);
+		when(dao.findByTokenHash(SmsServiceImple.hashOf(TOKEN))).thenReturn(device());
+		WealthAccountEntity card = card("c1111111-1111-4111-8111-111111111111", "HDFC");
+		card.setMaskedIdentifier("••9229");
+		card.setBilledAmount(new BigDecimal("0"));
+		card.setUnbilledAmount(new BigDecimal("13000"));
+		card.setCardAmountsAsOf(java.sql.Timestamp.from(Instant.parse(setAt)));
+		when(accounts.findByUser(any())).thenReturn(List.of(card));
+		when(accounts.updateCard(any())).thenReturn(card);
+		return card;
+	}
+
+	private static final String CARD_BILL = "Your HDFC Bank Credit Card XX9229 statement is generated. Total amount due Rs 12,345.67, minimum due Rs 1,000 by 15/12/2026.";
+
+	@Test
+	void aCardBillKeepsWhatIsOwedAndLeavesTheRestUnbilled() {
+		cardWithAmounts("2026-11-27T04:30:00Z");
+		service.push(push(TOKEN, message("VM-HDFCBK-S", CARD_BILL, Instant.parse("2026-11-28T04:30:00Z").toEpochMilli())));
+		verify(accounts).updateCard(argThat(a -> new BigDecimal("12345.67").compareTo(a.getBilledAmount()) == 0 && new BigDecimal("654.33").compareTo(a.getUnbilledAmount()) == 0));
+	}
+
+	@Test
+	void anOldBillMessageAnAutopayOnTheCardAndABillAlreadyPartlyPaidChangeNothing() {
+		long at = Instant.parse("2026-11-28T04:30:00Z").toEpochMilli();
+		WealthAccountEntity card = cardWithAmounts("2026-11-28T05:00:00Z");
+		service.push(push(TOKEN, message("VM-HDFCBK-S", CARD_BILL, at)));
+		card.setCardAmountsAsOf(java.sql.Timestamp.from(Instant.parse("2026-11-27T04:30:00Z")));
+		service.push(push(TOKEN, message("VM-HDFCBK-S", "Rs 399.00 will be debited from your HDFC Bank Credit Card XX9229 on 02-12-2026 towards Google via AutoPay.", at)));
+		card.setBillDay(20);
+		com.wealth.bss.common.model.entity.WealthCardDayEntity paid = new com.wealth.bss.common.model.entity.WealthCardDayEntity();
+		paid.setDay("2026-11-27");
+		paid.setSpent(BigDecimal.ZERO);
+		paid.setPaid(new BigDecimal("500"));
+		when(accounts.findCardDays(any(), any(), any())).thenReturn(List.of(paid));
+		service.push(push(TOKEN, message("VM-HDFCBK-S", CARD_BILL, at)));
+		verify(accounts, org.mockito.Mockito.never()).updateCard(any());
+	}
+
 	@Test
 	void aPendingSenderNameIsApprovedOnceItCarriesAReadableTransaction() {
 		RequestHeaderUtil.setUserId(null);
