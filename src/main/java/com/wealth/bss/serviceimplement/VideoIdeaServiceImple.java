@@ -24,6 +24,7 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -127,13 +128,13 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int STORY_DAYS_MAX = 7;
 	private static final int STORY_DAYS_USUAL = 2;
 	// Trend points. News stories: 30 or more 2, 5 or more 1. A top story, a trending search, a money date within 14 days: 1 each.
-	// Views of the week's videos on the topic: 10 lakh or more 4, 2 lakh or more 2, 25,000 or more 1.
+	// Views on the topic (the week's videos together, or the month's most watched one when that is more): 5 lakh or more 4, 1 lakh or more 2, 10,000 or more 1.
 	private static final int STORIES_HOT = 30;
 	private static final int STORIES_WARM = 5;
 	private static final int DEADLINE_NEAR = 14;
-	private static final long VIEWS_HOT = 1_000_000L;
-	private static final long VIEWS_WARM = 200_000L;
-	private static final long VIEWS_SOME = 25_000L;
+	private static final long VIEWS_HOT = 500_000L;
+	private static final long VIEWS_WARM = 100_000L;
+	private static final long VIEWS_SOME = 10_000L;
 	private static final int VIEWS_HOT_POINTS = 4;
 	// Level: high from 4 points with the YouTube figures and from 3 on the news alone (fewer points can be earned); medium from 2.
 	private static final int LEVEL_HIGH = 4;
@@ -377,7 +378,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			for (JsonNode raw : answer.path("ideas")) {
 				VideoIdeaDto idea = clean(raw);
 				if (kept < IDEAS_PER_RUN && idea != null && known.add(idea.getTitle().toLowerCase(Locale.ROOT))) {
-					idea.setTrend(trend(raw.path("signals"), figures(check, keywords(raw))));
+					List<String> keywords = keywords(raw);
+					idea.setTrend(trend(raw.path("signals"), figures(check, keywords), keywords));
 					dao.insertIdea(idea, today);
 					kept++;
 				}
@@ -478,7 +480,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		return letters > 0 && latin * 100 >= letters * LATIN_PERCENT;
 	}
 
-	// The last 30 days of videos whose title holds the idea's words. Null when YouTube was not asked or one of its answers failed.
+	// The last 30 days of videos whose title holds one of the idea's phrases. Null when YouTube was not asked or one of its answers failed.
 	private Figures figures(VideoCheck check, List<String> keywords) {
 		if (check == null || check.stopped || keywords.isEmpty()) {
 			return null;
@@ -499,19 +501,21 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		}
 	}
 
-	// True when the title holds every word of one of the phrases, in any order; a plural counts as its singular. The agent matches headlines the same way.
+	// True when the title holds one of the phrases whole: its words next to each other, in that order; a plural counts as its singular.
 	static boolean holds(String title, List<String> phrases) {
-		Set<String> words = new HashSet<>(wordsOf(title));
-		return phrases.stream().map(VideoIdeaServiceImple::wordsOf).anyMatch(list -> !list.isEmpty() && list.stream().allMatch(word -> has(words, word)));
+		List<String> words = wordsOf(title);
+		return phrases.stream().map(VideoIdeaServiceImple::wordsOf).anyMatch(phrase -> !phrase.isEmpty()
+				&& IntStream.rangeClosed(0, words.size() - phrase.size()).anyMatch(at -> IntStream.range(0, phrase.size()).allMatch(i -> same(words.get(at + i), phrase.get(i)))));
 	}
 
 	private static List<String> wordsOf(String value) {
 		return value == null ? List.of() : Arrays.stream(value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim().split(" ")).filter(word -> !word.isEmpty()).toList();
 	}
 
-	private static boolean has(Set<String> words, String word) {
-		return words.contains(word) || !NOT_PLURAL.contains(word + "s") && words.contains(word + "s")
-				|| word.length() > 3 && word.endsWith("s") && !NOT_PLURAL.contains(word) && words.contains(word.substring(0, word.length() - 1));
+	// The title's word is the asked word, or its plural or singular.
+	private static boolean same(String word, String asked) {
+		return word.equals(asked) || !NOT_PLURAL.contains(asked + "s") && word.equals(asked + "s")
+				|| asked.length() > 3 && asked.endsWith("s") && !NOT_PLURAL.contains(asked) && word.equals(asked.substring(0, asked.length() - 1));
 	}
 
 	// The agent's search phrases for an idea: lowercase words only, three at most.
@@ -527,7 +531,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	}
 
 	// The idea's trend: the agent's news counts, bounded here, and YouTube's figures (null = not counted), with the level worked out from the fixed points.
-	private static VideoIdeaTrendDto trend(JsonNode signals, Figures figures) {
+	private static VideoIdeaTrendDto trend(JsonNode signals, Figures figures, List<String> keywords) {
 		Integer stories = count(signals.path("stories"), STORIES_MAX);
 		Integer storyDays = count(signals.path("storyDays"), STORY_DAYS_MAX);
 		Integer topStories = count(signals.path("topStories"), TOP_STORIES_MAX);
@@ -544,9 +548,11 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		trend.setTopStories(topStories == null ? 0 : topStories);
 		trend.setSearch(search);
 		trend.setDeadlineDays(deadlineDays);
+		trend.setKeywords(keywords);
 		trend.setVideoData(figures != null);
 		if (figures != null) {
-			score += figures.views7() >= VIEWS_HOT ? VIEWS_HOT_POINTS : figures.views7() >= VIEWS_WARM ? 2 : figures.views7() >= VIEWS_SOME ? 1 : 0;
+			long watched = Math.max(figures.views7(), figures.top() == null ? 0 : figures.top().views());
+			score += watched >= VIEWS_HOT ? VIEWS_HOT_POINTS : watched >= VIEWS_WARM ? 2 : watched >= VIEWS_SOME ? 1 : 0;
 			trend.setVideos7(figures.videos7());
 			trend.setViews7(figures.views7());
 			trend.setVideos30(figures.videos30());

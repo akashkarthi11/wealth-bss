@@ -469,6 +469,7 @@ class VideoIdeaServiceImpleTest {
 		assertNull(trend.getVideos30());
 		assertNull(trend.getBigChannels30());
 		assertNull(trend.getTopVideoUrl());
+		assertEquals(List.of("itr deadline"), trend.getKeywords());
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 		assertFalse(service.view().isYoutubeReady());
 	}
@@ -548,40 +549,42 @@ class VideoIdeaServiceImpleTest {
 		assertEquals("Channel small", trend.getTopVideoChannel());
 		assertEquals("https://www.youtube.com/watch?v=ccccccccc02", trend.getTopVideoUrl());
 		assertEquals(2_000_000L, trend.getTopVideoViews());
-		// 1 for 12 stories, 1 for the date in 6 days, 2 for 7.5 lakh views in the week
-		assertEquals(4, trend.getScore());
+		assertEquals(List.of("itr deadline", "belated return"), trend.getKeywords());
+		// 1 for 12 stories, 1 for the date in 6 days, 4 for the month's most watched video (20 lakh, more than the week's 7.5 lakh)
+		assertEquals(6, trend.getScore());
 		assertEquals("high", trend.getLevel());
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 	}
 
 	@Test
-	void withYoutubeTheWeeksViewsGiveOneTwoOrFourPointsAndHighNeedsFour() throws Exception {
+	void withYoutubeTheViewsGiveOneTwoOrFourPointsTheMonthsMostWatchedVideoCountsAndHighNeedsFour() throws Exception {
 		withYoutube();
 		when(dao.startRun(TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 0, 0, null)) + "," + idea("Fixed deposits now", NEWS, signals("fd rate", 100, 1, null))
 				+ "," + idea("ITR deadline: what to do now", NEWS, signals("itr deadline", 30, 0, null)) + "," + idea("Your emergency fund", NEWS, signals("emergency fund", 0, 0, null))
 				+ "," + idea("Sukanya account basics", NEWS, signals("sukanya account", 0, 0, null)) + "," + idea("A topic nobody films", NEWS, signals("quiet topic", 0, 0, null)) + "]"));
 		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 50)).thenReturn(List.of("ggggggggg01"));
-		when(youtube.videos(TUBE, TUBE_KEY, List.of("ggggggggg01"))).thenReturn(List.of(video("ggggggggg01", "Gold prices crash", "g", NOW.minus(1, ChronoUnit.DAYS), 1_200_000)));
+		when(youtube.videos(TUBE, TUBE_KEY, List.of("ggggggggg01"))).thenReturn(List.of(video("ggggggggg01", "Gold prices crash", "g", NOW.minus(1, ChronoUnit.DAYS), 500_000)));
 		// On the topic but without a view: the news alone gives 3, which is not high once YouTube is counted.
 		when(youtube.search(TUBE, TUBE_KEY, "fd rate", MONTH_AGO, 50)).thenReturn(List.of("fffffffff01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("fffffffff01"))).thenReturn(List.of(video("fffffffff01", "Banks cut FD rates again", "f", NOW.minus(1, ChronoUnit.DAYS), 0)));
 		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 50)).thenReturn(List.of("iiiiiiiii01"));
-		when(youtube.videos(TUBE, TUBE_KEY, List.of("iiiiiiiii01"))).thenReturn(List.of(video("iiiiiiiii01", "ITR deadline: last call", "i", NOW.minus(3, ChronoUnit.DAYS), 250_000)));
-		// Eight days old: on the topic, but not a video of the week.
+		when(youtube.videos(TUBE, TUBE_KEY, List.of("iiiiiiiii01"))).thenReturn(List.of(video("iiiiiiiii01", "ITR deadline: last call", "i", NOW.minus(3, ChronoUnit.DAYS), 100_000)));
+		// Eight days old: not a video of the week, but as the month's most watched one its views still count.
 		when(youtube.search(TUBE, TUBE_KEY, "emergency fund", MONTH_AGO, 50)).thenReturn(List.of("eeeeeeeee01"));
-		when(youtube.videos(TUBE, TUBE_KEY, List.of("eeeeeeeee01"))).thenReturn(List.of(video("eeeeeeeee01", "Emergency fund basics", "e", NOW.minus(8, ChronoUnit.DAYS), 3_000_000)));
+		when(youtube.videos(TUBE, TUBE_KEY, List.of("eeeeeeeee01"))).thenReturn(List.of(video("eeeeeeeee01", "Emergency fund basics", "e", NOW.minus(8, ChronoUnit.DAYS), 120_000)));
 		when(youtube.search(TUBE, TUBE_KEY, "sukanya account", MONTH_AGO, 50)).thenReturn(List.of("sssssssss01"));
-		when(youtube.videos(TUBE, TUBE_KEY, List.of("sssssssss01"))).thenReturn(List.of(video("sssssssss01", "Sukanya account in 5 minutes", "s", NOW.minus(1, ChronoUnit.DAYS), 25_000)));
+		when(youtube.videos(TUBE, TUBE_KEY, List.of("sssssssss01"))).thenReturn(List.of(video("sssssssss01", "Sukanya account in 5 minutes", "s", NOW.minus(1, ChronoUnit.DAYS), 10_000)));
 
 		service.gather();
 
 		List<VideoIdeaTrendDto> trends = savedIdeas(6).stream().map(VideoIdeaDto::getTrend).toList();
-		assertEquals(List.of(4, 3, 4, 0, 1, 0), trends.stream().map(VideoIdeaTrendDto::getScore).toList());
-		assertEquals(List.of("high", "medium", "high", "low", "low", "low"), trends.stream().map(VideoIdeaTrendDto::getLevel).toList());
+		assertEquals(List.of(4, 3, 4, 2, 1, 0), trends.stream().map(VideoIdeaTrendDto::getScore).toList());
+		assertEquals(List.of("high", "medium", "high", "medium", "low", "low"), trends.stream().map(VideoIdeaTrendDto::getLevel).toList());
 		assertEquals(0, trends.get(3).getVideos7());
+		assertEquals(0L, trends.get(3).getViews7());
 		assertEquals(1, trends.get(3).getVideos30());
-		assertEquals(3_000_000L, trends.get(3).getTopVideoViews());
+		assertEquals(120_000L, trends.get(3).getTopVideoViews());
 		// YouTube answered with no video: that is still YouTube data, with zeros.
 		VideoIdeaTrendDto none = trends.get(5);
 		assertTrue(none.isVideoData());
@@ -699,6 +702,7 @@ class VideoIdeaServiceImpleTest {
 		assertEquals("", trend.getSearch());
 		assertNull(trend.getDeadlineDays());
 		assertFalse(trend.isVideoData());
+		assertEquals(List.of(), trend.getKeywords());
 		// without search words only the six themes are asked
 		verify(youtube, times(6)).search(anyString(), anyString(), anyString(), any(), anyInt());
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
@@ -735,6 +739,7 @@ class VideoIdeaServiceImpleTest {
 		assertEquals(60, trend.getTopStories());
 		assertNull(trend.getDeadlineDays());
 		assertEquals("t".repeat(80), trend.getSearch());
+		assertEquals(List.of("itr filing", "belated return", "fourth one"), trend.getKeywords());
 		VideoIdeaTrendDto other = saved.get(1).getTrend();
 		assertNull(other.getStories());
 		assertEquals(2, other.getStoryDays());
@@ -747,10 +752,17 @@ class VideoIdeaServiceImpleTest {
 	}
 
 	@Test
-	void aTitleHoldsAPhraseWhenItHasEveryWordAndAPluralCountsButALookAlikeDoesNot() {
+	void aTitleHoldsAPhraseOnlyWholeAndAPluralCountsButALookAlikeDoesNot() {
 		assertTrue(VideoIdeaServiceImple.holds("SIPs and FDs compared", List.of("sip")));
 		assertTrue(VideoIdeaServiceImple.holds("Banks cut FD rates again", List.of("fd rate")));
-		assertTrue(VideoIdeaServiceImple.holds("ITR deadline: the last date", List.of("belated return", "deadline itr")));
+		assertTrue(VideoIdeaServiceImple.holds("ITR deadline: the last date", List.of("belated return", "itr deadline")));
+		assertTrue(VideoIdeaServiceImple.holds("New credit card rules from January", List.of("credit card")));
+		assertTrue(VideoIdeaServiceImple.holds("Why your Credit-Cards cost more", List.of("credit card")));
+		// the words are there, but not as the phrase: another order, or other words in between
+		assertFalse(VideoIdeaServiceImple.holds("ITR deadline: the last date", List.of("deadline itr")));
+		assertFalse(VideoIdeaServiceImple.holds("e-Shram Card 2026 Explained | Benefits, Eligibility, Insurance", List.of("card benefits")));
+		assertFalse(VideoIdeaServiceImple.holds("Credit score and your card", List.of("credit card")));
+		assertFalse(VideoIdeaServiceImple.holds("Gold", List.of("gold price")));
 		assertTrue(VideoIdeaServiceImple.holds("Gold price falls", List.of("gold prices")));
 		assertFalse(VideoIdeaServiceImple.holds("Tax news today", List.of("new tax")));
 		assertFalse(VideoIdeaServiceImple.holds("A new tax rule", List.of("tax news")));
