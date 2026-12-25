@@ -46,6 +46,9 @@ public interface IfWealthInvestmentDao {
 	// The id of the instrument with this asset class and symbol, or null when there is none.
 	String findInstrumentId(String assetClass, String symbol);
 
+	// The ISIN stored for that instrument, or null when there is none.
+	String findInstrumentIsin(String assetClass, String symbol);
+
 	// Every mutual fund that anyone holds and that has an ISIN: id and isin only.
 	List<WealthInstrumentEntity> findHeldFunds();
 

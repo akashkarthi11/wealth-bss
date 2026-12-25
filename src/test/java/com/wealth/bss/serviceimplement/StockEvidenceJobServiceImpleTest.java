@@ -576,4 +576,16 @@ class StockEvidenceJobServiceImpleTest {
 		verify(discovery).startDebate("TRENT", OWNER);
 		verify(discovery, never()).waitAfterRefusedFetch(any(), any());
 	}
+
+	@Test
+	void whenThePricesCouldNotBeFetchedThePickedShareGoesBackAndNoDebateStartsWithoutAPrice() {
+		when(discovery.prepareNext()).thenReturn("JSWSTEEL");
+		when(broker.priceHistoryStartAs(OWNER)).thenReturn(done("Failed: Angel One asked to slow down (kept quiet for 27 s more)"));
+
+		assertEquals(0, at("2026-12-05T10:00:00").runDue(KEY));
+
+		verify(discovery).waitAfterRefusedFetch("JSWSTEEL", "the prices could not be fetched");
+		verify(evidence, never()).collectOne(any(), any());
+		verify(discovery, never()).startDebate(any(), any());
+	}
 }

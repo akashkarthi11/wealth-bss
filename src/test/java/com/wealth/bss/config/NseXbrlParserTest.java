@@ -159,4 +159,22 @@ class NseXbrlParserTest {
 
 		assertNull(NseXbrlParser.pledge(filing("<in-capmkt:Other contextRef=\"OneD\">5</in-capmkt:Other>")).pledged(), "a filing that says nothing about pledges");
 	}
+
+	@Test
+	void aLifeInsurersFilingGivesItsProfitItsEarningsPerShareAndItsIsin() {
+		String facts = "<in-capmkt:Income contextRef=\"OneD\" unitRef=\"INR\">117426500000</in-capmkt:Income>"
+				+ "<in-capmkt:ProfitLossBeforeTax contextRef=\"OneD\" unitRef=\"INR\">4353200000</in-capmkt:ProfitLossBeforeTax>"
+				+ "<in-capmkt:ProfitLossAfterTaxAndExtraordinaryItems contextRef=\"OneD\" unitRef=\"INR\">3742200000</in-capmkt:ProfitLossAfterTaxAndExtraordinaryItems>"
+				+ "<in-capmkt:BasicAndDilutedEPSBeforeExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized contextRef=\"OneD\" unitRef=\"INRPerShare\">2.58</in-capmkt:BasicAndDilutedEPSBeforeExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized>"
+				+ "<in-capmkt:BasicAndDilutedEPSAfterExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized contextRef=\"OneD\" unitRef=\"INRPerShare\">2.57</in-capmkt:BasicAndDilutedEPSAfterExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized>"
+				+ "<in-capmkt:Symbol contextRef=\"OneD\">ICICIPRULI</in-capmkt:Symbol><in-capmkt:ISIN contextRef=\"OneD\">ine726g01019</in-capmkt:ISIN>";
+
+		NseXbrlParser.Statement statement = NseXbrlParser.parse(filing(facts));
+
+		assertEquals(0, new BigDecimal("2.57").compareTo(statement.figures().get("eps").value()), "the figure after extraordinary items comes first");
+		assertEquals(0, new BigDecimal("4353200000").compareTo(statement.figures().get("profit_before_tax").value()));
+		assertEquals(0, new BigDecimal("3742200000").compareTo(statement.figures().get("net_profit").value()));
+		assertEquals("INE726G01019", NseXbrlParser.isin(filing(facts)));
+		assertEquals(null, NseXbrlParser.isin(filing(FACTS)), "a filing without an ISIN names none");
+	}
 }

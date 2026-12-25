@@ -34,11 +34,13 @@ public final class NseXbrlParser {
 		FACTS.put("revenue", List.of("RevenueFromOperations", "TotalRevenueFromOperations"));
 		FACTS.put("interest_earned", List.of("InterestEarned"));
 		FACTS.put("total_income", List.of("Income", "TotalIncome"));
-		FACTS.put("profit_before_tax", List.of("ProfitBeforeTax", "TotalProfitBeforeTax"));
+		FACTS.put("profit_before_tax", List.of("ProfitBeforeTax", "TotalProfitBeforeTax", "ProfitLossBeforeTax"));
 		FACTS.put("net_profit", List.of("ProfitLossForPeriod", "ProfitLossForThePeriod", "NetProfitLossForThePeriodFromContinuingOperations", "NetProfitLossForPeriodFromContinuingOperations",
 				"ProfitLossAfterTaxAndExtraordinaryItems", "ProfitLossAfterTax"));
 		FACTS.put("eps", List.of("BasicEarningsLossPerShareFromContinuingAndDiscontinuedOperations", "BasicEarningsLossPerShareFromContinuingOperations", "BasicEarningsLossPerShare",
-				"BasicEarningsPerShare", "EarningsPerShareBasic"));
+				"BasicEarningsPerShare", "EarningsPerShareBasic",
+				// life insurers file one figure for basic and diluted
+				"BasicAndDilutedEPSAfterExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized", "BasicAndDilutedEPSBeforeExtraordinaryItemsNetOfTaxExpenseForThePeriodNotToBeAnnualized"));
 		FACTS.put("total_assets", List.of("Assets", "TotalAssets"));
 		FACTS.put("total_equity", List.of("Equity", "TotalEquity", "ShareholdersFunds"));
 		FACTS.put("operating_cash_flow", List.of("NetCashFlowsFromUsedInOperatingActivities", "NetCashFlowsFromOperatingActivities", "NetCashFlowFromUsedInOperatingActivities"));
@@ -70,6 +72,13 @@ public final class NseXbrlParser {
 
 	// What the shareholding filing says about promoter shares that are pledged: pledged = the filed yes/no declaration (null when the filing has none), figures = any filed pledge numbers by element.
 	public record Pledge(Boolean pledged, Map<String, BigDecimal> figures) {
+	}
+
+	// The ISIN the filing itself names (upper case), null when it names none. It stays the same when a company changes its trading symbol.
+	public static String isin(String xmlText) {
+		List<Fact> texts = new ArrayList<>();
+		walk(rootOf(xmlText), new HashMap<>(), new ArrayList<>(), new HashMap<>(), texts);
+		return texts.stream().filter(text -> "ISIN".equals(text.name())).map(text -> text.raw().toUpperCase(Locale.ROOT)).findFirst().orElse(null);
 	}
 
 	private static Element rootOf(String xmlText) {

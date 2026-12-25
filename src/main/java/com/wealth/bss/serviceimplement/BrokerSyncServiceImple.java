@@ -872,7 +872,7 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 	// One sign-in (the admin's own login), then one candle call per stock that anyone holds. A close dated today is kept only after the market's final minutes, so a half-finished day is never
 	// stored. Each stock is on its own: a failure is counted and the next one goes on. Nothing from Angel One's answer is logged beyond a count.
 	private BrokerHistoryResultDto fetchHistory(String baseUrl, Credentials login, LocalDate chosenFrom) {
-		String token;
+		String token = null;
 		Map<String, Holding> own = new HashMap<>();
 		try {
 			token = angelOne.login(baseUrl, login);
@@ -880,8 +880,12 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 				own.put(shareSymbol(item.symbol()), item);
 			}
 		} catch (IllegalStateException e) {
-			LOGGER.warn("Angel One price history could not start: " + e.getMessage());
-			throw new KarthiException(BaseError.BROKER_FETCH_FAILED, e);
+			// "too fast" says nothing about the sign-in details: with Yahoo to turn to the prices still come (from Yahoo alone when the sign-in itself was refused)
+			if (!AngelOneClient.slowedDown(e) || yahooRow() == null) {
+				LOGGER.warn("Angel One price history could not start: " + e.getMessage());
+				throw new KarthiException(BaseError.BROKER_FETCH_FAILED, e);
+			}
+			LOGGER.warn("Angel One asked to slow down, the price history goes on " + (token == null ? "with Yahoo alone" : "without the holdings list"));
 		}
 		ZonedDateTime now = ZonedDateTime.now(clock);
 		LocalDate today = now.toLocalDate();
@@ -1153,10 +1157,11 @@ public class BrokerSyncServiceImple implements IfBrokerSyncService {
 		WealthConnectionEntity yahooRow = yahooRow();
 		List<Candle> candles = null;
 		try {
-			if (symbolToken == null) {
+			// no token: the sign-in was refused as too fast, so Angel One is not asked at all
+			if (token != null && symbolToken == null) {
 				symbolToken = angelOne.shareToken(baseUrl, login, token, exchange, symbol);
 			}
-			if (symbolToken != null) {
+			if (token != null && symbolToken != null) {
 				String useToken = symbolToken;
 				Supplier<List<Candle>> ask = () -> angelOne.dailyCloses(baseUrl, login, token, exchange, useToken, askFrom, askTo);
 				// with Yahoo to turn to, a refusal is not waited out: a throttled Angel One stays shut for hours, and the waits only hold up whoever is waiting for the prices

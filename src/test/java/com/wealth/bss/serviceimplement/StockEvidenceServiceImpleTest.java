@@ -725,4 +725,24 @@ class StockEvidenceServiceImpleTest {
 
 		verify(sources, never()).saveShared(any(), org.mockito.ArgumentMatchers.argThat(row -> row != null && "technical_indicator".equals(row.getSourceType())));
 	}
+
+	@Test
+	void aRenamedCompanysFilingUnderItsOldSymbolIsItsOwnOnlyWhenTheIsinIsTheSame() {
+		when(investments.findInstrumentId("indian_equity", "NEWHAL")).thenReturn("id-NEWHAL");
+		when(nse.latestFiling("NEWHAL")).thenReturn(Optional.of(filing("NEWHAL", "2026-09", "https://nsearchives.nseindia.in/renamed.xml")));
+		String withIsin = XBRL.replace("</xbrli:xbrl>", "<in-capmkt:ISIN contextRef=\"OneD\">INE066F01020</in-capmkt:ISIN></xbrli:xbrl>");
+		when(nse.xbrl("https://nsearchives.nseindia.in/renamed.xml")).thenReturn(withIsin);
+
+		when(investments.findInstrumentIsin("indian_equity", "NEWHAL")).thenReturn("INE000A01010");
+		assertTrue(service.collectOne(USER, "NEWHAL").startsWith("statement failed"), "another ISIN is another company");
+
+		when(investments.findInstrumentIsin("indian_equity", "NEWHAL")).thenReturn(null);
+		assertTrue(service.collectOne(USER, "NEWHAL").startsWith("statement failed"), "no stored ISIN proves nothing");
+
+		when(investments.findInstrumentIsin("indian_equity", "NEWHAL")).thenReturn("INE066F01020");
+		assertTrue(service.collectOne(USER, "NEWHAL").startsWith("statement stored"));
+
+		when(nse.xbrl("https://nsearchives.nseindia.in/renamed.xml")).thenReturn(XBRL);
+		assertTrue(service.collectOne(USER, "NEWHAL").startsWith("statement failed"), "a filing without an ISIN proves nothing");
+	}
 }

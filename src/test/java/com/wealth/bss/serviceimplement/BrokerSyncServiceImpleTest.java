@@ -1638,4 +1638,28 @@ class BrokerSyncServiceImpleTest {
 		verify(investments, never()).saveInstrumentPrices(any(), any(), any(), anyList(), anyList());
 		verify(investments, never()).replaceInstrumentPrices(any(), any(), any(), anyList(), anyList());
 	}
+
+	@Test
+	void whenAngelOneAsksToSlowDownAtTheSignInThePricesComeFromYahooAloneAndOtherRefusalsStillFail() {
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		BrokerSyncServiceImple history = historyService("2026-11-30T16:00:00");
+		history.userSave(login("k", "A1", "1234", "JBSWY3DP", "00:11", false));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Angel One asked to slow down (kept quiet for 27 s more)")).when(angel).login(any(), any());
+		when(investments.findHeldInstruments()).thenReturn(List.of(instrument("inst-hal", "HAL")));
+		when(yahoo.dailyCloses(any(), eq("HAL.NS"), any(), any())).thenReturn(List.of(candle("2026-11-27", "101")));
+		when(investments.saveInstrumentPrices(any(), any(), any(), anyList(), anyList())).thenReturn(1);
+
+		var result = history.priceHistoryStart();
+
+		assertEquals(1, result.getStored());
+		assertEquals("1 stock: 1 daily closes stored", result.getNote());
+		verify(angel, never()).dailyCloses(any(), any(), any(), any(), any(), any(), any());
+
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(false)));
+		assertTrue(history.priceHistoryStart().getNote().startsWith("Failed"), "without Yahoo there is nowhere else to ask");
+
+		when(connections.findAll()).thenReturn(List.of(angelRow(false, true, false, null), yahooRow(true)));
+		org.mockito.Mockito.doThrow(new IllegalStateException("Invalid totp")).when(angel).login(any(), any());
+		assertTrue(history.priceHistoryStart().getNote().startsWith("Failed"), "wrong sign-in details are still said");
+	}
 }

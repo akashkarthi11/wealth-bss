@@ -161,6 +161,11 @@ public class StockEvidenceJobServiceImple implements IfStockEvidenceJobService {
 				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history);
 				return;
 			}
+			if (history.startsWith("Failed")) {
+				discovery.waitAfterRefusedFetch(symbol, "the prices could not be fetched");
+				LOGGER.warn("AI Discover left " + symbol + " for a later try. Price history: " + history);
+				return;
+			}
 			String collected = evidence.collectOne(owner, symbol);
 			if (collected.startsWith("statement refused")) {
 				discovery.waitAfterRefusedFetch(symbol, "NSE refused to give the filings");

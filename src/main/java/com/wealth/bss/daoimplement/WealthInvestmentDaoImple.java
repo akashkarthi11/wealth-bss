@@ -143,6 +143,12 @@ public class WealthInvestmentDaoImple extends WealthBaseDaoImple implements IfWe
 	}
 
 	@Override
+	public String findInstrumentIsin(String assetClass, String symbol) {
+		List<String> isins = jdbcTemplate.queryForList(QueryConstants.FIND_INSTRUMENT_ISIN, String.class, assetClass, symbol);
+		return isins.isEmpty() ? null : isins.get(0).trim();
+	}
+
+	@Override
 	public List<WealthInstrumentEntity> findHeldFunds() {
 		return jdbcTemplate.query(QueryConstants.FIND_HELD_FUNDS, new BeanPropertyRowMapper<>(WealthInstrumentEntity.class));
 	}

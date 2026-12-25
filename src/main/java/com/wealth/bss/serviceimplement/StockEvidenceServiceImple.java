@@ -427,7 +427,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 					LOGGER.warn("A filing's period does not match NSE's index for one stock");
 					return "failed";
 				}
-				if (statement.symbol() != null && !statement.symbol().equalsIgnoreCase(symbol)) {
+				if (statement.symbol() != null && !statement.symbol().equalsIgnoreCase(symbol) && !sameIsin(symbol, xml)) {
 					LOGGER.warn("A filing's symbol does not match the stock asked for");
 					return "failed";
 				}
@@ -446,6 +446,12 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			LOGGER.warn("A financial statement could not be collected: " + e.getMessage());
 			return "failed";
 		}
+	}
+
+	// A renamed company still files under its old symbol: the filing is its own when the ISIN in it is the one stored for the share. An ISIN missing on either side proves nothing.
+	private boolean sameIsin(String symbol, String xml) {
+		String filed = NseXbrlParser.isin(xml);
+		return filed != null && filed.equalsIgnoreCase(investmentDao.findInstrumentIsin(WealthServiceConstants.INSTRUMENT_CLASS_INDIAN_EQUITY, symbol));
 	}
 
 	// The segment table of the filing, stored as its own row (also when the company reports one segment, so the filing is not downloaded again). A failure here never fails the statement.

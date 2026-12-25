@@ -907,6 +907,8 @@ public final class QueryConstants {
 
 	public static final String FIND_INSTRUMENT_ID = "SELECT ID FROM WEALTH_INSTRUMENTS WHERE ASSET_CLASS = ? AND SYMBOL = ?";
 
+	public static final String FIND_INSTRUMENT_ISIN = "SELECT ISIN FROM WEALTH_INSTRUMENTS WHERE ASSET_CLASS = ? AND SYMBOL = ? AND ISIN IS NOT NULL";
+
 	// every mutual fund that is an active holding of anyone and has an ISIN (the daily NAV is fetched for these)
 	public static final String FIND_HELD_FUNDS = "SELECT DISTINCT CAST(I.ID AS TEXT) AS ID, I.ISIN FROM WEALTH_INSTRUMENTS I JOIN WEALTH_HOLDINGS H ON H.INSTRUMENT_ID = I.ID "
 			+ "WHERE I.ASSET_CLASS = 'indian_mutual_fund' AND H.STATUS = 'active' AND I.ISIN IS NOT NULL";
