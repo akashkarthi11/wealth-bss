@@ -65,6 +65,32 @@ class InvestmentsServiceImpleTest {
 	}
 
 	@Test
+	void theCashOfEachBrokerIsKeptApart() {
+		com.wealth.bss.common.model.entity.WealthAccountBalanceEntity angel = cash("a1", "Angel One", "22.83", "2026-12-25 09:15:00");
+		com.wealth.bss.common.model.entity.WealthAccountBalanceEntity upstox = cash("u1", "Upstox", "-708.00", "2026-12-10 12:00:00");
+		when(dao.findHoldingDetailsByUser(any())).thenReturn(List.of());
+		when(dao.findHoldingAccountCashByUser(any())).thenReturn(List.of(angel, upstox));
+
+		InvestmentsDto result = service.list();
+
+		assertEquals(2, result.getBrokerCash().size());
+		assertEquals("Angel One", result.getBrokerCash().get(0).getBroker());
+		assertEquals(new BigDecimal("22.83"), result.getBrokerCash().get(0).getAmount());
+		assertEquals("Upstox", result.getBrokerCash().get(1).getBroker());
+		assertEquals(new BigDecimal("-708.00"), result.getBrokerCash().get(1).getAmount());
+		assertEquals(java.sql.Timestamp.valueOf("2026-12-10 12:00:00"), result.getBrokerCash().get(1).getAsOf());
+	}
+
+	private com.wealth.bss.common.model.entity.WealthAccountBalanceEntity cash(String accountId, String broker, String amount, String asOf) {
+		com.wealth.bss.common.model.entity.WealthAccountBalanceEntity row = new com.wealth.bss.common.model.entity.WealthAccountBalanceEntity();
+		row.setAccountId(accountId);
+		row.setBankName(broker);
+		row.setBalance(new BigDecimal(amount));
+		row.setAsOf(java.sql.Timestamp.valueOf(asOf));
+		return row;
+	}
+
+	@Test
 	void theListComesThroughTheNexusStampedAndTheRefreshButtonAsksForAHardRefresh() {
 		when(dao.findHoldingDetailsByUser(any())).thenReturn(List.of());
 

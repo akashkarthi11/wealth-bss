@@ -773,9 +773,9 @@ public final class QueryConstants {
 	// ---- fetched investments (tables wealth_instruments, wealth_holdings, wealth_instrument_prices) ----
 	// an existing instrument keeps everything it has; only an empty ISIN or exchange is filled in (the update also makes RETURNING give its id)
 	// the broker cash: the latest balance of each active rupee account valued by its holdings
-	public static final String FIND_HOLDING_ACCOUNT_CASH_BY_USER = "SELECT B.ACCOUNT_ID, B.AS_OF, B.BALANCE, B.STATUS FROM " + WEALTH_V_LATEST_BALANCES + " B JOIN " + WEALTH_ACCOUNTS
+	public static final String FIND_HOLDING_ACCOUNT_CASH_BY_USER = "SELECT B.ACCOUNT_ID, A.BANK_NAME, B.AS_OF, B.BALANCE, B.STATUS FROM " + WEALTH_V_LATEST_BALANCES + " B JOIN " + WEALTH_ACCOUNTS
 			+ " A ON A.ID = B.ACCOUNT_ID JOIN " + WEALTH_ACCOUNT_SUBTYPES + " S ON S.CODE = A.SUBTYPE_CODE WHERE A.USER_ID = CAST(? AS UUID) AND A.STATUS = 'active' "
-			+ "AND S.VALUATION = 'holdings' AND TRIM(A.CURRENCY) = 'INR'";
+			+ "AND S.VALUATION = 'holdings' AND TRIM(A.CURRENCY) = 'INR' ORDER BY A.BANK_NAME, A.ID";
 
 	public static final String UPSERT_INSTRUMENT = "INSERT INTO WEALTH_INSTRUMENTS (ASSET_CLASS, SYMBOL, NAME, CURRENCY, UNIT, PRICE_SOURCE, PRICE_SOURCE_SYMBOL, ISIN, EXCHANGE) "
 			+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ASSET_CLASS, SYMBOL) DO UPDATE SET ISIN = COALESCE(WEALTH_INSTRUMENTS.ISIN, EXCLUDED.ISIN), "
