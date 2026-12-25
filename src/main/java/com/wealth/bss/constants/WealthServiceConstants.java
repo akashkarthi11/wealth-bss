@@ -574,6 +574,8 @@ public final class WealthServiceConstants {
 	public static final String REWARDS_BASE = "/wealth-service/api/v1/rewards";
 	public static final String REWARDS_VIEW = "/view";
 	public static final String REWARD_ZONE = "Asia/Kolkata";
+	// how long after a payment its cashback can arrive
+	public static final int REWARD_LINK_DAYS = 60;
 	public static final String REWARDS_OFFERS = "/offers";
 	public static final String REWARDS_OFFER_SAVE = "/offers/save";
 	public static final String REWARDS_OFFER_DELETE = "/offers/delete";

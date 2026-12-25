@@ -214,4 +214,19 @@ class RewardsOffersTest {
 		service.deleteOffer(id);
 		verify(nexus, org.mockito.Mockito.times(2)).evict(com.wealth.bss.constants.WealthServiceConstants.NEXUS_READ_REWARDS, USER);
 	}
+
+	@Test
+	void eachArrivedCashbackClosesOneExpectedCashbackAndAFailureKeepsTheScreen() {
+		when(nexus.remember(any(), any(), any(), any(), any())).thenAnswer(call -> ((java.util.function.Supplier<?>) call.getArgument(4)).get());
+		when(dao.findCashbackMatches(USER, 60)).thenReturn(List.of(java.util.Map.entry("use1", "creditA"), java.util.Map.entry("use1", "creditB"), java.util.Map.entry("use2", "creditA"),
+				java.util.Map.entry("use2", "creditB")));
+		when(dao.linkCashback(eq(USER), any(), any())).thenReturn(true);
+		service.view();
+		verify(dao).linkCashback(USER, "use1", "creditA");
+		verify(dao).linkCashback(USER, "use2", "creditB");
+		verify(dao, org.mockito.Mockito.times(2)).linkCashback(any(), any(), any());
+
+		when(dao.findCashbackMatches(USER, 60)).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("read only"));
+		assertEquals(BigDecimal.ZERO, service.view().getCredited());
+	}
 }

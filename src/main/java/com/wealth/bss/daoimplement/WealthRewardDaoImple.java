@@ -2,6 +2,7 @@ package com.wealth.bss.daoimplement;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -51,6 +52,16 @@ public class WealthRewardDaoImple extends WealthBaseDaoImple implements IfWealth
 	@Override
 	public List<RewardLineDto> findExpectedByMonth(String userId) {
 		return lines(QueryConstants.FIND_REWARD_EXPECTED_BY_MONTH, userId);
+	}
+
+	@Override
+	public List<Map.Entry<String, String>> findCashbackMatches(String userId, int days) {
+		return jdbcTemplate.query(QueryConstants.FIND_CASHBACK_MATCHES, (rs, row) -> Map.entry(rs.getString("USE_ID"), rs.getString("CREDIT_ID")), days, userId);
+	}
+
+	@Override
+	public boolean linkCashback(String userId, String useId, String creditId) {
+		return jdbcTemplate.update(QueryConstants.LINK_CASHBACK, userId, useId, creditId) == 1;
 	}
 
 	@Override

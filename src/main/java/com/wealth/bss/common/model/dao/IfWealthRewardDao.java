@@ -2,6 +2,7 @@ package com.wealth.bss.common.model.dao;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import com.wealth.common.model.dto.reward.OfferDto;
 import com.wealth.common.model.dto.reward.RewardItemDto;
@@ -24,6 +25,12 @@ public interface IfWealthRewardDao {
 
 	// Expected cashback per month (label YYYY-MM, expected, count), cash rewards only.
 	List<RewardLineDto> findExpectedByMonth(String userId);
+
+	// Expected cashback (key) with a credit that can be it (value), oldest payment first; one of either can be in more than one row.
+	List<Map.Entry<String, String>> findCashbackMatches(String userId, int days);
+
+	// Marks the expected cashback received by that credit; false when it was no longer waiting.
+	boolean linkCashback(String userId, String useId, String creditId);
 
 	// Expected points, in units.
 	BigDecimal findExpectedPoints(String userId);

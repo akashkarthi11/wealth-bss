@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthRewardDao;
@@ -64,6 +66,7 @@ public class RewardsServiceImple implements IfRewardsService {
 		String methodName = "view";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		String userId = RequestHeaderUtil.getUserId();
+		linkArrivedCashback(userId);
 		RewardsViewDto view = new RewardsViewDto();
 		view.setAccounts(merge(rewardDao.findCreditByAccount(userId), rewardDao.findExpectedByAccount(userId), false));
 		view.setMonths(merge(rewardDao.findCreditByMonth(userId), rewardDao.findExpectedByMonth(userId), true));
@@ -77,6 +80,22 @@ public class RewardsServiceImple implements IfRewardsService {
 		view.setExpectedItems(rewardDao.findExpectedItems(userId));
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return view;
+	}
+
+	// Each arrived cashback closes one expected cashback, so the same money is not shown twice. A failure here never hides the screen.
+	private void linkArrivedCashback(String userId) {
+		try {
+			Set<String> used = new HashSet<>();
+			for (Map.Entry<String, String> match : rewardDao.findCashbackMatches(userId, WealthServiceConstants.REWARD_LINK_DAYS)) {
+				if (!used.contains(match.getKey()) && !used.contains(match.getValue()) && rewardDao.linkCashback(userId, match.getKey(), match.getValue())) {
+					used.add(match.getKey());
+					used.add(match.getValue());
+				}
+			}
+			LOGGER.info("cashback linked=" + used.size() / 2);
+		} catch (DataAccessException e) {
+			LOGGER.warn("Arrived cashback was not linked (" + e.getClass().getSimpleName() + ")");
+		}
 	}
 
 	@Override
