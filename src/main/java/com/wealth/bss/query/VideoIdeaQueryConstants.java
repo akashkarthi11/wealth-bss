@@ -7,7 +7,8 @@ public final class VideoIdeaQueryConstants {
 	}
 
 	private static final String IDEA_COLUMNS = "CAST(ID AS TEXT) AS ID, TITLE, ANGLE, WHY_NOW, FORMAT, URGENCY, CAST(SOURCES AS TEXT) AS SOURCES, STATUS, ORIGIN, CAST(FOUND_ON AS TEXT) AS FOUND_ON, "
-			+ "CAST(PLANNED_ON AS TEXT) AS PLANNED_ON, VIDEO_ID, CAST(TREND AS TEXT) AS TREND";
+			+ "CAST(PLANNED_ON AS TEXT) AS PLANNED_ON, VIDEO_ID, "
+			+ "TO_CHAR(PUBLISH_AT AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS PUBLISH_AT, CAST(TREND AS TEXT) AS TREND";
 
 	// Ideas waiting, under way or uploaded (kept for good), then the rejected ones found since the day given; expired ideas are never listed.
 	public static final String FIND_IDEAS = "SELECT " + IDEA_COLUMNS + " FROM WEALTH_VIDEO_IDEAS WHERE STATUS <> 'expired' AND (STATUS IN ('proposed', 'approved', 'built', 'uploaded') OR FOUND_ON >= ?) "

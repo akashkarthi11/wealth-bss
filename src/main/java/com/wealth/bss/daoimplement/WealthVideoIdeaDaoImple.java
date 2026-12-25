@@ -58,6 +58,7 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 		idea.setFoundOn(rs.getString("FOUND_ON"));
 		idea.setPlannedOn(rs.getString("PLANNED_ON"));
 		idea.setVideoId(rs.getString("VIDEO_ID"));
+		idea.setPublishAt(rs.getString("PUBLISH_AT"));
 		try {
 			String sources = rs.getString("SOURCES");
 			idea.setSources(sources == null ? null : JSON.readValue(sources, SOURCES));
