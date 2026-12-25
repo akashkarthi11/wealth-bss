@@ -47,11 +47,13 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	static final int MIN_CONFIDENCE = 70;
 	// A listed share leaves the list after this many days; a share that was looked at is looked at again only after RECHECK_DAYS.
 	static final int IDEA_DAYS = 14;
-	static final int RECHECK_DAYS = 30;
+	static final int RECHECK_DAYS = 10;
 	// A share whose evidence was not complete is not written off: it goes back in the queue and is tried again after this many hours (a statement may have been filed, a fresh price stored).
 	static final int INCOMPLETE_RECHECK_HOURS = 20;
 	// A share whose debate still asked for more data after the further search is debated again after this many days, not written off.
 	static final int UNDECIDED_RECHECK_DAYS = 7;
+	// A share whose debate stopped or was lost has no result, so it is debated again after this many days.
+	static final int STOPPED_RECHECK_DAYS = 1;
 	static final String STILL_DATA_REQUIRED = "DATA REQUIRED after the debate and a further search";
 	// The largest share of a portfolio one listed share may be given, in percent, whatever the debate said.
 	private static final BigDecimal MAX_ALLOCATION = new BigDecimal("5");
@@ -72,6 +74,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 	static final String EVIDENCE_NOT_COMPLETE = "Evidence not complete";
 	private static final DateTimeFormatter FILE_DAY = DateTimeFormatter.ofPattern("ddMMuuuu");
 	private static final DateTimeFormatter WAIT_TIME = DateTimeFormatter.ofPattern("HH:mm");
+	private static final DateTimeFormatter DUE_TIME = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH);
 	private static final DateTimeFormatter HIGH_LOW_DAY = new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("dd-MMM-uuuu").toFormatter(Locale.ENGLISH);
 	private static final Pattern SYMBOL = Pattern.compile("^[A-Z0-9&-]{1,30}$");
 	private static final BigDecimal HUNDRED = new BigDecimal("100");
@@ -181,6 +184,10 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		if (dao.countDebatedSince(dayStart()) >= maxDebatesPerDay) {
 			return "Today's " + maxDebatesPerDay + " debates are done. The search goes on tomorrow.";
 		}
+		Timestamp due = dao.findNextDueAt(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS, STOPPED_RECHECK_DAYS);
+		if (due != null && due.toInstant().isAfter(Instant.now(clock))) {
+			return "All shares have been looked at. The next one is due again on " + DUE_TIME.format(due.toInstant().atZone(clock.getZone())) + ".";
+		}
 		return "Waiting for a free moment to look at the next share.";
 	}
 
@@ -205,7 +212,7 @@ public class StockDiscoveryServiceImple implements IfStockDiscoveryService {
 		if (dao.countOpenIdeas() >= WANTED || dao.findInProgress().size() >= StockAdvisorServiceImple.PARALLEL_DEBATES || dao.countDebatedSince(dayStart()) >= discoverySettings.current().maxDebatesPerDay() || dao.countOtherActiveRuns(OTHER_RUN_MINUTES) > 0) {
 			return null;
 		}
-		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS);
+		WealthDiscoveryStockEntity next = dao.findNext(RECHECK_DAYS, INCOMPLETE_RECHECK_HOURS, UNDECIDED_RECHECK_DAYS, STOPPED_RECHECK_DAYS);
 		if (next == null || !dao.markPreparing(next.getSymbol())) {
 			return null;
 		}

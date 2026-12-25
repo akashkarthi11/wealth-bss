@@ -152,7 +152,7 @@ class StockDiscoveryServiceImpleTest {
 		when(nse.csv(ARCHIVE + "/products/content/sec_bhavdata_full_03122026.csv")).thenReturn(PRICES);
 		when(nse.csv(ARCHIVE + "/content/CM_52_wk_High_low_03122026.csv")).thenReturn(HIGH_LOW);
 		when(dao.saveUniverse(any())).thenReturn(60);
-		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.findNext(10, 20, 7, 1)).thenReturn(stock("S1", "waiting", null, null));
 		when(dao.markPreparing("S1")).thenReturn(true);
 
 		assertEquals("S1", service.prepareNext());
@@ -191,10 +191,10 @@ class StockDiscoveryServiceImpleTest {
 		when(dao.findLastScreenedAt()).thenReturn(null);
 		when(nse.csv(any())).thenThrow(new IllegalStateException("NSE could not be reached"));
 		assertNull(service.prepareNext());
-		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt(), anyInt());
 
 		when(dao.findLastScreenedAt()).thenReturn(Timestamp.from(NOW.minusSeconds(3 * 86400)));
-		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.findNext(10, 20, 7, 1)).thenReturn(stock("S1", "waiting", null, null));
 		when(dao.markPreparing("S1")).thenReturn(true);
 		assertEquals("S1", service.prepareNext());
 	}
@@ -220,7 +220,7 @@ class StockDiscoveryServiceImpleTest {
 		when(dao.countOtherActiveRuns(10)).thenReturn(1);
 		assertNull(service.prepareNext());
 
-		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt(), anyInt());
 		verify(nse, never()).csv(any());
 	}
 
@@ -395,7 +395,7 @@ class StockDiscoveryServiceImpleTest {
 
 	@Test
 	void afterARefusedFetchTheShareGoesBackTheSearchWaitsAndTheScreenSaysSo() {
-		when(dao.findNext(30, 20, 7)).thenReturn(stock("S1", "waiting", null, null));
+		when(dao.findNext(10, 20, 7, 1)).thenReturn(stock("S1", "waiting", null, null));
 		when(dao.markPreparing("S1")).thenReturn(true);
 		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
 		progress.setUniverse(200);
@@ -406,7 +406,7 @@ class StockDiscoveryServiceImpleTest {
 		verify(dao).release("S1");
 		verify(dao, never()).markExamined(any(), any());
 		assertNull(service.prepareNext(), "nothing is picked while the search waits");
-		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt());
+		verify(dao, never()).findNext(anyInt(), anyInt(), anyInt(), anyInt());
 		assertEquals("The search is waiting because NSE refused to give the filings. It tries again after 23:00.", service.list().getStatus());
 	}
 
@@ -444,7 +444,7 @@ class StockDiscoveryServiceImpleTest {
 
 		// the queue takes such a share again after 20 hours, and the screen counts it as waiting, not as looked at
 		when(dao.findInProgress()).thenReturn(List.of());
-		when(dao.findNext(30, 20, 7)).thenReturn(stock("ABB", "waiting", null, null));
+		when(dao.findNext(10, 20, 7, 1)).thenReturn(stock("ABB", "waiting", null, null));
 		when(dao.markPreparing("ABB")).thenReturn(true);
 		assertEquals("ABB", service.prepareNext());
 		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
@@ -459,10 +459,21 @@ class StockDiscoveryServiceImpleTest {
 	@Test
 	void aSecondDebateStartsWhileOneIsRunningButNotAThird() {
 		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "debating", RUN, NOW.minusSeconds(60))));
-		when(dao.findNext(30, 20, 7)).thenReturn(stock("S2", "waiting", null, null));
+		when(dao.findNext(10, 20, 7, 1)).thenReturn(stock("S2", "waiting", null, null));
 		when(dao.markPreparing("S2")).thenReturn(true);
 		assertEquals("S2", service.prepareNext());
 		when(dao.findInProgress()).thenReturn(List.of(stock("ABB", "debating", RUN, NOW.minusSeconds(60)), stock("TRENT", "debating", RUN, NOW.minusSeconds(60))));
 		assertNull(service.prepareNext());
+	}
+
+	@Test
+	void whenEveryShareWasLookedAtTheStatusSaysWhenTheNextIsDue() {
+		WealthDiscoveryProgressEntity progress = new WealthDiscoveryProgressEntity();
+		progress.setUniverse(745);
+		when(dao.findProgress(any())).thenReturn(progress);
+		when(dao.findNextDueAt(10, 20, 7, 1)).thenReturn(Timestamp.from(ZonedDateTime.parse("2026-12-05T08:30:00+05:30[Asia/Kolkata]").toInstant()));
+		assertEquals("All shares have been looked at. The next one is due again on 5 Dec, 08:30.", service.list().getStatus());
+		when(dao.findNextDueAt(10, 20, 7, 1)).thenReturn(Timestamp.from(NOW.minusSeconds(60)));
+		assertEquals("Waiting for a free moment to look at the next share.", service.list().getStatus());
 	}
 }

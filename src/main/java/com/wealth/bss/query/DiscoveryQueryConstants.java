@@ -22,14 +22,18 @@ public final class DiscoveryQueryConstants {
 	// UPDT_DT is set by each change of where a share stands (this database has no trigger that does it), so it tells how long a share has been in its state; the daily ranking leaves it alone.
 	private static final String STOCK_COLUMNS = "U.SYMBOL, U.NAME, U.INDUSTRY, U.ISIN, U.SCORE, U.STATUS, CAST(U.RUN_ID AS TEXT) AS RUN_ID, U.EXAMINED_AT, U.RESULT, U.UPDT_DT AS CHANGED_AT";
 	public static final String FIND_IN_PROGRESS = "SELECT " + STOCK_COLUMNS + " FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.STATUS <> 'waiting' ORDER BY U.SYMBOL";
-	// The next share to look at: the best ranked one that is in the index, not looked at in the last days (the first parameter), held by nobody and not already listed. A share whose
-	// evidence was not complete is not written off: it is tried again after some hours (the second parameter), when a statement may have been filed or a fresh price stored. One whose debate still asked for more
-	// data after the further search is not written off either: it is debated again after some days (the third parameter).
-	public static final String FIND_NEXT = "SELECT " + STOCK_COLUMNS + " FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.IN_INDEX AND U.STATUS = 'waiting' AND U.SCORE IS NOT NULL "
-			+ "AND (U.EXAMINED_AT IS NULL OR U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day') OR (U.RESULT LIKE 'Evidence not complete%' AND U.EXAMINED_AT < NOW() - (? * INTERVAL '1 hour')) "
-			+ "OR (U.RESULT LIKE 'DATA REQUIRED%' AND U.EXAMINED_AT < NOW() - (? * INTERVAL '1 day'))) "
+	// When a share that was looked at may be looked at again. Parameters, in order: hours for one whose evidence was not complete, days for one whose debate still asked for more data, days for one
+	// whose debate stopped or was lost (none of these is written off), days for one that was decided.
+	private static final String DUE_AT = "(U.EXAMINED_AT + CASE WHEN U.RESULT LIKE 'Evidence not complete%' THEN ? * INTERVAL '1 hour' WHEN U.RESULT LIKE 'DATA REQUIRED%' THEN ? * INTERVAL '1 day' "
+			+ "WHEN U.RESULT LIKE 'The debate %' THEN ? * INTERVAL '1 day' ELSE ? * INTERVAL '1 day' END)";
+	// The shares the search may take: in the index, waiting, ranked, held by nobody and not already listed.
+	private static final String SEARCHABLE = "FROM WEALTH_DISCOVERY_UNIVERSE U WHERE U.IN_INDEX AND U.STATUS = 'waiting' AND U.SCORE IS NOT NULL "
 			+ "AND NOT EXISTS (SELECT 1 FROM WEALTH_INSTRUMENTS I JOIN WEALTH_HOLDINGS H ON H.INSTRUMENT_ID = I.ID AND H.STATUS = 'active' WHERE I.ASSET_CLASS = 'indian_equity' AND UPPER(I.SYMBOL) = U.SYMBOL) "
-			+ "AND NOT EXISTS (SELECT 1 FROM WEALTH_DISCOVERY_IDEAS D WHERE D.SYMBOL = U.SYMBOL AND D.STATUS = 'open') ORDER BY U.SCORE DESC, U.SYMBOL LIMIT 1";
+			+ "AND NOT EXISTS (SELECT 1 FROM WEALTH_DISCOVERY_IDEAS D WHERE D.SYMBOL = U.SYMBOL AND D.STATUS = 'open')";
+	// The next share to look at: the best ranked one that was never looked at or is due again (the parameters of DUE_AT).
+	public static final String FIND_NEXT = "SELECT " + STOCK_COLUMNS + " " + SEARCHABLE + " AND (U.EXAMINED_AT IS NULL OR " + DUE_AT + " < NOW()) ORDER BY U.SCORE DESC, U.SYMBOL LIMIT 1";
+	// When the next share is due (the parameters of DUE_AT); a moment in the past when one is due now, null when there is no share to search.
+	public static final String FIND_NEXT_DUE_AT = "SELECT MIN(COALESCE(" + DUE_AT + ", U.CRTD_DT)) " + SEARCHABLE;
 	public static final String MARK_PREPARING = "UPDATE WEALTH_DISCOVERY_UNIVERSE SET STATUS = 'preparing', RUN_ID = NULL, UPDT_DT = NOW() WHERE SYMBOL = ? AND STATUS = 'waiting'";
 	public static final String MARK_DEBATING = "UPDATE WEALTH_DISCOVERY_UNIVERSE SET STATUS = 'debating', RUN_ID = CAST(? AS UUID), UPDT_DT = NOW() WHERE SYMBOL = ?";
 	// parameters: the result text, the symbol
