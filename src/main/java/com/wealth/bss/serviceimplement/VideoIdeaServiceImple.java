@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -55,8 +54,8 @@ import com.wealth.common.model.dto.videoideas.VideoIdeaSourceDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaTrendDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeasDto;
 
-// Video ideas: the AI agent proposes topics from the week's money news; this service stores the checked ones with their trend (counted here, never by the AI), the owner's own ideas and decisions.
-// The agent gets a day, a count, earlier titles and, with a YouTube key, the week's most watched finance videos; the key never leaves this server. Nothing here builds or uploads a video.
+// Video ideas: the AI agent proposes topics from what people search and the money news; this service measures each (trend counted here, never by the AI) and stores the strongest, the owner's own ideas and decisions.
+// The agent gets only a day, a count and earlier titles; the YouTube key never leaves this server. Nothing here builds or uploads a video.
 @Service
 public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
@@ -74,6 +73,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	static final String NOTE_DAY_TAKEN = "That day already has a video planned. Pick another day.";
 	static final String NOTE_DAY_RANGE = "Pick a day from today up to one year ahead.";
 	static final String NOTE_TITLE_LISTED = "An idea with this title is already in the list.";
+	static final String NOTE_NO_SEARCHES = "What people search could not be read today; the news was used instead.";
 	private static final String DECISION_PLAN = "plan";
 	private static final int OWN_DAY_AHEAD = 365;
 	private static final LocalTime RUN_FROM = LocalTime.of(7, 0);
@@ -81,6 +81,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final Duration RETRY_AFTER = Duration.ofMinutes(30);
 	private static final int RUN_STALE_SECONDS = 600;
 	private static final int IDEAS_PER_RUN = 6;
+	// The agent is asked for more ideas than a run keeps: each is measured and the strongest stay.
+	private static final int CANDIDATES = 10;
 	private static final int COVERED_DAYS = 120;
 	private static final int COVERED_MAX = 120;
 	private static final int PROPOSED_DAYS = 14;
@@ -99,22 +101,19 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final Set<String> URGENCIES = Set.of("this_week", "this_month", "evergreen");
 	private static final String SOURCE_NEWS = "news";
 	private static final String SOURCE_VIDEO = "video";
-	private static final Set<String> SOURCE_KINDS = Set.of(SOURCE_NEWS, "date", SOURCE_VIDEO, "search");
+	// A phrase people type in YouTube's search box; its link is YouTube's own result page for it.
+	private static final String SOURCE_SUGGEST = "suggest";
+	private static final Set<String> SOURCE_KINDS = Set.of(SOURCE_NEWS, "date", SOURCE_VIDEO, "search", SOURCE_SUGGEST);
 	private static final String VIDEO_LINK = "https://www.youtube.com/watch?v=";
 	private static final Pattern VIDEO_URL = Pattern.compile("^https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}$");
-	private static final Pattern KEYWORD = Pattern.compile("^[a-z0-9 ]{2,40}$");
+	private static final Pattern RESULTS_URL = Pattern.compile("^https://www\\.youtube\\.com/results\\?search_query=[A-Za-z0-9%]{1,300}$");
+	private static final Pattern KEYWORD = Pattern.compile("^[a-z0-9 ]{2,60}$");
 	private static final int KEYWORDS_MAX = 3;
 	// Words that only look like a plural: "new" is not the singular of "news".
 	private static final Set<String> NOT_PLURAL = Set.of("news", "gas", "us", "is", "as", "has", "was", "its", "this", "pass", "less", "bus", "plus");
-	// YouTube, asked only when its key is saved: the week's most watched videos of six fixed themes, then the last 30 days of each idea's own words.
-	private static final List<String> THEMES = List.of("SIP mutual fund", "income tax India", "fixed deposit interest rate", "gold price India", "RBI repo rate EMI", "personal finance India");
-	private static final int THEME_DAYS = 7;
-	private static final int THEME_RESULTS = 10;
-	private static final int THEME_KEPT = 3;
-	private static final int WATCHED_MAX = 12;
-	private static final int LATIN_PERCENT = 70;
+	// YouTube, asked only when its key is saved: the last 30 days of videos for each idea's own search phrase.
 	private static final int TOPIC_DAYS = 30;
-	private static final int TOPIC_RESULTS = 50;
+	private static final int TOPIC_RESULTS = 25;
 	private static final int FRESH_DAYS = 7;
 	private static final long BIG_CHANNEL = 100_000L;
 	private static final int CHECK_FAILURES = 3;
@@ -345,7 +344,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		return true;
 	}
 
-	// Runs behind the request: one agent call, each idea checked again here and given its trend, then saved. A refusal is saved on the run as failed with a plain note.
+	// Runs behind the request: one agent call, each idea checked again here and measured, then the six strongest saved. A refusal is saved on the run as failed with a plain note.
 	// YouTube is asked only when its key is saved; a YouTube failure never fails the run, it only leaves the trend to the news.
 	void run(String runId, String baseUrl, String secret, LocalDate today) {
 		int headlines = 0;
@@ -355,36 +354,27 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			VideoCheck check = videoCheck();
 			ObjectNode request = mapper.createObjectNode();
 			request.put("today", today.toString());
-			request.put("max", IDEAS_PER_RUN);
+			request.put("max", CANDIDATES);
 			ArrayNode titles = request.putArray("covered");
 			covered.forEach(titles::add);
-			List<YoutubeClient.Video> watched = watched(check);
-			if (!watched.isEmpty()) {
-				ArrayNode videos = request.putArray("videos");
-				for (YoutubeClient.Video video : watched) {
-					ObjectNode one = videos.addObject();
-					one.put("id", video.id());
-					one.put("title", text(video.title(), VIDEO_TITLE_MAX));
-					one.put("channel", text(video.channel(), CHANNEL_MAX));
-					one.put("views", video.views());
-					one.put("publishedAt", LocalDate.ofInstant(video.publishedAt(), clock.getZone()).toString());
-				}
-			}
 			JsonNode answer = agent.ideas(baseUrl, secret, request);
 			headlines = Math.max(0, answer.path("headlines").asInt(0));
 			Set<String> known = new HashSet<>();
 			covered.forEach(title -> known.add(title.toLowerCase(Locale.ROOT)));
-			int kept = 0;
+			List<VideoIdeaDto> measured = new ArrayList<>();
 			for (JsonNode raw : answer.path("ideas")) {
 				VideoIdeaDto idea = clean(raw);
-				if (kept < IDEAS_PER_RUN && idea != null && known.add(idea.getTitle().toLowerCase(Locale.ROOT))) {
+				if (measured.size() < CANDIDATES && idea != null && known.add(idea.getTitle().toLowerCase(Locale.ROOT))) {
 					List<String> keywords = keywords(raw);
 					idea.setTrend(trend(raw.path("signals"), figures(check, keywords), keywords));
-					dao.insertIdea(idea, today);
-					kept++;
+					measured.add(idea);
 				}
 			}
-			dao.finishRun(runId, RUN_DONE, headlines, kept, runNote(kept, check));
+			// Most points first, then most views; equal ones keep the agent's order.
+			List<VideoIdeaDto> best = measured.stream()
+					.sorted(Comparator.comparingInt((VideoIdeaDto idea) -> idea.getTrend().getScore()).thenComparingLong(idea -> views(idea.getTrend())).reversed()).limit(IDEAS_PER_RUN).toList();
+			best.forEach(idea -> dao.insertIdea(idea, today));
+			dao.finishRun(runId, RUN_DONE, headlines, best.size(), runNote(best.size(), check, answer.path("feeds").path("phrases")));
 		} catch (AgentFailure failure) {
 			LOGGER.warn("The AI agent did not gather video ideas: " + failure.getCode());
 			dao.finishRun(runId, RUN_FAILED, headlines, 0, "The AI agent could not answer (" + cut(failure.getCode(), 60) + ").");
@@ -434,52 +424,6 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		}
 	}
 
-	// The week's most watched finance videos of the fixed themes: titles mostly in Latin letters, most viewed first, three a theme and twelve in all at most.
-	private List<YoutubeClient.Video> watched(VideoCheck check) {
-		if (check == null) {
-			return List.of();
-		}
-		Instant after = Instant.now(clock).minus(THEME_DAYS, ChronoUnit.DAYS);
-		// video id -> the first theme that listed it
-		Map<String, Integer> themeOf = new LinkedHashMap<>();
-		for (int i = 0; i < THEMES.size() && !check.stopped; i++) {
-			try {
-				for (String id : youtube.search(check.baseUrl, check.key, THEMES.get(i), after, THEME_RESULTS)) {
-					themeOf.putIfAbsent(id, i);
-				}
-			} catch (RuntimeException e) {
-				check.failed(e);
-			}
-		}
-		if (check.stopped || themeOf.isEmpty()) {
-			return List.of();
-		}
-		List<YoutubeClient.Video> found;
-		try {
-			found = youtube.videos(check.baseUrl, check.key, new ArrayList<>(themeOf.keySet()));
-		} catch (RuntimeException e) {
-			check.failed(e);
-			return List.of();
-		}
-		int[] taken = new int[THEMES.size()];
-		List<YoutubeClient.Video> kept = new ArrayList<>();
-		for (YoutubeClient.Video video : found.stream().filter(one -> mostlyLatin(one.title())).sorted(Comparator.comparingLong(YoutubeClient.Video::views).reversed()).toList()) {
-			int theme = themeOf.getOrDefault(video.id(), 0);
-			if (kept.size() < WATCHED_MAX && taken[theme] < THEME_KEPT) {
-				taken[theme]++;
-				kept.add(video);
-			}
-		}
-		return kept;
-	}
-
-	// At least 70 in 100 of the title's letters are Latin ones.
-	static boolean mostlyLatin(String title) {
-		long letters = title == null ? 0 : title.chars().filter(Character::isLetter).count();
-		long latin = title == null ? 0 : title.chars().filter(c -> c < 128 && Character.isLetter(c)).count();
-		return letters > 0 && latin * 100 >= letters * LATIN_PERCENT;
-	}
-
 	// The last 30 days of videos whose title holds one of the idea's phrases. Null when YouTube was not asked or one of its answers failed.
 	private Figures figures(VideoCheck check, List<String> keywords) {
 		if (check == null || check.stopped || keywords.isEmpty()) {
@@ -518,7 +462,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 				|| asked.length() > 3 && asked.endsWith("s") && !NOT_PLURAL.contains(asked) && word.equals(asked.substring(0, asked.length() - 1));
 	}
 
-	// The agent's search phrases for an idea: lowercase words only, three at most.
+	// The idea's search phrases as the agent sends them (the typed search first): lowercase words only, three at most.
 	private static List<String> keywords(JsonNode raw) {
 		List<String> kept = new ArrayList<>();
 		for (JsonNode node : raw.path("keywords")) {
@@ -569,14 +513,20 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		return trend;
 	}
 
+	// The views a trend rests on: the week's videos together or the month's most watched one, whichever is more; 0 without YouTube.
+	private static long views(VideoIdeaTrendDto trend) {
+		return Math.max(trend.getViews7() == null ? 0 : trend.getViews7(), trend.getTopVideoViews() == null ? 0 : trend.getTopVideoViews());
+	}
+
 	// A count of the agent's answer: null when it is not a whole number of 0 or more; never more than max.
 	private static Integer count(JsonNode node, int max) {
 		return node.isIntegralNumber() && node.asLong() >= 0 ? (int) Math.min(max, node.asLong()) : null;
 	}
 
-	// What the run's line says: that nothing new was found, and why YouTube was not counted when it was not.
-	private static String runNote(int kept, VideoCheck check) {
-		return cut(((kept == 0 ? "No new topic today." : "") + " " + (check == null ? "" : check.note)).trim(), NOTE_MAX);
+	// What the run's line says: that nothing new was found, that the agent read no search phrase (it says 0), and why YouTube was not counted.
+	private static String runNote(int kept, VideoCheck check, JsonNode phrases) {
+		String searches = phrases.isIntegralNumber() && phrases.asLong() == 0 ? NOTE_NO_SEARCHES + " " : "";
+		return cut(((kept == 0 ? "No new topic today. " : "") + searches + (check == null ? "" : check.note)).trim(), NOTE_MAX);
 	}
 
 	// One idea of the agent's answer as it is stored: text cut to size, known values only, and at least one source. Null when it cannot be used.
@@ -589,8 +539,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			String sourceTitle = text(node.path("title").asText(""), SOURCE_TEXT_MAX);
 			String url = node.path("url").asText("").trim();
 			boolean video = SOURCE_VIDEO.equals(kind);
-			// A headline needs an https link and a video its YouTube link; a date or a search may have none.
-			boolean linked = video ? VIDEO_URL.matcher(url).matches() : url.isEmpty() ? !SOURCE_NEWS.equals(kind) : url.startsWith("https://");
+			// A headline needs an https link, a video its YouTube link, a typed search its YouTube result page; a date or a trending search may have none.
+			boolean linked = video ? VIDEO_URL.matcher(url).matches() : SOURCE_SUGGEST.equals(kind) ? RESULTS_URL.matcher(url).matches() : url.isEmpty() ? !SOURCE_NEWS.equals(kind) : url.startsWith("https://");
 			if (sources.size() == SOURCES_MAX || !SOURCE_KINDS.contains(kind) || sourceTitle.isEmpty() || url.length() > SOURCE_URL_MAX || !linked) {
 				continue;
 			}

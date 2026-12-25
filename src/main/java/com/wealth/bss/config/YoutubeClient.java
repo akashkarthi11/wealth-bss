@@ -55,9 +55,9 @@ public class YoutubeClient {
 	public record Video(String id, String title, String channelId, String channel, Instant publishedAt, long views) {
 	}
 
-	// The ids of the most viewed videos for the words, published after the time given: India, English, at most max (50 at most).
+	// The ids of the videos YouTube finds most fitting for the words, published after the time given: India, at most max (50 at most).
 	public List<String> search(String baseUrl, String key, String query, Instant publishedAfter, int max) {
-		String url = root(baseUrl, key) + API + "/search?part=id&type=video&order=viewCount&regionCode=IN&relevanceLanguage=en&maxResults=" + Math.max(1, Math.min(PAGE, max))
+		String url = root(baseUrl, key) + API + "/search?part=id&type=video&order=relevance&regionCode=IN&maxResults=" + Math.max(1, Math.min(PAGE, max))
 				+ "&publishedAfter=" + encode(publishedAfter.truncatedTo(ChronoUnit.SECONDS).toString()) + "&q=" + encode(query == null ? "" : query);
 		List<String> ids = new ArrayList<>();
 		for (JsonNode item : read("search", url, key)) {
