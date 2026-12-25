@@ -88,7 +88,7 @@ class YoutubeClientTest {
 		List<String> ids = new YoutubeClient(new ExternalApiCaller(usage)).search(base + "/", KEY, "SIP mutual fund & more", AFTER, 10);
 
 		assertEquals(List.of("aaaaaaaaaa1", "bbbbbbbbb_-"), ids);
-		assertEquals(List.of("GET /youtube/v3/search?part=id&type=video&order=relevance&regionCode=IN&maxResults=10&publishedAfter=2026-12-18T01%3A35%3A00Z&q=SIP+mutual+fund+%26+more"), addresses);
+		assertEquals(List.of("GET /youtube/v3/search?part=id&type=video&videoDuration=medium&order=relevance&regionCode=IN&maxResults=10&publishedAfter=2026-12-18T01%3A35%3A00Z&q=SIP+mutual+fund+%26+more"), addresses);
 		assertEquals(List.of(KEY), keys);
 		assertFalse(addresses.get(0).contains(KEY));
 		verify(usage).recordExternal(eq("youtube-data"), eq("search"), eq(true), anyLong());

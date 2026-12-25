@@ -111,7 +111,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int KEYWORDS_MAX = 3;
 	// Words that only look like a plural: "new" is not the singular of "news".
 	private static final Set<String> NOT_PLURAL = Set.of("news", "gas", "us", "is", "as", "has", "was", "its", "this", "pass", "less", "bus", "plus");
-	// YouTube, asked only when its key is saved: the last 30 days of videos for each idea's own search phrase.
+	// YouTube, asked only when its key is saved: the last 30 days of videos (4 to 20 minutes long) for each idea's own search phrase.
 	private static final int TOPIC_DAYS = 30;
 	private static final int TOPIC_RESULTS = 25;
 	private static final int FRESH_DAYS = 7;
