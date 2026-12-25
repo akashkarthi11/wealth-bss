@@ -46,7 +46,7 @@ public class ConnectionTester {
 		return worked;
 	}
 
-	// apiKey may be null. Gemini, Anthropic and Yahoo are called on a cheap authenticated (or public) path and must answer 2xx. The AI agent (ai-agent) is asked for its health with its secret and must answer 2xx. Any other provider,
+	// apiKey may be null. Gemini, Anthropic, YouTube and Yahoo are called on a cheap authenticated (or public) path and must answer 2xx. The AI agent (ai-agent) is asked for its health with its secret and must answer 2xx. Any other provider,
 	// and Angel One (its sign-in needs more than a key), only has to answer, with its key as a bearer token when one is set.
 	private boolean probe(String provider, String baseUrl, String apiKey) {
 		String base = baseUrl.replaceAll("/+$", "");
@@ -78,6 +78,13 @@ public class ConnectionTester {
 				break;
 			case "yahoo":
 				request = HttpRequest.newBuilder(URI.create(base + "/v8/finance/chart/AAPL?range=1d&interval=1d")).header("User-Agent", "Mozilla/5.0");
+				break;
+			case "youtube-data":
+				// The key goes in a header, never in the address; the list of video categories is the cheapest read.
+				if (!hasKey) {
+					return false;
+				}
+				request = HttpRequest.newBuilder(URI.create(base + "/youtube/v3/videoCategories?part=snippet&regionCode=IN")).header("X-Goog-Api-Key", apiKey);
 				break;
 			default:
 				request = HttpRequest.newBuilder(URI.create(base));

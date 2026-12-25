@@ -26,7 +26,7 @@ public interface IfWealthVideoIdeaDao {
 	// Titles found since `since`, at most `limit`.
 	List<String> findCoveredTitles(LocalDate since, int limit);
 
-	// Saves a new idea as proposed; idea.sources is stored as JSON.
+	// Saves a new idea as proposed; idea.sources and idea.trend (may be null) are stored as JSON.
 	void insertIdea(VideoIdeaDto idea, LocalDate foundOn);
 
 	// Saves the owner's own idea as approved, with its planned day (null = none yet).

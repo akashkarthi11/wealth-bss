@@ -1004,6 +1004,8 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_ADD = "/add";
 	public static final String INTERNAL_VIDEO_IDEAS_BASE = "/wealth-service/api/v1/internal/video-ideas";
 	public static final String INTERNAL_VIDEO_IDEAS_RUN_DUE = "/run-due";
+	// The connection that holds the YouTube Data API key (Video ideas: what people watch).
+	public static final String YOUTUBE_PROVIDER = "youtube-data";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
 	public static final String USAGE_BSS = "bss";
 	public static final String USAGE_BFF = "bff";

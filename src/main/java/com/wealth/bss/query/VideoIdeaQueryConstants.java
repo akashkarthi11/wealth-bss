@@ -1,13 +1,13 @@
 package com.wealth.bss.query;
 
-// The Video ideas screen's SQL. Ids are passed as text and cast to a UUID; the sources are stored as JSON.
+// The Video ideas screen's SQL. Ids are passed as text and cast to a UUID; the sources and the trend are stored as JSON.
 public final class VideoIdeaQueryConstants {
 
 	private VideoIdeaQueryConstants() {
 	}
 
 	private static final String IDEA_COLUMNS = "CAST(ID AS TEXT) AS ID, TITLE, ANGLE, WHY_NOW, FORMAT, URGENCY, CAST(SOURCES AS TEXT) AS SOURCES, STATUS, ORIGIN, CAST(FOUND_ON AS TEXT) AS FOUND_ON, "
-			+ "CAST(PLANNED_ON AS TEXT) AS PLANNED_ON, VIDEO_ID";
+			+ "CAST(PLANNED_ON AS TEXT) AS PLANNED_ON, VIDEO_ID, CAST(TREND AS TEXT) AS TREND";
 
 	// Ideas waiting or under way, then the ones decided or found since the day given; expired ideas are never listed.
 	public static final String FIND_IDEAS = "SELECT " + IDEA_COLUMNS + " FROM WEALTH_VIDEO_IDEAS WHERE STATUS <> 'expired' AND (STATUS IN ('proposed', 'approved', 'built') OR FOUND_ON >= ?) "
@@ -18,7 +18,8 @@ public final class VideoIdeaQueryConstants {
 	// Titles found since the day given, whatever became of them: the next run is told not to repeat them.
 	public static final String FIND_COVERED_TITLES = "SELECT TITLE FROM WEALTH_VIDEO_IDEAS WHERE FOUND_ON >= ? ORDER BY FOUND_ON DESC, TITLE LIMIT ?";
 
-	public static final String INSERT_IDEA = "INSERT INTO WEALTH_VIDEO_IDEAS (TITLE, ANGLE, WHY_NOW, FORMAT, URGENCY, SOURCES, FOUND_ON) VALUES (?, ?, ?, ?, ?, CAST(? AS JSONB), ?)";
+	// TREND is the idea's trend as JSON, or null when it has none.
+	public static final String INSERT_IDEA = "INSERT INTO WEALTH_VIDEO_IDEAS (TITLE, ANGLE, WHY_NOW, FORMAT, URGENCY, SOURCES, TREND, FOUND_ON) VALUES (?, ?, ?, ?, ?, CAST(? AS JSONB), CAST(? AS JSONB), ?)";
 
 	// The owner's own idea: no news behind it, straight onto the plan (the day may be empty).
 	public static final String INSERT_OWN_IDEA = "INSERT INTO WEALTH_VIDEO_IDEAS (TITLE, ANGLE, FORMAT, URGENCY, ORIGIN, STATUS, FOUND_ON, PLANNED_ON, DECIDED_AT) "

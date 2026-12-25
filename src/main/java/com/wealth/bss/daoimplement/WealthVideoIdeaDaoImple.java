@@ -21,6 +21,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaSourceDto;
+import com.wealth.common.model.dto.videoideas.VideoIdeaTrendDto;
 
 @Repository
 public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWealthVideoIdeaDao {
@@ -63,6 +64,12 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 		} catch (JsonProcessingException e) {
 			idea.setSources(null);
 		}
+		try {
+			String trend = rs.getString("TREND");
+			idea.setTrend(trend == null || trend.isBlank() ? null : JSON.readValue(trend, VideoIdeaTrendDto.class));
+		} catch (JsonProcessingException e) {
+			idea.setTrend(null);
+		}
 		return idea;
 	}
 
@@ -76,12 +83,14 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	public void insertIdea(VideoIdeaDto idea, LocalDate foundOn) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
 		String sources;
+		String trend;
 		try {
 			sources = JSON.writeValueAsString(idea.getSources());
+			trend = idea.getTrend() == null ? null : JSON.writeValueAsString(idea.getTrend());
 		} catch (JsonProcessingException e) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_IDEA, idea.getTitle(), idea.getAngle(), idea.getWhyNow(), idea.getFormat(), idea.getUrgency(), sources, Date.valueOf(foundOn));
+		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_IDEA, idea.getTitle(), idea.getAngle(), idea.getWhyNow(), idea.getFormat(), idea.getUrgency(), sources, trend, Date.valueOf(foundOn));
 	}
 
 	@Override

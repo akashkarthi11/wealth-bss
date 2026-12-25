@@ -17,7 +17,7 @@ import com.wealth.bss.config.AiAgentClient.AgentFailure;
 import com.wealth.bss.nexus.service.IfApiUsageService;
 import com.wealth.common.logger.KarthiLogger;
 
-// The Video ideas call to the AI agent (provider ai-agent, action video_ideas). Only a day, a count and titles are sent: nothing about any user.
+// The Video ideas call to the AI agent (provider ai-agent, action video_ideas). Only a day, a count, titles and public YouTube figures are sent: nothing about any user, never the YouTube key.
 // The secret goes in a bearer header and is never logged; nothing of a request or an answer is logged. Every call is counted once as outside usage.
 @Component
 public class VideoIdeasAgentClient {
@@ -41,7 +41,7 @@ public class VideoIdeasAgentClient {
 		this.usage = usage;
 	}
 
-	// request holds today, max and covered. The agent's checked answer (headlines, ideas with their sources). AgentFailure on refusal.
+	// request holds today, max, covered and (with a YouTube key saved) videos. The agent's checked answer (headlines, ideas with their sources and news counts). AgentFailure on refusal.
 	public JsonNode ideas(String baseUrl, String secret, ObjectNode body) {
 		body.put("action", ACTION);
 		HttpRequest request;

@@ -22,6 +22,7 @@ class ConnectionTesterTest {
 	private final AtomicReference<String> seenPath = new AtomicReference<>();
 	private final AtomicReference<String> seenAuth = new AtomicReference<>();
 	private final AtomicReference<String> seenApiKey = new AtomicReference<>();
+	private final AtomicReference<String> seenGoogleKey = new AtomicReference<>();
 	private final AtomicReference<String> seenMethod = new AtomicReference<>();
 	private volatile int answer = 200;
 
@@ -33,6 +34,7 @@ class ConnectionTesterTest {
 			seenMethod.set(exchange.getRequestMethod());
 			seenAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
 			seenApiKey.set(exchange.getRequestHeaders().getFirst("x-api-key"));
+			seenGoogleKey.set(exchange.getRequestHeaders().getFirst("X-Goog-Api-Key"));
 			exchange.sendResponseHeaders(answer, -1);
 			exchange.close();
 		});
@@ -72,6 +74,21 @@ class ConnectionTesterTest {
 		assertEquals("Bearer agent-secret", seenAuth.get());
 		answer = 401;
 		assertFalse(tester.test("ai-agent", base, "wrong"));
+	}
+
+	@Test
+	void youtubeNeedsAKeyAndSendsItInAHeaderNeverInTheAddress() {
+		assertFalse(tester.test("youtube-data", base, null));
+		assertFalse(tester.test("youtube-data", base, ""));
+		assertTrue(tester.test("youtube-data", base + "/", "tube-key"));
+		assertEquals("/youtube/v3/videoCategories?part=snippet&regionCode=IN", seenPath.get());
+		assertEquals("tube-key", seenGoogleKey.get());
+		assertEquals("GET", seenMethod.get());
+		answer = 400;
+		assertFalse(tester.test("youtube-data", base, "wrong"), "YouTube answers 400 to a key it does not know");
+		answer = 403;
+		assertFalse(tester.test("youtube-data", base, "tube-key"));
+		assertFalse(tester.test("youtube-data", base, "bad\nkey"), "a key that cannot be a header is a failure, not an error");
 	}
 
 	@Test
