@@ -35,7 +35,7 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 	private static final String YOUTUBE = "youtube";
 	private static final String BLOG = "blog";
 	private static final int WEEK = 7;
-	// One count costs one of YouTube's 10,000 free units a day.
+	// One count costs two of YouTube's 10,000 free units a day.
 	private static final Duration COUNT_EVERY = Duration.ofHours(3);
 	private static final Duration RETRY_AFTER = Duration.ofMinutes(30);
 	private static final Duration LATE_AFTER = Duration.ofHours(27);
@@ -92,6 +92,7 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 		report.setViews7(week(counts, LocalDate.now(clock).minusDays(WEEK)));
 		report.setLikes(last.likes());
 		report.setComments(last.comments());
+		report.setSubscribers(newest(counts, Count::subscribers));
 		report.setGoogleClicks(last.googleClicks());
 		report.setGoogleShown(last.googleShown());
 		report.setSearches(newest(counts, Count::searches));
@@ -117,9 +118,9 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 		return Math.max(0, after.views() - before.views());
 	}
 
-	// The list of the newest count that has one.
-	private static List<ChannelCountDto> newest(List<Count> counts, Function<Count, List<ChannelCountDto>> list) {
-		return counts.stream().map(list).filter(Objects::nonNull).reduce((first, second) -> second).orElse(null);
+	// A figure or list of the newest count that has one.
+	private static <T> T newest(List<Count> counts, Function<Count, T> part) {
+		return counts.stream().map(part).filter(Objects::nonNull).reduce((first, second) -> second).orElse(null);
 	}
 
 	@Override
@@ -133,6 +134,16 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 		worker.execute(this::count);
 	}
 
+	// The channel's subscribers; null when YouTube does not say, so the other totals are still saved.
+	private Long subscribers(String baseUrl, String key, String channelId) {
+		try {
+			return youtube.subscribers(baseUrl, key, List.of(channelId)).get(channelId);
+		} catch (RuntimeException e) {
+			LOGGER.warn("The YouTube subscribers could not be counted (" + e.getClass().getSimpleName() + ")");
+			return null;
+		}
+	}
+
 	private void count() {
 		try {
 			WealthConnectionEntity row = connectionDao.findAll().stream().filter(one -> WealthServiceConstants.YOUTUBE_PROVIDER.equals(one.getProvider()) && one.isEnabled()).findFirst().orElse(null);
@@ -144,7 +155,7 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 			YoutubeClient.Totals totals = youtube.totals(row.getBaseUrl(), key, ids);
 			// No video at all in the answer is no count: it would show a drop to 0.
 			if (totals.videos() > 0) {
-				dao.saveYoutube(LocalDate.now(clock), totals.videos(), totals.views(), totals.likes(), totals.comments());
+				dao.saveYoutube(LocalDate.now(clock), totals.videos(), totals.views(), totals.likes(), totals.comments(), subscribers(row.getBaseUrl(), key, totals.channelId()));
 			}
 		} catch (RuntimeException e) {
 			nextCount = Instant.now(clock).plus(RETRY_AFTER);

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -71,7 +72,7 @@ class ChannelReportServiceImpleTest {
 	}
 
 	private static Count count(String source, int daysAgo, long views, List<ChannelCountDto> searches) {
-		return new Count(source, TODAY.minusDays(daysAgo), 2, views, 3L, null, null, null, searches, null, NOW.minusSeconds(86_400L * daysAgo));
+		return new Count(source, TODAY.minusDays(daysAgo), 2, views, 3L, null, daysAgo == 1 ? 7L : null, null, null, searches, null, NOW.minusSeconds(86_400L * daysAgo));
 	}
 
 	@Test
@@ -82,6 +83,8 @@ class ChannelReportServiceImpleTest {
 		assertEquals(List.of("youtube", "blog"), reports.stream().map(ChannelReportDto::getSource).toList());
 		ChannelReportDto tube = reports.get(0);
 		assertEquals(95, tube.getViews());
+		// Not known in the newest count: the last known number stays.
+		assertEquals(7L, tube.getSubscribers());
 		assertEquals(55, tube.getViews7());
 		assertEquals(List.of("2026-12-30=21", "2027-01-05=60", "2027-01-06=0"), tube.getDays().stream().map(day -> day.getLabel() + "=" + day.getCount()).toList());
 		assertEquals("itr", tube.getSearches().get(0).getLabel());
@@ -100,7 +103,7 @@ class ChannelReportServiceImpleTest {
 	}
 
 	private static Count items(int daysAgo, int items) {
-		return new Count("youtube", TODAY.minusDays(daysAgo), items, 10, null, null, null, null, null, null, NOW);
+		return new Count("youtube", TODAY.minusDays(daysAgo), items, 10, null, null, null, null, null, null, null, NOW);
 	}
 
 	@Test
@@ -113,18 +116,27 @@ class ChannelReportServiceImpleTest {
 
 	@Test
 	void countsOnceEveryThreeHours() {
-		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1));
+		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1, "UC1"));
+		when(youtube.subscribers(TUBE, "key", List.of("UC1"))).thenReturn(Map.of("UC1", 4L));
 		service.countDue();
 		service.countDue();
-		verify(dao, times(1)).saveYoutube(TODAY, 1, 19, 0, 1);
+		verify(dao, times(1)).saveYoutube(TODAY, 1, 19, 0, 1, 4L);
 		when(clock.instant()).thenReturn(NOW.plusSeconds(3 * 3600));
 		service.countDue();
 		verify(youtube, times(2)).totals(TUBE, "key", IDS);
 	}
 
 	@Test
+	void theTotalsAreSavedWhenTheSubscribersAreNotKnown() {
+		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1, "UC1"));
+		when(youtube.subscribers(any(), any(), any())).thenThrow(new ExternalApiException(Code.SLOW_DOWN, "used up"));
+		service.countDue();
+		verify(dao).saveYoutube(TODAY, 1, 19, 0, 1, null);
+	}
+
+	@Test
 	void aFailureIsTriedAgainAfterHalfAnHourAndSavesNothing() {
-		when(youtube.totals(any(), any(), any())).thenThrow(new ExternalApiException(Code.SLOW_DOWN, "used up")).thenReturn(new Totals(0, 0, 0, 0));
+		when(youtube.totals(any(), any(), any())).thenThrow(new ExternalApiException(Code.SLOW_DOWN, "used up")).thenReturn(new Totals(0, 0, 0, 0, ""));
 		service.countDue();
 		when(clock.instant()).thenReturn(NOW.plusSeconds(29 * 60));
 		service.countDue();
@@ -132,7 +144,7 @@ class ChannelReportServiceImpleTest {
 		when(clock.instant()).thenReturn(NOW.plusSeconds(31 * 60));
 		service.countDue();
 		verify(youtube, times(2)).totals(any(), any(), any());
-		verify(dao, never()).saveYoutube(any(), anyInt(), anyLong(), anyLong(), anyLong());
+		verify(dao, never()).saveYoutube(any(), anyInt(), anyLong(), anyLong(), anyLong(), any());
 	}
 
 	@Test

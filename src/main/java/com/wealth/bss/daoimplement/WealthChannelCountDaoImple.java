@@ -31,7 +31,7 @@ public class WealthChannelCountDaoImple extends WealthBaseDaoImple implements If
 	public List<Count> findSince(LocalDate since) {
 		return jdbcTemplate.query(ChannelCountQueryConstants.FIND_SINCE,
 				(rs, n) -> new Count(rs.getString("SOURCE"), LocalDate.parse(rs.getString("DAY")), rs.getInt("ITEMS"), rs.getLong("VIEWS"), rs.getObject("LIKES", Long.class),
-						rs.getObject("COMMENTS", Long.class), rs.getObject("GOOGLE_CLICKS", Long.class), rs.getObject("GOOGLE_SHOWN", Long.class), lines(rs.getString("SEARCHES")),
+						rs.getObject("COMMENTS", Long.class), rs.getObject("SUBSCRIBERS", Long.class), rs.getObject("GOOGLE_CLICKS", Long.class), rs.getObject("GOOGLE_SHOWN", Long.class), lines(rs.getString("SEARCHES")),
 						lines(rs.getString("ORIGINS")), rs.getTimestamp("COUNTED_AT").toInstant()),
 				Date.valueOf(since));
 	}
@@ -52,8 +52,8 @@ public class WealthChannelCountDaoImple extends WealthBaseDaoImple implements If
 
 	@Override
 	@Transactional
-	public void saveYoutube(LocalDate day, int videos, long views, long likes, long comments) {
+	public void saveYoutube(LocalDate day, int videos, long views, long likes, long comments, Long subscribers) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
-		jdbcTemplate.update(ChannelCountQueryConstants.SAVE_YOUTUBE, Date.valueOf(day), videos, views, likes, comments);
+		jdbcTemplate.update(ChannelCountQueryConstants.SAVE_YOUTUBE, Date.valueOf(day), videos, views, likes, comments, subscribers);
 	}
 }

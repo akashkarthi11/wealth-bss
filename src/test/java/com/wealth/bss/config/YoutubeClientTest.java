@@ -239,9 +239,9 @@ class YoutubeClientTest {
 
 	@Test
 	void addsUpTheVideosAndCountsAHiddenFigureAsZero() {
-		answer = "{\"items\":[{\"id\":\"TZVoQ9mnOrU\",\"statistics\":{\"viewCount\":\"4\",\"likeCount\":\"2\",\"commentCount\":\"1\"}},{\"id\":\"oWhOSadUxR4\",\"statistics\":{\"viewCount\":\"15\"}}]}";
-		assertEquals(new YoutubeClient.Totals(2, 19, 2, 1), new YoutubeClient().totals(base, KEY, List.of("TZVoQ9mnOrU", "oWhOSadUxR4", "not an id")));
-		assertEquals(List.of("GET /youtube/v3/videos?part=statistics&id=TZVoQ9mnOrU%2CoWhOSadUxR4"), addresses);
+		answer = "{\"items\":[{\"id\":\"TZVoQ9mnOrU\",\"snippet\":{\"channelId\":\"UC1\"},\"statistics\":{\"viewCount\":\"4\",\"likeCount\":\"2\",\"commentCount\":\"1\"}},{\"id\":\"oWhOSadUxR4\",\"statistics\":{\"viewCount\":\"15\"}}]}";
+		assertEquals(new YoutubeClient.Totals(2, 19, 2, 1, "UC1"), new YoutubeClient().totals(base, KEY, List.of("TZVoQ9mnOrU", "oWhOSadUxR4", "not an id")));
+		assertEquals(List.of("GET /youtube/v3/videos?part=snippet,statistics&id=TZVoQ9mnOrU%2CoWhOSadUxR4"), addresses);
 		assertEquals(List.of(KEY), keys);
 	}
 }

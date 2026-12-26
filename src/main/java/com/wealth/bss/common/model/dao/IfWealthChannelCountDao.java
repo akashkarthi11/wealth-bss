@@ -10,7 +10,7 @@ import com.wealth.common.model.dto.videoideas.ChannelCountDto;
 public interface IfWealthChannelCountDao {
 
 	// One source's totals on one day; a null list was not counted that day.
-	record Count(String source, LocalDate day, int items, long views, Long likes, Long comments, Long googleClicks, Long googleShown, List<ChannelCountDto> searches, List<ChannelCountDto> origins,
+	record Count(String source, LocalDate day, int items, long views, Long likes, Long comments, Long subscribers, Long googleClicks, Long googleShown, List<ChannelCountDto> searches, List<ChannelCountDto> origins,
 			Instant countedAt) {
 	}
 
@@ -20,6 +20,6 @@ public interface IfWealthChannelCountDao {
 	// The YouTube ids of the uploaded videos whose public time has come.
 	List<String> findPublicVideoIds();
 
-	// Saves the day's YouTube totals; a later count of the same day replaces the earlier one.
-	void saveYoutube(LocalDate day, int videos, long views, long likes, long comments);
+	// Saves the day's YouTube totals; a later count of the same day replaces the earlier one. Null subscribers = not known this time, the day keeps what it had.
+	void saveYoutube(LocalDate day, int videos, long views, long likes, long comments, Long subscribers);
 }
