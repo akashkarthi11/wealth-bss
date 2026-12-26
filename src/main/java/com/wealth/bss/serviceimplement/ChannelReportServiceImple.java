@@ -34,7 +34,6 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 	private static final KarthiLogger LOGGER = new KarthiLogger(ChannelReportServiceImple.class);
 	private static final String YOUTUBE = "youtube";
 	private static final String BLOG = "blog";
-	private static final int DAYS_READ = 60;
 	private static final int WEEK = 7;
 	// One count costs one of YouTube's 10,000 free units a day.
 	private static final Duration COUNT_EVERY = Duration.ofHours(3);
@@ -69,7 +68,8 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 
 	@Override
 	public List<ChannelReportDto> reports() {
-		List<Count> counts = dao.findSince(LocalDate.now(clock).minusDays(DAYS_READ));
+		// Every count from the first day on: the report shows the growth since the start.
+		List<Count> counts = dao.findSince(LocalDate.EPOCH);
 		List<ChannelReportDto> reports = new ArrayList<>();
 		for (String source : List.of(YOUTUBE, BLOG)) {
 			List<Count> own = counts.stream().filter(count -> source.equals(count.source())).toList();
@@ -98,7 +98,9 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 		report.setOrigins(newest(counts, Count::origins));
 		List<ChannelCountDto> days = new ArrayList<>();
 		for (int i = 1; i < counts.size(); i++) {
-			days.add(new ChannelCountDto(counts.get(i).day().toString(), gained(counts.get(i - 1), counts.get(i))));
+			Count before = counts.get(i - 1);
+			Count after = counts.get(i);
+			days.add(new ChannelCountDto(after.day().toString(), gained(before, after), Math.max(0, after.items() - before.items())));
 		}
 		report.setDays(days);
 		return report;

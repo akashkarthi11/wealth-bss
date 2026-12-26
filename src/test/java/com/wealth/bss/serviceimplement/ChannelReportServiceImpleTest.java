@@ -76,7 +76,7 @@ class ChannelReportServiceImpleTest {
 
 	@Test
 	void eachDayShowsWhatItAddedAndTheWeekStartsSevenDaysBack() {
-		when(dao.findSince(TODAY.minusDays(60))).thenReturn(List.of(count("blog", 0, 51, null), count("youtube", 9, 19, null), count("youtube", 7, 40, List.of(new ChannelCountDto("itr", 4))),
+		when(dao.findSince(LocalDate.EPOCH)).thenReturn(List.of(count("blog", 0, 51, null), count("youtube", 9, 19, null), count("youtube", 7, 40, List.of(new ChannelCountDto("itr", 4))),
 				count("youtube", 1, 100, null), count("youtube", 0, 95, null)));
 		List<ChannelReportDto> reports = service.reports();
 		assertEquals(List.of("youtube", "blog"), reports.stream().map(ChannelReportDto::getSource).toList());
@@ -91,6 +91,16 @@ class ChannelReportServiceImpleTest {
 		// The blog's first count: no day to compare with, so the week is everything.
 		assertEquals(51, reports.get(1).getViews7());
 		assertTrue(reports.get(1).getDays().isEmpty());
+	}
+
+	@Test
+	void aDaySaysHowManyVideosCameOutAndOneTakenDownIsNotCounted() {
+		when(dao.findSince(any())).thenReturn(List.of(items(3, 0), items(2, 2), items(1, 1), items(0, 4)));
+		assertEquals(List.of(2, 0, 3), service.reports().get(0).getDays().stream().map(ChannelCountDto::getItems).toList());
+	}
+
+	private static Count items(int daysAgo, int items) {
+		return new Count("youtube", TODAY.minusDays(daysAgo), items, 10, null, null, null, null, null, null, NOW);
 	}
 
 	@Test
