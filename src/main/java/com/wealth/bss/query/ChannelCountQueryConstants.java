@@ -1,0 +1,17 @@
+package com.wealth.bss.query;
+
+// The SQL of the YouTube and blog reports. The searches and origins are stored as JSON.
+public final class ChannelCountQueryConstants {
+
+	private ChannelCountQueryConstants() {
+	}
+
+	public static final String FIND_SINCE = "SELECT SOURCE, CAST(DAY AS TEXT) AS DAY, ITEMS, VIEWS, LIKES, COMMENTS, GOOGLE_CLICKS, GOOGLE_SHOWN, CAST(SEARCHES AS TEXT) AS SEARCHES, "
+			+ "CAST(ORIGINS AS TEXT) AS ORIGINS, COUNTED_AT FROM WEALTH_CHANNEL_COUNTS WHERE DAY >= ? ORDER BY SOURCE, DAY";
+
+	public static final String FIND_PUBLIC_VIDEO_IDS = "SELECT DISTINCT VIDEO_ID FROM WEALTH_VIDEO_IDEAS WHERE STATUS = 'uploaded' AND VIDEO_ID IS NOT NULL AND (PUBLISH_AT IS NULL OR PUBLISH_AT <= NOW())";
+
+	// The searches and origins of the day are left as the laptop sent them.
+	public static final String SAVE_YOUTUBE = "INSERT INTO WEALTH_CHANNEL_COUNTS (SOURCE, DAY, ITEMS, VIEWS, LIKES, COMMENTS) VALUES ('youtube', ?, ?, ?, ?, ?) "
+			+ "ON CONFLICT (SOURCE, DAY) DO UPDATE SET ITEMS = EXCLUDED.ITEMS, VIEWS = EXCLUDED.VIEWS, LIKES = EXCLUDED.LIKES, COMMENTS = EXCLUDED.COMMENTS, COUNTED_AT = NOW()";
+}

@@ -55,6 +55,10 @@ public class YoutubeClient {
 	public record Video(String id, String title, String channelId, String channel, Instant publishedAt, long views) {
 	}
 
+	// The channel's public videos added up; videos = how many YouTube showed (a private one is not shown to a key).
+	public record Totals(int videos, long views, long likes, long comments) {
+	}
+
 	// The ids of the videos YouTube finds most fitting for the words, published after the time given: India, 4 to 20 minutes long (so no Shorts), at most max (50 at most).
 	public List<String> search(String baseUrl, String key, String query, Instant publishedAfter, int max) {
 		String url = root(baseUrl, key) + API + "/search?part=id&type=video&videoDuration=medium&order=relevance&regionCode=IN&maxResults=" + Math.max(1, Math.min(PAGE, max))
@@ -87,6 +91,27 @@ public class YoutubeClient {
 			}
 		}
 		return result;
+	}
+
+	// Views, likes and comments of all the videos together, 50 ids a call; a hidden count is 0.
+	public Totals totals(String baseUrl, String key, List<String> ids) {
+		String root = root(baseUrl, key);
+		List<String> asked = ids.stream().filter(id -> id != null && VIDEO_ID.matcher(id).matches()).distinct().toList();
+		int videos = 0;
+		long views = 0;
+		long likes = 0;
+		long comments = 0;
+		for (int from = 0; from < asked.size(); from += PAGE) {
+			String url = root + API + "/videos?part=statistics&id=" + encode(String.join(",", asked.subList(from, Math.min(asked.size(), from + PAGE))));
+			for (JsonNode item : read("videos", url, key)) {
+				JsonNode statistics = item.path("statistics");
+				videos++;
+				views += count(statistics.path("viewCount"));
+				likes += count(statistics.path("likeCount"));
+				comments += count(statistics.path("commentCount"));
+			}
+		}
+		return new Totals(videos, views, likes, comments);
 	}
 
 	// Subscribers of each channel, 50 ids a call; 0 when the channel hides the count.

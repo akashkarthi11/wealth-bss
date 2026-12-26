@@ -46,6 +46,7 @@ import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.VideoIdeasAgentClient;
 import com.wealth.bss.config.YoutubeClient;
+import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -70,6 +71,7 @@ class VideoIdeaServiceImpleTest {
 	private SettingsCipher cipher;
 	private VideoIdeasAgentClient agent;
 	private YoutubeClient youtube;
+	private IfChannelReportService reports;
 	private IfRequestContextService context;
 	private VideoIdeaServiceImple service;
 
@@ -80,6 +82,7 @@ class VideoIdeaServiceImpleTest {
 		cipher = mock(SettingsCipher.class);
 		agent = mock(VideoIdeasAgentClient.class);
 		youtube = mock(YoutubeClient.class);
+		reports = mock(IfChannelReportService.class);
 		context = mock(IfRequestContextService.class);
 		service = at(NOW);
 		when(connections.findAll()).thenReturn(List.of(connection(true)));
@@ -91,7 +94,7 @@ class VideoIdeaServiceImpleTest {
 
 	// The run is made on the calling thread, so a test sees its result at once.
 	private VideoIdeaServiceImple at(Instant now) {
-		return new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, context, KEY, Clock.fixed(now, INDIA), Runnable::run);
+		return new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, reports, context, KEY, Clock.fixed(now, INDIA), Runnable::run);
 	}
 
 	private static final String TUBE = "https://www.googleapis.com";
@@ -271,7 +274,8 @@ class VideoIdeaServiceImpleTest {
 	void theTickNeedsTheServiceKey() {
 		assertThrows(KarthiException.class, () -> service.runDue("wrong"));
 		assertThrows(KarthiException.class, () -> service.runDue(null));
-		assertThrows(KarthiException.class, () -> new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, context, "", Clock.fixed(NOW, INDIA), Runnable::run).runDue(""));
+		verifyNoInteractions(reports);
+		assertThrows(KarthiException.class, () -> new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, reports, context, "", Clock.fixed(NOW, INDIA), Runnable::run).runDue(""));
 		verifyNoInteractions(dao);
 	}
 
@@ -286,6 +290,7 @@ class VideoIdeaServiceImpleTest {
 		when(dao.startRun(TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Why SIPs are being stopped", NEWS) + "]"));
 		assertEquals(1, service.runDue(KEY));
+		verify(reports).countDue();
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 
 		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(1, 0, NOW));

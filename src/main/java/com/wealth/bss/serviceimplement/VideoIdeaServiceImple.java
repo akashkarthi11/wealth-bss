@@ -43,6 +43,7 @@ import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.VideoIdeasAgentClient;
 import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfVideoIdeaService;
 import com.wealth.common.generic.BaseError;
@@ -149,6 +150,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private final SettingsCipher cipher;
 	private final VideoIdeasAgentClient agent;
 	private final YoutubeClient youtube;
+	private final IfChannelReportService channelReports;
 	private final IfRequestContextService requestContextService;
 	private final String serviceKey;
 	private final Clock clock;
@@ -157,8 +159,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	@Autowired
 	public VideoIdeaServiceImple(IfWealthVideoIdeaDao dao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, VideoIdeasAgentClient agent, YoutubeClient youtube,
-			IfRequestContextService requestContextService, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(dao, connectionDao, cipher, agent, youtube, requestContextService, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
+			IfChannelReportService channelReports, IfRequestContextService requestContextService, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(dao, connectionDao, cipher, agent, youtube, channelReports, requestContextService, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "video-ideas");
 			thread.setDaemon(true);
 			return thread;
@@ -166,12 +168,13 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	}
 
 	VideoIdeaServiceImple(IfWealthVideoIdeaDao dao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, VideoIdeasAgentClient agent, YoutubeClient youtube,
-			IfRequestContextService requestContextService, String serviceKey, Clock clock, Executor worker) {
+			IfChannelReportService channelReports, IfRequestContextService requestContextService, String serviceKey, Clock clock, Executor worker) {
 		this.dao = dao;
 		this.connectionDao = connectionDao;
 		this.cipher = cipher;
 		this.agent = agent;
 		this.youtube = youtube;
+		this.channelReports = channelReports;
 		this.requestContextService = requestContextService;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
@@ -292,6 +295,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		if (serviceKey.isEmpty() || presentedKey == null || !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), presentedKey.getBytes(StandardCharsets.UTF_8))) {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
+		channelReports.countDue();
 		LocalDate today = LocalDate.now(clock);
 		if (LocalTime.now(clock).isBefore(RUN_FROM) || today.equals(settledDay)) {
 			return 0;
@@ -587,6 +591,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			view.setLastRunKept(last.kept());
 			view.setLastRunAt(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(last.startedAt().atZone(clock.getZone())));
 		}
+		view.setReports(channelReports.reports());
 		view.setNote(note);
 		return view;
 	}
