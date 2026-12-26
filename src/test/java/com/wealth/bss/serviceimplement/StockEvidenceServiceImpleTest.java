@@ -745,4 +745,47 @@ class StockEvidenceServiceImpleTest {
 		when(nse.xbrl("https://nsearchives.nseindia.in/renamed.xml")).thenReturn(XBRL);
 		assertTrue(service.collectOne(USER, "NEWHAL").startsWith("statement failed"), "a filing without an ISIN proves nothing");
 	}
+
+	private static WealthResearchSourceEntity filed(String id, String category, String extra) {
+		WealthResearchSourceEntity row = new WealthResearchSourceEntity();
+		row.setId(id);
+		row.setTitle("Hindustan Aeronautics Limited: " + category);
+		row.setExcerpt("HAL has informed the Exchange about " + category);
+		row.setUrl("https://nsearchives.nseindia.in/" + id + ".pdf");
+		row.setEvidence("{\"category\":\"" + category + "\"" + extra + "}");
+		return row;
+	}
+
+	@Test
+	void theDocumentsOfImportantFilingsAreReadOnceAndTheirTextIsKeptWithTheListing() throws Exception {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(sources.findRecentAnnouncements("HAL", 120)).thenReturn(List.of(filed("esop", "ESOP/ESOS/ESPS", ""), filed("done", "Credit Rating", ",\"document_read_at\":\"2026-12-01T00:00:00Z\""),
+				filed("rating", "Credit Rating", ""), filed("gone", "Acquisition", "")));
+		when(nse.document(eq("https://nsearchives.nseindia.in/rating.pdf"), org.mockito.ArgumentMatchers.anyInt())).thenReturn("not a pdf".getBytes());
+		when(nse.document(eq("https://nsearchives.nseindia.in/gone.pdf"), org.mockito.ArgumentMatchers.anyInt())).thenThrow(new NseFilingClient.NotFound("NSE does not have that document (HTTP 404)"));
+
+		service.collect();
+
+		verify(nse, never()).document(eq("https://nsearchives.nseindia.in/esop.pdf"), org.mockito.ArgumentMatchers.anyInt());
+		verify(nse, never()).document(eq("https://nsearchives.nseindia.in/done.pdf"), org.mockito.ArgumentMatchers.anyInt());
+		ArgumentCaptor<String> added = ArgumentCaptor.forClass(String.class);
+		verify(sources).addToEvidence(eq("owner"), eq("rating"), added.capture());
+		verify(sources).addToEvidence(eq("owner"), eq("gone"), any());
+		JsonNode unread = new ObjectMapper().readTree(added.getValue());
+		assertTrue(unread.has("document_read_at") && !unread.has("document_text"), "marked, so it is not asked for again");
+	}
+
+	@Test
+	void whenNseRefusesADocumentTheRestWaitsForTheNextCollectionAndNothingIsMarked() {
+		when(investments.findHeldInstruments()).thenReturn(List.of(stock("HAL")));
+		when(nse.latestFiling("HAL")).thenReturn(Optional.empty());
+		when(sources.findRecentAnnouncements("HAL", 120)).thenReturn(List.of(filed("one", "Credit Rating", ""), filed("two", "Acquisition", "")));
+		when(nse.document(any(), org.mockito.ArgumentMatchers.anyInt())).thenThrow(new NseFilingClient.Unavailable("NSE refused the request (HTTP 403)"));
+
+		assertEquals(1, service.collect().getStocks());
+
+		verify(nse, org.mockito.Mockito.times(1)).document(any(), org.mockito.ArgumentMatchers.anyInt());
+		verify(sources, never()).addToEvidence(any(), any(), any());
+	}
 }

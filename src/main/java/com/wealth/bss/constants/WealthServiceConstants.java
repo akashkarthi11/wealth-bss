@@ -789,6 +789,10 @@ public final class WealthServiceConstants {
 	public static final int TECHNICAL_MIN_CLOSES = 50;
 	public static final int TECHNICAL_MAX_AGE_DAYS = 7;
 	public static final int ANNOUNCEMENT_FIRST_DAYS = 120;
+	// How many filed documents are read for a share: before its debate, and in the daily collection of all held shares. A document over the size limit is not opened.
+	public static final int FILINGS_READ_ONE_SHARE = 6;
+	public static final int FILINGS_READ_DAILY = 2;
+	public static final int FILING_MAX_BYTES = 4 * 1024 * 1024;
 	public static final String SOURCE_TYPE_SHAREHOLDING = "shareholding_pattern";
 	public static final String SOURCE_TYPE_BOARD_MEETING = "board_meeting";
 	public static final String SOURCE_TYPE_SEGMENTS = "segment_results";

@@ -1,6 +1,7 @@
 package com.wealth.bss.config;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.math.BigDecimal;
 import java.net.URLEncoder;
@@ -372,6 +373,44 @@ public class NseFilingClient {
 			throw new IllegalStateException("The file is over the 5 MB safety limit");
 		}
 		return text;
+	}
+
+	// A filed document (PDF) as it is, for the text to be read from it; the same address check as an XBRL document. IllegalArgumentException when it is over the size given (nothing is wrong with NSE then).
+	public byte[] document(String address, int maxBytes) {
+		URI uri = safeUri(address);
+		if (uri == null || !allowed.test(uri)) {
+			throw new IllegalArgumentException("The filing address is not an NSE https address");
+		}
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(SECONDS)).header("User-Agent", AGENT).header("Accept", "application/pdf, */*;q=0.1").header("Referer", REFERER).GET().build();
+			HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+			try (InputStream body = response.body()) {
+				if (response.statusCode() == 404) {
+					throw new NotFound("NSE does not have that document (HTTP 404)");
+				}
+				if (response.statusCode() < 200 || response.statusCode() >= 300) {
+					LOGGER.warn("NSE refused a document: HTTP " + response.statusCode());
+					throw new Unavailable("NSE refused the request (HTTP " + response.statusCode() + ")");
+				}
+				worked = true;
+				byte[] bytes = body.readNBytes(maxBytes + 1);
+				if (bytes.length > maxBytes) {
+					throw new IllegalArgumentException("The document is over the size limit");
+				}
+				return bytes;
+			}
+		} catch (IOException e) {
+			throw new Unavailable("NSE could not be reached");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new Unavailable("NSE call was interrupted");
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, "document", worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
 	}
 
 	private JsonNode json(String address) {

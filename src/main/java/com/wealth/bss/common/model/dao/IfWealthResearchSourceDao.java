@@ -26,6 +26,12 @@ public interface IfWealthResearchSourceDao {
 	// The newest stored technical-indicator row of each ticker (the figures are in its evidence JSON).
 	List<WealthResearchSourceEntity> findLatestTechnicals();
 
+	// The announcements of a ticker filed in the last days given, newest first, at most 60.
+	List<WealthResearchSourceEntity> findRecentAnnouncements(String ticker, int days);
+
+	// Adds these fields (a JSON object) to the evidence of one shared source; the fields already there stay.
+	void addToEvidence(String actor, String id, String json);
+
 	// Per ticker: how many NSE announcements and news items are stored, and the newest one's time and category.
 	List<WealthAnnouncementSummaryEntity> findAnnouncementSummaries();
 }

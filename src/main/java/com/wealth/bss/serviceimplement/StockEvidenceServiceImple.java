@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -30,6 +32,8 @@ import com.wealth.bss.common.model.entity.WealthAnnouncementSummaryEntity;
 import com.wealth.bss.common.model.entity.WealthDailyCloseEntity;
 import com.wealth.bss.common.model.entity.WealthInstrumentEntity;
 import com.wealth.bss.common.model.entity.WealthResearchSourceEntity;
+import com.wealth.bss.config.FilingImportance;
+import com.wealth.bss.config.FilingText;
 import com.wealth.bss.config.NseFilingClient;
 import com.wealth.bss.config.NseFilingClient.Announcement;
 import com.wealth.bss.config.NseFilingClient.BoardMeeting;
@@ -136,8 +140,9 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 			int meeting = meetings(symbol);
 			pause(pauseMillis * ONE_SHARE_PAUSE_FACTOR);
 			int news = announce(symbol);
+			int read = news < 0 ? 0 : readFilings(symbol, WealthServiceConstants.FILINGS_READ_ONE_SHARE, pauseMillis * ONE_SHARE_PAUSE_FACTOR);
 			boolean technicals = technical(instrument);
-			String note = "statement " + statement + (held < 0 ? ", shareholding failed" : "") + (meeting < 0 ? ", board meetings failed" : "") + (news < 0 ? ", announcements failed" : ", " + news + " announcements")
+			String note = "statement " + statement + (held < 0 ? ", shareholding failed" : "") + (meeting < 0 ? ", board meetings failed" : "") + (news < 0 ? ", announcements failed" : ", " + news + " announcements") + (read > 0 ? ", " + read + " filings read" : "")
 					+ (technicals ? ", technical figures stored" : ", no technical figures");
 			LOGGER.info("Stock evidence for one share: " + note);
 			return note;
@@ -328,6 +333,7 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 				announcementFailed.add(instrument.getSymbol());
 			} else {
 				result.setAnnouncements(result.getAnnouncements() + news);
+				readFilings(instrument.getSymbol(), WealthServiceConstants.FILINGS_READ_DAILY, pauseMillis);
 			}
 			if (technical(instrument)) {
 				result.setTechnicals(result.getTechnicals() + 1);
@@ -660,6 +666,61 @@ public class StockEvidenceServiceImple implements IfStockEvidenceService {
 		} catch (IllegalStateException | IllegalArgumentException e) {
 			LOGGER.warn("Announcements could not be collected: " + e.getMessage());
 			return -1;
+		}
+	}
+
+	// Opens the documents of the share's most important recent filings that were not opened before, at most `most`, and keeps the passage that says something with the stored announcement: the listing
+	// alone is one line ("has informed the Exchange about Credit Rating"). A document that cannot be read is marked, so it is not asked for again; when NSE refuses, the rest waits for the next
+	// collection. Returns how many were read. Never fails a collection.
+	private int readFilings(String symbol, int most, long pause) {
+		int read = 0;
+		try {
+			List<WealthResearchSourceEntity> worth = sourceDao.findRecentAnnouncements(symbol, WealthServiceConstants.ANNOUNCEMENT_FIRST_DAYS).stream()
+					.filter(row -> importance(row) >= FilingImportance.WORTH_READING && row.getUrl() != null && row.getUrl().toLowerCase(Locale.ROOT).endsWith(".pdf"))
+					.sorted(Comparator.comparingDouble(StockEvidenceServiceImple::importance).reversed()).limit(WealthServiceConstants.FILINGS_READ_ONE_SHARE).toList();
+			int asked = 0;
+			for (WealthResearchSourceEntity row : worth) {
+				if (asked >= most) {
+					break;
+				}
+				if (evidenceOf(row).has("document_read_at")) {
+					continue;
+				}
+				pause(pause);
+				asked++;
+				String passage = null;
+				try {
+					passage = FilingText.read(nse.document(row.getUrl(), WealthServiceConstants.FILING_MAX_BYTES));
+				} catch (NseFilingClient.NotFound | IllegalArgumentException e) {
+					LOGGER.info("A filed document could not be used: " + e.getMessage());
+				}
+				ObjectNode found = MAPPER.createObjectNode();
+				found.put("document_read_at", Instant.now().toString());
+				if (passage == null) {
+					found.put("note", "The one-line listing NSE gives for the filing. The filed document could not be read.");
+				} else {
+					found.put("document_text", passage);
+					found.put("content_kind", "filed_document_extract");
+					found.put("note", "document_text holds the company's own words, taken from the filed document (… marks what was left out). It is what the company states, not an independent check.");
+					read++;
+				}
+				sourceDao.addToEvidence(WealthServiceConstants.ACTOR_OWNER, row.getId(), found.toString());
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("The filed documents could not be read: " + e.getClass().getSimpleName() + " " + e.getMessage());
+		}
+		return read;
+	}
+
+	private static double importance(WealthResearchSourceEntity row) {
+		return FilingImportance.weight(evidenceOf(row).path("category").asText(""), row.getTitle() + " " + row.getExcerpt());
+	}
+
+	private static JsonNode evidenceOf(WealthResearchSourceEntity row) {
+		try {
+			return MAPPER.readTree(row.getEvidence() == null ? "{}" : row.getEvidence());
+		} catch (JsonProcessingException e) {
+			return MAPPER.createObjectNode();
 		}
 	}
 

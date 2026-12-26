@@ -64,6 +64,20 @@ public class WealthResearchSourceDaoImple extends WealthBaseDaoImple implements 
 	}
 
 	@Override
+	public List<WealthResearchSourceEntity> findRecentAnnouncements(String ticker, int days) {
+		return jdbcTemplate.query(QueryConstants.FIND_RECENT_ANNOUNCEMENTS, new BeanPropertyRowMapper<>(WealthResearchSourceEntity.class), ticker, days);
+	}
+
+	@Override
+	@Transactional
+	public void addToEvidence(String actor, String id, String json) {
+		WealthResearchSourceEntity source = new WealthResearchSourceEntity();
+		source.setActor(actor);
+		setActor(source);
+		jdbcTemplate.update(QueryConstants.ADD_TO_RESEARCH_EVIDENCE, json, id);
+	}
+
+	@Override
 	public List<WealthAnnouncementSummaryEntity> findAnnouncementSummaries() {
 		return jdbcTemplate.query(QueryConstants.FIND_ANNOUNCEMENT_SUMMARIES, new BeanPropertyRowMapper<>(WealthAnnouncementSummaryEntity.class));
 	}

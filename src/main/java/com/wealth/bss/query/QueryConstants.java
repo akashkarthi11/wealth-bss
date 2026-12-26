@@ -889,6 +889,11 @@ public final class QueryConstants {
 			+ "FROM WEALTH_STOCK_ADVISOR_PREDICTIONS P JOIN WEALTH_STOCK_ADVISOR_RUNS R ON R.ID = P.RUN_ID LEFT JOIN WEALTH_STOCK_ADVISOR_EVALUATIONS E ON E.PREDICTION_ID = P.ID "
 			+ "ORDER BY P.AS_OF DESC LIMIT 1000";
 
+	// the announcements of a ticker a debate can still read (its document read or not), newest first; what was read in a filed document, added to its stored evidence
+	public static final String FIND_RECENT_ANNOUNCEMENTS = "SELECT S.ID, S.TICKER, S.SOURCE_TYPE, S.TITLE, S.URL, S.PUBLISHED_AT, S.EXCERPT, CAST(S.EVIDENCE AS TEXT) AS EVIDENCE FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES S "
+			+ "WHERE S.RUN_ID IS NULL AND S.TICKER = ? AND S.PUBLISHER = 'NSE' AND S.SOURCE_TYPE = 'corporate_announcement' AND S.PUBLISHED_AT > NOW() - (? * INTERVAL '1 day') ORDER BY S.PUBLISHED_AT DESC LIMIT 60";
+	public static final String ADD_TO_RESEARCH_EVIDENCE = "UPDATE WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES SET EVIDENCE = COALESCE(EVIDENCE, '{}'::JSONB) || CAST(? AS JSONB) WHERE ID = CAST(? AS UUID) AND RUN_ID IS NULL";
+
 	// the newest announcement or news item NSE listed for a ticker, and per ticker how many are stored, the newest one's time and category
 	public static final String FIND_LATEST_ANNOUNCEMENT_AT = "SELECT MAX(PUBLISHED_AT) FROM WEALTH_STOCK_ADVISOR_RESEARCH_SOURCES WHERE RUN_ID IS NULL AND TICKER = ? AND PUBLISHER = 'NSE' "
 			+ "AND SOURCE_TYPE IN ('corporate_announcement', 'news')";
