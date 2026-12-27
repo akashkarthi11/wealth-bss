@@ -126,6 +126,9 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int TOP_STORIES_MAX = 60;
 	private static final int DEADLINE_MAX = 366;
 	private static final int SENT_MAX = 100;
+	private static final int REJECTED_MAX = 2;
+	private static final int REJECTED_TITLE_MAX = 45;
+	private static final int REJECTED_SEARCH_MAX = 25;
 	private static final int STORY_DAYS_MAX = 7;
 	private static final int STORY_DAYS_USUAL = 2;
 	// Trend points. News stories: 30 or more 2, 5 or more 1. A top story, a trending search, a money date within 14 days: 1 each.
@@ -551,7 +554,20 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		addReason(why, count(dropped.path("ungrounded")), "not answering a search");
 		addReason(why, count(dropped.path("unsafe")), "promising a return or giving a tip");
 		addReason(why, count(dropped.path("unreadable")), "incomplete");
-		return "The AI sent " + sent + (sent == 1 ? " idea" : " ideas") + asks + " and none could be used" + (why.isEmpty() ? "" : ": " + String.join(", ", why)) + ".";
+		return "The AI sent " + sent + (sent == 1 ? " idea" : " ideas") + asks + " and none could be used" + (why.isEmpty() ? "" : ": " + String.join(", ", why)) + "." + rejectedNote(answer.path("rejected"));
+	}
+
+	// The first titles that answered no search, each with the search the AI named: two at most, shortened so that the note stays in its column.
+	private static String rejectedNote(JsonNode rejected) {
+		List<String> shown = new ArrayList<>();
+		for (JsonNode one : rejected) {
+			String title = text(one.path("title").asText(""), REJECTED_TITLE_MAX);
+			String search = text(one.path("search").asText(""), REJECTED_SEARCH_MAX);
+			if (shown.size() < REJECTED_MAX && !title.isEmpty()) {
+				shown.add("\"" + title + "\" (" + (search.isEmpty() ? "no search named" : "for: " + search) + ")");
+			}
+		}
+		return shown.isEmpty() ? "" : " Not used: " + String.join("; ", shown) + ".";
 	}
 
 	private static void addReason(List<String> why, int count, String reason) {

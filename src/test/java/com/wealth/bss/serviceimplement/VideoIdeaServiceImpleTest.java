@@ -590,6 +590,22 @@ class VideoIdeaServiceImpleTest {
 	}
 
 	@Test
+	void anEmptyRunShowsTwoTitlesThatAnsweredNoSearch() throws Exception {
+		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2");
+		String head = "{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":96},\"ideas\":[],\"sent\":3,\"asks\":1,\"dropped\":{\"ungrounded\":3},\"rejected\":";
+		when(agent.ideas(anyString(), anyString(), any())).thenReturn(
+				MAPPER.readTree(head + "[{\"title\":\"Why SIPs stopped\",\"search\":\"upi pin\"},{\"title\":\"<b>Banks</b> cut rates\",\"search\":\"\"},{\"title\":\"Third\"}]}"),
+				MAPPER.readTree(head + "[7,{\"title\":\"" + "a".repeat(90) + "\",\"search\":\"" + "b".repeat(90) + "\"},{\"title\":\"" + "c".repeat(90) + "\"}]}"));
+
+		service.gather();
+		service.gather();
+
+		String said = "The AI sent 3 ideas and none could be used: 3 not answering a search. Not used: ";
+		verify(dao).finishRun("run-1", "done", 40, 0, said + "\"Why SIPs stopped\" (for: upi pin); \"Banks cut rates\" (no search named).");
+		verify(dao).finishRun("run-2", "done", 40, 0, said + "\"" + "a".repeat(45) + "\" (for: " + "b".repeat(25) + "); \"" + "c".repeat(45) + "\" (no search named).");
+	}
+
+	@Test
 	void anEmptyRunSaysWhatTheAiSentAndWhyNothingWasKept() throws Exception {
 		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2", "run-3", "run-4");
 		String head = "{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":96},\"ideas\":[],";
