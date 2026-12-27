@@ -20,9 +20,8 @@ public final class VideoUploadQueryConstants {
 
 	public static final String COUNT_UNFINISHED = "SELECT COUNT(*) FROM WEALTH_VIDEO_UPLOADS WHERE CHANNEL_ID = CAST(? AS UUID) AND STATE IN " + UNFINISHED;
 
-	// The days in India, from the day given, that already hold a video of the channel: planned for another idea, uploaded with that public day, or claimed for it.
-	public static final String FIND_TAKEN_DAYS = "SELECT CAST(PLANNED_ON AS TEXT) AS DAY FROM WEALTH_VIDEO_IDEAS WHERE CHANNEL_ID = CAST(? AS UUID) AND ID <> CAST(? AS UUID) AND STATUS IN ('approved', 'built') AND PLANNED_ON >= ? "
-			+ "UNION SELECT CAST(CAST(PUBLISH_AT AT TIME ZONE 'Asia/Kolkata' AS DATE) AS TEXT) FROM WEALTH_VIDEO_IDEAS WHERE CHANNEL_ID = CAST(? AS UUID) AND ID <> CAST(? AS UUID) AND STATUS = 'uploaded' "
+	// Days that hold a real video: uploaded, or being uploaded. The planned day of an idea not made yet holds nothing.
+	public static final String FIND_TAKEN_DAYS = "SELECT CAST(CAST(PUBLISH_AT AT TIME ZONE 'Asia/Kolkata' AS DATE) AS TEXT) AS DAY FROM WEALTH_VIDEO_IDEAS WHERE CHANNEL_ID = CAST(? AS UUID) AND ID <> CAST(? AS UUID) AND STATUS = 'uploaded' "
 			+ "AND CAST(PUBLISH_AT AT TIME ZONE 'Asia/Kolkata' AS DATE) >= ? "
 			+ "UNION SELECT CAST(CAST(PUBLISH_AT AT TIME ZONE 'Asia/Kolkata' AS DATE) AS TEXT) FROM WEALTH_VIDEO_UPLOADS WHERE CHANNEL_ID = CAST(? AS UUID) AND IDEA_ID <> CAST(? AS UUID) AND STATE <> 'released' "
 			+ "AND CAST(PUBLISH_AT AT TIME ZONE 'Asia/Kolkata' AS DATE) >= ?";

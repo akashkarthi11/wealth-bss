@@ -601,7 +601,8 @@ public class AiUploadServiceImple implements IfAiUploadService {
 	}
 
 	// The idea's own day at the channel's time for its kind when that is free and far enough ahead; else the next free upload day of the channel.
-	// One video a day per channel: a day planned for another idea, or holding another upload, is taken.
+	// One video a day per channel: a day that holds another video, uploaded or being uploaded, is taken. Plans of ideas not made yet hold no day,
+	// so an idea whose own day is gone takes the next upload day and keeps its place in the order.
 	private Instant publicTime(VideoChannelDto channel, String format, String plannedOn, String ideaId) {
 		ZoneId zone = clock.getZone();
 		LocalDate today = LocalDate.now(clock);

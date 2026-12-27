@@ -51,7 +51,7 @@ public class WealthVideoUploadDaoImple extends WealthBaseDaoImple implements IfW
 	@Override
 	public List<LocalDate> findTakenDays(String channelId, String ideaId, LocalDate from) {
 		java.sql.Date day = java.sql.Date.valueOf(from);
-		return jdbcTemplate.query(VideoUploadQueryConstants.FIND_TAKEN_DAYS, (rs, n) -> LocalDate.parse(rs.getString("DAY")), channelId, ideaId, day, channelId, ideaId, day, channelId, ideaId, day);
+		return jdbcTemplate.query(VideoUploadQueryConstants.FIND_TAKEN_DAYS, (rs, n) -> LocalDate.parse(rs.getString("DAY")), channelId, ideaId, day, channelId, ideaId, day);
 	}
 
 	@Override
