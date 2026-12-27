@@ -35,8 +35,12 @@ public class ExternalApiCaller {
 		}
 	}
 
-	// The answer as it came, whatever its status.
-	public record Reply(int status, String body) {
+	// The answer as it came, whatever its status. location = its Location header (null when it has none).
+	public record Reply(int status, String body, String location) {
+
+		public Reply(int status, String body) {
+			this(status, body, null);
+		}
 
 		public boolean ok() {
 			return status >= 200 && status < 300;
@@ -84,7 +88,7 @@ public class ExternalApiCaller {
 		boolean worked = false;
 		try {
 			HttpResponse<String> response = http.send(call.request(), HttpResponse.BodyHandlers.ofString());
-			T result = reader.apply(new Reply(response.statusCode(), response.body()));
+			T result = reader.apply(new Reply(response.statusCode(), response.body(), response.headers().firstValue("Location").orElse(null)));
 			worked = true;
 			return result;
 		} catch (HttpTimeoutException e) {

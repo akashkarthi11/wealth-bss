@@ -1016,6 +1016,16 @@ public final class WealthServiceConstants {
 	// The channel's kept YouTube sign-in: ask Google whether it still works, or forget it.
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CHECK = "/channels/youtube/check";
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_FORGET = "/channels/youtube/forget";
+	// AI keys and guides (admin), and the one public call an AI makes with its key.
+	public static final String VIDEO_IDEAS_AI_KEYS = "/ai-keys";
+	public static final String VIDEO_IDEAS_AI_KEY_CREATE = "/ai-keys/create";
+	public static final String VIDEO_IDEAS_AI_KEY_REVOKE = "/ai-keys/revoke";
+	public static final String VIDEO_IDEAS_AI_KEY_CALLS = "/ai-keys/calls";
+	public static final String VIDEO_IDEAS_GUIDES = "/guides";
+	public static final String VIDEO_IDEAS_GUIDE_SAVE = "/guides/save";
+	public static final String VIDEO_IDEAS_GUIDE_RESTORE = "/guides/restore";
+	public static final String AI_KEY_BASE = "/wealth-service/api/v1/ai-key";
+	public static final String AI_KEY_CALL = "/call";
 	public static final String INTERNAL_VIDEO_IDEAS_BASE = "/wealth-service/api/v1/internal/video-ideas";
 	public static final String INTERNAL_VIDEO_IDEAS_RUN_DUE = "/run-due";
 	// The Rupee Basics blog, read inside the app. The owner's laptop sends the posts. Admin only.

@@ -19,12 +19,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.constants.WealthServiceConstants;
 
 // YouTube Data API reads for Video ideas: a search, the videos' titles and views, the channels' subscribers. Public figures only; nothing about any user is sent.
 // The key goes in the X-Goog-Api-Key header, never in the address, and is never logged. Every call is counted once as outside usage (provider youtube-data).
 // access() asks Google whether a channel's kept sign-in still works; the sign-in and the token it gives are never logged.
+// The calls that take a token act for the channel itself: open an upload, read an own video, playlist, first comment. An upload address is never logged.
 @Component
 public class YoutubeClient {
 
@@ -45,8 +49,24 @@ public class YoutubeClient {
 	// Google's words for a sign-in that is over: ended or taken back, or its client is gone.
 	private static final Set<String> SIGNIN_OVER = Set.of("invalid_grant", "invalid_client", "unauthorized_client", "deleted_client");
 
+	private static final String GOOGLE_API = "https://www.googleapis.com";
+	private static final String UPLOAD = "/upload/youtube/v3";
+	private static final String JSON_TYPE = "application/json; charset=UTF-8";
+	// YouTube's category "Education", as every video of the laptop's maker has.
+	private static final String CATEGORY = "27";
+	private static final int RESUME_INCOMPLETE = 308;
+	private static final int NOT_FOUND = 404;
+	private static final int GONE = 410;
+	private static final Pattern REASON = Pattern.compile("^[A-Za-z]{1,40}$");
+	private static final Pattern LANGUAGE = Pattern.compile("^[a-z]{2}$");
+	private static final Pattern PLAYLIST_ID = Pattern.compile("^[A-Za-z0-9_-]{10,60}$");
+	private static final Set<String> IMAGE_TYPES = Set.of("image/png", "image/jpeg");
+	public static final Set<String> VIDEO_TYPES = Set.of("video/mp4", "video/quicktime", "video/webm", "video/x-matroska");
+	private static final ObjectMapper JSON = new ObjectMapper();
+
 	private final ExternalApiCaller caller;
 	private final String tokenUrl;
+	private final String apiRoot;
 
 	public YoutubeClient() {
 		this(new ExternalApiCaller(null));
@@ -54,13 +74,19 @@ public class YoutubeClient {
 
 	@Autowired
 	public YoutubeClient(ExternalApiCaller caller) {
-		this(caller, TOKEN_URL);
+		this(caller, TOKEN_URL, GOOGLE_API);
 	}
 
 	// A test points the sign-in address at a local server.
 	YoutubeClient(ExternalApiCaller caller, String tokenUrl) {
+		this(caller, tokenUrl, GOOGLE_API);
+	}
+
+	// A test points the calls made with a token at a local server too.
+	YoutubeClient(ExternalApiCaller caller, String tokenUrl, String apiRoot) {
 		this.caller = caller;
 		this.tokenUrl = tokenUrl;
+		this.apiRoot = apiRoot;
 	}
 
 	// What Google gives for a kept sign-in: a short-lived token and the rights it carries (Google's scope addresses, a space between them).
@@ -174,6 +200,248 @@ public class YoutubeClient {
 			}
 		}
 		return result;
+	}
+
+	// A title and description in one language.
+	public record Text(String title, String description) {
+	}
+
+	// What a new video is opened with. language = the language of the sound; texts = title and description in other languages, by language code.
+	// bytes = the size of the file (0 = not said); fileType such as video/mp4.
+	public record NewVideo(String title, String description, List<String> tags, String language, Instant publishAt, Map<String, Text> texts, long bytes, String fileType) {
+	}
+
+	// A video as the channel that owns it sees it; publishAt is null when no public time is set.
+	public record OwnVideo(String id, String channelId, String title, String privacy, Instant publishAt, String uploadStatus) {
+	}
+
+	// What an upload address says: still waiting for the file, done (with the video's id), or no longer there.
+	public record Session(State state, String videoId) {
+
+		public enum State {
+			WAITING, DONE, GONE
+		}
+	}
+
+	// Opens an upload for a video that is always Private, with the time YouTube makes it public. Returns the address the file is sent to.
+	// Sending to that address needs no sign-in (seen 2026-12-28): the address itself is the proof, so it is handed out and never logged.
+	public String openVideo(String token, NewVideo video) {
+		if (video == null || video.publishAt() == null || blank(video.title()) || blank(video.description()) || !language(video.language()) || !VIDEO_TYPES.contains(video.fileType())) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The video's details are not complete");
+		}
+		ObjectNode body = JSON.createObjectNode();
+		ObjectNode snippet = body.putObject("snippet").put("title", video.title()).put("description", video.description()).put("categoryId", CATEGORY)
+				.put("defaultLanguage", video.language()).put("defaultAudioLanguage", video.language());
+		ArrayNode tags = snippet.putArray("tags");
+		(video.tags() == null ? List.<String>of() : video.tags()).forEach(tags::add);
+		body.putObject("status").put("privacyStatus", "private").put("selfDeclaredMadeForKids", false).put("publishAt", video.publishAt().truncatedTo(ChronoUnit.SECONDS).toString());
+		boolean translated = video.texts() != null && !video.texts().isEmpty();
+		if (translated) {
+			ObjectNode texts = body.putObject("localizations");
+			video.texts().forEach((code, text) -> {
+				if (!language(code) || text == null || blank(text.title()) || blank(text.description())) {
+					throw new ExternalApiException(Code.CONFIG_ERROR, "The video's details are not complete");
+				}
+				texts.putObject(code).put("title", text.title()).put("description", text.description());
+			});
+		}
+		HttpRequest.Builder request = signed(UPLOAD + "/videos?uploadType=resumable&part=snippet,status" + (translated ? ",localizations" : ""), token).header("Content-Type", JSON_TYPE)
+				.header("X-Upload-Content-Type", video.fileType());
+		if (video.bytes() > 0) {
+			request.header("X-Upload-Content-Length", String.valueOf(video.bytes()));
+		}
+		return open("videos.insert", request.POST(BodyPublishers.ofString(body.toString())).build());
+	}
+
+	// Opens an upload for the thumbnail of an own video; the address the picture is sent to.
+	public String openThumbnail(String token, String videoId, String imageType) {
+		if (!IMAGE_TYPES.contains(imageType)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "A thumbnail is a PNG or JPG picture");
+		}
+		HttpRequest request = signed(UPLOAD + "/thumbnails/set?uploadType=resumable&videoId=" + videoId(videoId), token).header("X-Upload-Content-Type", imageType).POST(BodyPublishers.noBody()).build();
+		return open("thumbnails.set", request);
+	}
+
+	// Opens an upload for a captions file (SRT) of an own video in one language; the address the file is sent to.
+	public String openCaptions(String token, String videoId, String language) {
+		if (!language(language)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The captions language is not usable");
+		}
+		ObjectNode body = JSON.createObjectNode();
+		body.putObject("snippet").put("videoId", videoId(videoId)).put("language", language).put("name", "").put("isDraft", false);
+		HttpRequest request = signed(UPLOAD + "/captions?uploadType=resumable&part=snippet", token).header("Content-Type", JSON_TYPE).header("X-Upload-Content-Type", "application/octet-stream")
+				.POST(BodyPublishers.ofString(body.toString())).build();
+		return open("captions.insert", request);
+	}
+
+	// Asks a video's upload address how far it is. No sign-in is sent: the address is the proof.
+	public Session session(String address) {
+		String root = ExternalApiCaller.root(LABEL, apiRoot) + UPLOAD + "/videos?";
+		if (address == null || !address.startsWith(root)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The upload address is not usable");
+		}
+		HttpRequest request = ExternalApiCaller.request(address).header("Content-Range", "bytes */*").PUT(BodyPublishers.noBody()).build();
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, "upload.status", request, true), reply -> {
+			int status = reply.status();
+			if (status == RESUME_INCOMPLETE) {
+				return new Session(Session.State.WAITING, null);
+			}
+			if (status == NOT_FOUND || status == GONE) {
+				return new Session(Session.State.GONE, null);
+			}
+			if (!reply.ok()) {
+				throw new ExternalApiException(ExternalApiCaller.codeOf(status), status, "YouTube answered HTTP " + status + " for the upload");
+			}
+			String id = reply.json().path("id").asText("");
+			if (!VIDEO_ID.matcher(id).matches()) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, status, "YouTube sent an answer that could not be read");
+			}
+			return new Session(Session.State.DONE, id);
+		});
+	}
+
+	// One video as its own channel sees it, private ones too; null when YouTube shows none with that id to this sign-in.
+	public OwnVideo video(String token, String videoId) {
+		HttpRequest request = signed(API + "/videos?part=snippet,status&id=" + videoId(videoId), token).GET().build();
+		JsonNode items = items("videos.own", request, true);
+		if (items.isEmpty()) {
+			return null;
+		}
+		JsonNode item = items.get(0);
+		JsonNode status = item.path("status");
+		return new OwnVideo(item.path("id").asText(""), item.path("snippet").path("channelId").asText(""), item.path("snippet").path("title").asText(""), status.path("privacyStatus").asText(""),
+				instant(status.path("publishAt").asText("")), status.path("uploadStatus").asText(""));
+	}
+
+	// The id of the channel's playlist with exactly this title; a public one is made when there is none.
+	public String playlist(String token, String title, String description) {
+		if (blank(title)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The playlist has no title");
+		}
+		for (JsonNode item : items("playlists.list", signed(API + "/playlists?part=snippet&mine=true&maxResults=" + PAGE, token).GET().build(), true)) {
+			if (title.equals(item.path("snippet").path("title").asText(""))) {
+				return playlistId(item.path("id").asText(""));
+			}
+		}
+		ObjectNode body = JSON.createObjectNode();
+		body.putObject("snippet").put("title", title).put("description", description == null ? "" : description);
+		body.putObject("status").put("privacyStatus", "public");
+		HttpRequest request = signed(API + "/playlists?part=snippet,status", token).header("Content-Type", JSON_TYPE).POST(BodyPublishers.ofString(body.toString())).build();
+		return playlistId(one("playlists.insert", request).path("id").asText(""));
+	}
+
+	// Puts an own video into an own playlist; false when it was already there.
+	public boolean addToPlaylist(String token, String playlistId, String videoId) {
+		String list = playlistId(playlistId);
+		String video = videoId(videoId);
+		if (!items("playlistItems.list", signed(API + "/playlistItems?part=contentDetails&maxResults=1&playlistId=" + list + "&videoId=" + video, token).GET().build(), true).isEmpty()) {
+			return false;
+		}
+		ObjectNode body = JSON.createObjectNode();
+		ObjectNode snippet = body.putObject("snippet").put("playlistId", list);
+		snippet.putObject("resourceId").put("kind", "youtube#video").put("videoId", video);
+		one("playlistItems.insert", signed(API + "/playlistItems?part=snippet", token).header("Content-Type", JSON_TYPE).POST(BodyPublishers.ofString(body.toString())).build());
+		return true;
+	}
+
+	// Posts a comment as the channel on its own video; the comment's id.
+	public String comment(String token, String videoId, String text) {
+		if (blank(text)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The comment is empty");
+		}
+		ObjectNode body = JSON.createObjectNode();
+		body.putObject("snippet").put("videoId", videoId(videoId)).putObject("topLevelComment").putObject("snippet").put("textOriginal", text);
+		String id = one("commentThreads.insert", signed(API + "/commentThreads?part=snippet", token).header("Content-Type", JSON_TYPE).POST(BodyPublishers.ofString(body.toString())).build()).path("id").asText("");
+		if (id.isBlank()) {
+			throw new ExternalApiException(Code.MAPPING_FAILED, "YouTube sent an answer that could not be read");
+		}
+		return id;
+	}
+
+	// A request that carries the channel's token; a blank token is never sent.
+	private HttpRequest.Builder signed(String path, String token) {
+		if (blank(token)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The YouTube sign-in is not usable");
+		}
+		try {
+			return ExternalApiCaller.request(ExternalApiCaller.root(LABEL, apiRoot) + path).header("Authorization", "Bearer " + token);
+		} catch (IllegalArgumentException e) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The YouTube sign-in is not usable");
+		}
+	}
+
+	// Sends an opening call; the upload address YouTube names in its Location header. Never tried twice: each one is counted by YouTube.
+	private String open(String endpoint, HttpRequest request) {
+		String root = ExternalApiCaller.root(LABEL, apiRoot) + UPLOAD + "/";
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, endpoint, request, false), reply -> {
+			if (!reply.ok()) {
+				throw signedRefusal(reply);
+			}
+			if (reply.location() == null || !reply.location().startsWith(root)) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, reply.status(), "YouTube gave no upload address");
+			}
+			return reply.location();
+		});
+	}
+
+	// The "items" list of an answer to a call made with a token.
+	private JsonNode items(String endpoint, HttpRequest request, boolean retry) {
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, endpoint, request, retry), reply -> {
+			if (!reply.ok()) {
+				throw signedRefusal(reply);
+			}
+			JsonNode items = reply.json().path("items");
+			if (!items.isArray()) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, reply.status(), "YouTube sent an answer that could not be read");
+			}
+			return items;
+		});
+	}
+
+	// The answer to a write made with a token; a write is never tried twice.
+	private JsonNode one(String endpoint, HttpRequest request) {
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, endpoint, request, false), reply -> {
+			if (!reply.ok()) {
+				throw signedRefusal(reply);
+			}
+			return reply.json();
+		});
+	}
+
+	// Why YouTube refused a call made with a token; only the status and the reason code of the answer are read.
+	private static ExternalApiException signedRefusal(ExternalApiCaller.Reply reply) {
+		int status = reply.status();
+		String reason = reply.json().path("error").path("errors").path(0).path("reason").asText("");
+		if (status == UNAUTHORIZED) {
+			return new ExternalApiException(Code.AUTH_REFUSED, status, "YouTube did not accept the sign-in");
+		}
+		if (status == TOO_MANY || status == FORBIDDEN && LIMIT_REASONS.contains(reason)) {
+			return new ExternalApiException(Code.SLOW_DOWN, status, "YouTube's free daily limit is used up");
+		}
+		String said = REASON.matcher(reason).matches() ? " (" + reason + ")" : "";
+		return new ExternalApiException(status >= 500 ? Code.REMOTE_ERROR : Code.REFUSED, status, "YouTube answered HTTP " + status + said);
+	}
+
+	private static String videoId(String id) {
+		if (id == null || !VIDEO_ID.matcher(id).matches()) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The video id is not usable");
+		}
+		return id;
+	}
+
+	private static String playlistId(String id) {
+		if (id == null || !PLAYLIST_ID.matcher(id).matches()) {
+			throw new ExternalApiException(Code.MAPPING_FAILED, "YouTube sent a playlist that could not be read");
+		}
+		return id;
+	}
+
+	private static boolean language(String code) {
+		return code != null && LANGUAGE.matcher(code).matches();
+	}
+
+	private static boolean blank(String value) {
+		return value == null || value.isBlank();
 	}
 
 	// The address for a call that carries the key: a blank key is never sent.

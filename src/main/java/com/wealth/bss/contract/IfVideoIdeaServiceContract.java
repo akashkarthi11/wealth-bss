@@ -9,8 +9,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.AiKeyDto;
+import com.wealth.common.model.dto.videoideas.AiKeysDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
+import com.wealth.common.model.dto.videoideas.VideoGuideDto;
+import com.wealth.common.model.dto.videoideas.VideoGuidesDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeasDto;
@@ -44,4 +48,32 @@ public interface IfVideoIdeaServiceContract {
 
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_FORGET)
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelYoutube(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	// The AI keys of the signed-in user. The key itself is in the answer to a create only, the one time it is shown.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEYS)
+	ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeys() throws KarthiException;
+
+	// name and channelIds (empty = every channel).
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_CREATE)
+	ResponseEntity<ApiResponse<AiKeysDto, Void>> createAiKey(@RequestBody AiKeyDto request) throws KarthiException;
+
+	// Only the id is read.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_REVOKE)
+	ResponseEntity<ApiResponse<AiKeysDto, Void>> revokeAiKey(@RequestBody AiKeyDto request) throws KarthiException;
+
+	// The newest calls; with an id, of that key only.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_CALLS)
+	ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeyCalls(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
+
+	// channelId (none = the first channel) and, for the list of versions, kind.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_GUIDES)
+	ResponseEntity<ApiResponse<VideoGuidesDto, Void>> guides(@RequestBody(required = false) VideoGuideDto request) throws KarthiException;
+
+	// channelId, kind and body: saved as a new version.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_GUIDE_SAVE)
+	ResponseEntity<ApiResponse<VideoGuidesDto, Void>> saveGuide(@RequestBody VideoGuideDto request) throws KarthiException;
+
+	// channelId, kind and version: the text of that version is saved as a new version.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_GUIDE_RESTORE)
+	ResponseEntity<ApiResponse<VideoGuidesDto, Void>> restoreGuide(@RequestBody VideoGuideDto request) throws KarthiException;
 }
