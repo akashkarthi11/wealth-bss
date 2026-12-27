@@ -19,13 +19,17 @@ import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.common.utils.security.PasswordUtil;
 import com.wealth.bss.config.PersonMatcher;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfAdminService;
 import com.wealth.bss.serviceinterface.IfCustomerUserService;
+import com.wealth.bss.serviceinterface.IfGmailService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.assembler.GenericAssembler;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.ThreadLocalDto;
+import com.wealth.common.model.dto.admin.UserRemovedDto;
+import com.wealth.common.model.dto.customer.AccountDeleteRequestDto;
 import com.wealth.common.model.dto.customer.LoginRequestDto;
 import com.wealth.common.model.dto.customer.LoginResponseDto;
 import com.wealth.common.model.dto.customer.PasswordChangeRequestDto;
@@ -55,11 +59,15 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 	private final String accessKey;
 	private final EnvironmentSettings environmentSettings;
 	private final long tokenLifetimeSeconds;
+	private final IfAdminService adminService;
+	private final IfGmailService gmailService;
 
 	public CustomerUserServiceImple(IfWealthUserDao wealthUserDao, PasswordUtil passwordUtil,
 			LoginRateLimiter rateLimiter, IfRequestContextService requestContextService, JwtTokenUtil jwtTokenUtil,
 			EnvironmentSettings environmentSettings, @Value("${wealth.access.key:}") String accessKey,
-			@Value("${jwt.access-token-lifetime-seconds:3600}") long tokenLifetimeSeconds) {
+			@Value("${jwt.access-token-lifetime-seconds:3600}") long tokenLifetimeSeconds, IfAdminService adminService, IfGmailService gmailService) {
+		this.adminService = adminService;
+		this.gmailService = gmailService;
 		this.wealthUserDao = wealthUserDao;
 		this.passwordUtil = passwordUtil;
 		this.rateLimiter = rateLimiter;
@@ -218,6 +226,19 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 		if (user == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);
 		}
+		String emailKey = requireCurrentPassword(user, current);
+		throwOnPasswordProblem(next);
+		WealthUserEntity updated = wealthUserDao.updatePassword(credentialFor(user.getEmail(), next));
+		if (updated == null) {
+			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		rateLimiter.reset(emailKey);
+		requestContextService.evict(updated.getId());
+		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+	}
+
+	// The signed-in user proves it is them. A wrong password counts like a failed sign-in. Gives back the limiter key, to clear once the action is done.
+	private String requireCurrentPassword(WealthUserEntity user, String current) {
 		String emailKey = WealthServiceConstants.LOGIN_EMAIL_KEY_PREFIX + user.getEmail();
 		if (rateLimiter.count(emailKey) >= WealthServiceConstants.LOGIN_EMAIL_LIMIT) {
 			throw new KarthiException(BaseError.TOO_MANY_LOGIN_ATTEMPTS);
@@ -229,14 +250,48 @@ public class CustomerUserServiceImple implements IfCustomerUserService {
 			rateLimiter.attempt(emailKey, WealthServiceConstants.LOGIN_EMAIL_LIMIT, WealthServiceConstants.AUTH_WINDOW_SECONDS);
 			throw new KarthiException(BaseError.PASSWORD_MISMATCH);
 		}
-		throwOnPasswordProblem(next);
-		WealthUserEntity updated = wealthUserDao.updatePassword(credentialFor(user.getEmail(), next));
-		if (updated == null) {
+		return emailKey;
+	}
+
+	@Override
+	public void deleteOwnAccount(AccountDeleteRequestDto request) {
+		String methodName = "deleteOwnAccount";
+		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
+		ThreadLocalDto context = RequestHeaderUtil.getThreadLocalDto();
+		if (context == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);
 		}
+		String current = requirePassword(request == null ? null : request.getCurrentPassword());
+		PaginationDto lookup = new PaginationDto();
+		lookup.setId(context.getUserId());
+		WealthUserEntity user = wealthUserDao.findById(lookup);
+		if (user == null) {
+			throw new KarthiException(BaseError.USER_NOT_FOUND);
+		}
+		// The demo sign-in is shared by many people, and one active admin must always remain.
+		if (WealthServiceConstants.ROLE_DEMO.equals(user.getRole())) {
+			throw new KarthiException(BaseError.DEMO_ACCOUNT_KEPT);
+		}
+		if (WealthServiceConstants.ROLE_ADMIN.equals(user.getRole()) && activeAdmins() <= 1) {
+			throw new KarthiException(BaseError.ONLY_ADMIN_ACCOUNT);
+		}
+		String emailKey = requireCurrentPassword(user, current);
+		if (request.getEmail() == null || !request.getEmail().trim().equalsIgnoreCase(user.getEmail())) {
+			throw new KarthiException(BaseError.USER_REMOVE_EMAIL_MISMATCH);
+		}
+		try {
+			gmailService.endAccessAtGoogle();
+		} catch (RuntimeException e) {
+			// Google not answering never stops the deletion: the tokens are deleted here either way.
+			LOGGER.warn("Gmail access could not be ended at Google: " + e.getClass().getSimpleName());
+		}
+		UserRemovedDto removed = adminService.removeAccount(user.getId(), user.getEmail(), true);
 		rateLimiter.reset(emailKey);
-		requestContextService.evict(updated.getId());
-		LOGGER.info(WealthServiceConstants.EXITING + methodName);
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | tables=" + removed.getTables() + " rows=" + removed.getRows());
+	}
+
+	private long activeAdmins() {
+		return wealthUserDao.findAll().stream().filter(one -> WealthServiceConstants.ROLE_ADMIN.equals(one.getRole()) && !Boolean.FALSE.equals(one.getActive())).count();
 	}
 
 	private static String blankToNull(String text) {

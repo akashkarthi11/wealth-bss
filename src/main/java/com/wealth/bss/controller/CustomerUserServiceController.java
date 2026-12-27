@@ -10,6 +10,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.customer.AccountDeleteRequestDto;
 import com.wealth.common.model.dto.customer.LoginRequestDto;
 import com.wealth.common.model.dto.customer.LoginResponseDto;
 import com.wealth.common.model.dto.customer.PasswordChangeRequestDto;
@@ -85,6 +86,13 @@ public class CustomerUserServiceController implements IfCustomerUserServiceContr
 	public ResponseEntity<ApiResponse<Boolean, Void>> changePassword(PasswordChangeRequestDto request) throws KarthiException {
 		LOGGER.info("Entering changePassword");
 		customerUserService.changePassword(request);
+		return responseTemplate.apires(Boolean.TRUE, BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<Boolean, Void>> deleteOwnAccount(AccountDeleteRequestDto request) throws KarthiException {
+		LOGGER.info("Entering deleteOwnAccount");
+		customerUserService.deleteOwnAccount(request);
 		return responseTemplate.apires(Boolean.TRUE, BaseError.Success);
 	}
 }

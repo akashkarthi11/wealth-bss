@@ -282,9 +282,17 @@ public class AdminServiceImple implements IfAdminService {
 		if (request.getEmail() == null || !request.getEmail().trim().equalsIgnoreCase(user.getEmail())) {
 			throw new KarthiException(BaseError.USER_REMOVE_EMAIL_MISMATCH);
 		}
+		UserRemovedDto dto = removeAccount(user.getId(), user.getEmail(), Boolean.TRUE.equals(request.getForGood()));
+		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | tables=" + dto.getTables() + " rows=" + dto.getRows() + " by=" + RequestHeaderUtil.getUserId());
+		return dto;
+	}
+
+	@Override
+	public UserRemovedDto removeAccount(String userId, String email, boolean forGood) {
 		WealthRemovedUserEntity removal = new WealthRemovedUserEntity();
-		removal.setRemovedUser(user.getId());
+		removal.setRemovedUser(userId);
 		removal.setRemovedBy(RequestHeaderUtil.getUserId());
+		removal.setForGood(forGood);
 		WealthRemovedUserEntity saved;
 		try {
 			saved = wealthUserRemovalDao.remove(removal);
@@ -296,12 +304,12 @@ public class AdminServiceImple implements IfAdminService {
 		if (saved == null) {
 			throw new KarthiException(BaseError.USER_NOT_FOUND);
 		}
-		requestContextService.evict(user.getId());
+		requestContextService.evict(userId);
 		UserRemovedDto dto = new UserRemovedDto();
-		dto.setEmail(saved.getEmail());
+		// The email comes from the caller: a removal for good stores none.
+		dto.setEmail(email);
 		dto.setTables(saved.getTableCount() == null ? 0 : saved.getTableCount());
 		dto.setRows(saved.getRowCount() == null ? 0 : saved.getRowCount());
-		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | tables=" + dto.getTables() + " rows=" + dto.getRows() + " by=" + RequestHeaderUtil.getUserId());
 		return dto;
 	}
 

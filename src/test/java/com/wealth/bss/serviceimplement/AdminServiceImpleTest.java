@@ -460,7 +460,27 @@ class AdminServiceImpleTest {
 		verify(removals).remove(asked.capture());
 		assertEquals(OTHER_ID, asked.getValue().getRemovedUser());
 		assertEquals(ADMIN_ID, asked.getValue().getRemovedBy());
+		assertEquals(Boolean.FALSE, asked.getValue().getForGood(), "a copy is kept unless the admin ticks for good");
 		verify(context).evict(OTHER_ID);
+	}
+
+	@Test
+	void aRemovalForGoodAsksForNoCopyAndStillReportsTheEmailThoughNoneIsStored() {
+		when(users.findById(any())).thenReturn(user(OTHER_ID, "b@example.com", "user", true));
+		com.wealth.bss.common.model.entity.WealthRemovedUserEntity done = new com.wealth.bss.common.model.entity.WealthRemovedUserEntity();
+		done.setTableCount(3);
+		done.setRowCount(20L);
+		when(removals.remove(any())).thenReturn(done);
+		com.wealth.common.model.dto.admin.UserRemoveRequestDto request = removal(OTHER_ID, "b@example.com");
+		request.setForGood(Boolean.TRUE);
+
+		com.wealth.common.model.dto.admin.UserRemovedDto result = service.removeUser(request);
+
+		assertEquals("b@example.com", result.getEmail(), "from the user as looked up: the saved record has no email");
+		assertEquals(20L, result.getRows());
+		ArgumentCaptor<com.wealth.bss.common.model.entity.WealthRemovedUserEntity> asked = ArgumentCaptor.forClass(com.wealth.bss.common.model.entity.WealthRemovedUserEntity.class);
+		verify(removals).remove(asked.capture());
+		assertEquals(Boolean.TRUE, asked.getValue().getForGood());
 	}
 
 	@Test

@@ -41,6 +41,9 @@ public interface IfGmailService {
 	// Takes the grant back at Google (best effort) and removes the caller's connection.
 	boolean disconnect();
 
+	// Tells Google to end the access of every mailbox the signed-in user connected. The rows stay as they are: the caller deletes them (delete my account).
+	void endAccessAtGoogle();
+
 	// Saves the PAN and date of birth that statement PDFs are locked with, encrypted with the Gmail token. A blank value keeps the saved one.
 	GmailStatusDto statementSave(GmailStatementSettingsRequestDto request);
 

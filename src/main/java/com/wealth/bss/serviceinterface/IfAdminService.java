@@ -39,6 +39,10 @@ public interface IfAdminService {
 	// The request names the user's email as confirmation. USER_REMOVE_FAILED means nothing was deleted.
 	UserRemovedDto removeUser(UserRemoveRequestDto request);
 
+	// The removal itself, for a caller that has already decided this user may go (the admin's Remove, or a user deleting their own account); not an API.
+	// forGood keeps no copy and clears the user's audit trail. USER_REMOVE_FAILED means nothing was deleted; USER_NOT_FOUND that the user was already gone.
+	UserRemovedDto removeAccount(String userId, String email, boolean forGood);
+
 	// The caller's saved records, newest first, optionally filtered by name or key.
 	List<SnapshotDto> listRecords(RecordsRequestDto request);
 }

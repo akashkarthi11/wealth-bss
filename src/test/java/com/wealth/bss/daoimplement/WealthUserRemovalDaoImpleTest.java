@@ -239,8 +239,24 @@ class WealthUserRemovalDaoImpleTest {
 			if (sql.equals(QueryConstants.FIND_DELETE_LINKS)) {
 				return links(KEYS);
 			}
-			if (sql.equals(QueryConstants.INSERT_REMOVED_USER)) {
+			if (sql.equals(QueryConstants.INSERT_REMOVED_USER) || sql.equals(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD)) {
 				return "removal-1";
+			}
+			// For good: a delete gives back the ids of the rows it took.
+			if (sql.startsWith("DELETE FROM ") && sql.contains(" RETURNING COALESCE(")) {
+				return sql.startsWith("DELETE FROM wealth_transactions ") ? List.of("t1", "t2", "t3", "t4", "t5")
+						: sql.startsWith("DELETE FROM wealth_accounts ") ? List.of("a1", "a2") : sql.startsWith("DELETE FROM wealth_users ") ? List.of(USER_ID) : List.of();
+			}
+			// For good: a person deleted long ago is found in the trail, then a lend entry that hung off them, then nothing more.
+			if (sql.equals(QueryConstants.DELETE_AUDIT_OF_OWNER_ROWS)) {
+				return List.<String[]>of(new String[] { "wealth_people", "p9" }, new String[] { "wealth_people", "p9" });
+			}
+			if (sql.equals(QueryConstants.DELETE_AUDIT_OF_CHILD_ROWS)) {
+				boolean entriesOfThatPerson = "wealth_person_entries".equals(call.getArgument(3)) && Arrays.asList((String[]) call.getArgument(2)).contains("p9");
+				return entriesOfThatPerson ? List.of("e9", "e9") : List.of();
+			}
+			if (sql.startsWith("UPDATE WEALTH_JOB_QUEUE ")) {
+				return 0;
 			}
 			if (sql.equals(QueryConstants.UPDATE_REMOVED_USER_COUNTS)) {
 				WealthRemovedUserEntity saved = new WealthRemovedUserEntity();
@@ -329,5 +345,146 @@ class WealthUserRemovalDaoImpleTest {
 		assertNull(new WealthUserRemovalDaoImple(database(ran, new ArrayList<>(), false)).remove(request));
 
 		assertTrue(ran.stream().noneMatch(sql -> sql.startsWith("DELETE") || sql.startsWith("INSERT")));
+	}
+
+	private static int lastStarting(List<String> ran, String start) {
+		int found = -1;
+		for (int i = 0; i < ran.size(); i++) {
+			if (ran.get(i).startsWith(start)) {
+				found = i;
+			}
+		}
+		return found;
+	}
+
+	@Test
+	void aRemovalForGoodTakesNoCopyStoresNoEmailAndClearsTheTrailOfEveryRowItDeletes() throws SQLException {
+		RequestHeaderUtil.setUserId(ADMIN_ID);
+		List<String> ran = new ArrayList<>();
+		List<Object[]> values = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(ADMIN_ID);
+		request.setForGood(Boolean.TRUE);
+
+		WealthRemovedUserEntity saved = new WealthUserRemovalDaoImple(database(ran, values, true)).remove(request);
+
+		assertEquals(2, saved.getTableCount(), "transactions and accounts had rows");
+		assertEquals(7L, saved.getRowCount(), "5 transactions and 2 accounts; the user's own row is not counted");
+		assertTrue(ran.stream().noneMatch(sql -> sql.startsWith("INSERT INTO WEALTH_REMOVED_USER_DATA")), "no table is copied");
+		assertTrue(ran.stream().noneMatch(sql -> sql.equals(QueryConstants.INSERT_REMOVED_USER)), "the record that holds the email is not written");
+		int record = ran.indexOf(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD);
+		assertEquals(Arrays.asList(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD, String.class, "user", ADMIN_ID, false), Arrays.asList(values.get(record)), "the admin is named, it was not the user, and the account's own id is not kept");
+
+		int gone = lastStarting(ran, "DELETE FROM wealth_transactions ");
+		assertTrue(ran.get(gone).contains(" RETURNING COALESCE(TO_JSONB(wealth_transactions) ->> 'id', "), "each deleted row gives back its id as the audit log writes it");
+		assertEquals(QueryConstants.DELETE_AUDIT_OF_ROWS, ran.get(gone + 1), "then the trail of those rows goes");
+		assertEquals("wealth_transactions", values.get(gone + 1)[1]);
+		assertEquals(List.of("t1", "t2", "t3", "t4", "t5"), Arrays.asList((String[]) values.get(gone + 1)[2]));
+		assertEquals(3, ran.stream().filter(sql -> sql.equals(QueryConstants.DELETE_AUDIT_OF_ROWS)).count(), "only for tables that had rows: transactions, accounts and the user");
+
+		int user = lastStarting(ran, "DELETE FROM wealth_users ");
+		int owner = ran.indexOf(QueryConstants.DELETE_AUDIT_OF_OWNER_ROWS);
+		int self = ran.indexOf(QueryConstants.DELETE_AUDIT_OF_USER);
+		assertTrue(user > 0 && owner > user && self > owner, "after the user's own row: the trail of rows deleted long ago, then what the user changed");
+		assertEquals(QueryConstants.DELETE_AUDIT_OF_OWNER_ROWS, values.get(owner)[0]);
+		assertEquals(List.of(USER_ID, USER_ID), Arrays.asList(values.get(owner)).subList(2, 4));
+		assertEquals(Arrays.asList(QueryConstants.DELETE_AUDIT_OF_USER, USER_ID, USER_ID, USER_ID), Arrays.asList(values.get(self)));
+		verify(connection).commit();
+		verify(connection, never()).rollback();
+	}
+
+	// The child tables whose trail was searched, as "table.column=ids", in the order they ran.
+	private static List<String> followed(List<String> ran, List<Object[]> values) {
+		List<String> result = new ArrayList<>();
+		for (int i = 0; i < ran.size(); i++) {
+			if (ran.get(i).equals(QueryConstants.DELETE_AUDIT_OF_CHILD_ROWS)) {
+				Object[] value = values.get(i);
+				assertEquals(value[3], value[6], "the table is given for the search and for the delete");
+				assertEquals(value[4], value[5], "the column is given for the picture before and the picture after");
+				result.add(value[3] + "." + value[4] + "=" + String.join(",", (String[]) value[2]));
+			}
+		}
+		return result;
+	}
+
+	@Test
+	void aRemovalForGoodFollowsRowsDeletedLongAgoDownToTheirChildrenAndTakesTheUsersClaudeWork() throws SQLException {
+		RequestHeaderUtil.setUserId(ADMIN_ID);
+		List<String> ran = new ArrayList<>();
+		List<Object[]> values = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(ADMIN_ID);
+		request.setForGood(Boolean.TRUE);
+
+		new WealthUserRemovalDaoImple(database(ran, values, true)).remove(request);
+
+		List<String> followed = followed(ran, values);
+		assertTrue(followed.contains("wealth_account_balances.account_id=a1,a2"), "children of the rows deleted now, by the parent's id");
+		assertTrue(followed.contains("wealth_person_entries.person_id=p9"), "children of a person deleted long ago; the same row found twice is asked for once");
+		assertTrue(followed.contains("wealth_lend_comments.entry_id=e9"), "and one level further down, from the entries that search found");
+		assertTrue(followed.indexOf("wealth_lend_comments.entry_id=e9") > followed.indexOf("wealth_person_entries.person_id=p9"), "level by level");
+		assertTrue(followed.stream().noneMatch(line -> line.startsWith("wealth_bank_senders.") || line.startsWith("wealth_connections.") || line.startsWith("wealth_role_menus.")),
+				"a row that only had its user column cleared stays, and so does its trail");
+		assertTrue(followed.stream().noneMatch(line -> line.startsWith("wealth_bill_splits.transaction_id")), "the same for a cleared link between two of the user's tables");
+		assertTrue(followed.stream().noneMatch(line -> line.contains("position_id") || line.contains("asset_id") || line.contains("obligation_id")), "a key of two columns is never followed");
+		assertTrue(followed.stream().noneMatch(line -> line.contains(".provider=") || line.contains(".instrument_id=")), "nor a link from a table that is not the user's");
+		assertEquals(new java.util.HashSet<>(followed).size(), followed.size(), "no search runs twice");
+
+		int trail = lastStarting(ran, QueryConstants.DELETE_AUDIT_OF_CHILD_ROWS);
+		int self = ran.indexOf(QueryConstants.DELETE_AUDIT_OF_USER);
+		int asked = ran.indexOf(QueryConstants.DELETE_JOB_QUEUE_ASKED_BY);
+		int stopped = ran.indexOf(QueryConstants.CLEAR_JOB_QUEUE_STOPPED_BY);
+		assertTrue(trail > 0 && self > trail && asked > self && stopped > asked, "then what the user changed, then their Claude work");
+		assertEquals(Arrays.asList(QueryConstants.DELETE_JOB_QUEUE_ASKED_BY, "b@example.com"), Arrays.asList(values.get(asked)), "found by the email it was asked with");
+		assertEquals(Arrays.asList(QueryConstants.CLEAR_JOB_QUEUE_STOPPED_BY, "b@example.com"), Arrays.asList(values.get(stopped)));
+	}
+
+	@Test
+	void aRemovalThatKeepsACopyLeavesTheTrailAndTheClaudeWorkAlone() throws SQLException {
+		RequestHeaderUtil.setUserId(ADMIN_ID);
+		List<String> ran = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(ADMIN_ID);
+
+		new WealthUserRemovalDaoImple(database(ran, new ArrayList<>(), true)).remove(request);
+
+		assertTrue(ran.stream().noneMatch(sql -> sql.contains("WEALTH_AUDIT_LOG") || sql.contains("WEALTH_JOB_QUEUE")));
+	}
+
+	@Test
+	void aUserWhoDeletesTheirOwnAccountIsRecordedAsBySelfWithNobodyNamed() throws SQLException {
+		RequestHeaderUtil.setUserId(USER_ID);
+		List<String> ran = new ArrayList<>();
+		List<Object[]> values = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(USER_ID.toUpperCase());
+		request.setForGood(Boolean.TRUE);
+
+		new WealthUserRemovalDaoImple(database(ran, values, true)).remove(request);
+
+		int record = ran.indexOf(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD);
+		assertEquals(Arrays.asList(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD, String.class, "user", "", true), Arrays.asList(values.get(record)));
+	}
+
+	@Test
+	void aRemovalForGoodThatIsRefusedHalfwayUndoesEverythingAndLeavesTheRestOfTheTrail() throws SQLException {
+		RequestHeaderUtil.setUserId(USER_ID);
+		List<String> ran = new ArrayList<>();
+		WealthRemovedUserEntity request = new WealthRemovedUserEntity();
+		request.setRemovedUser(USER_ID);
+		request.setRemovedBy(USER_ID);
+		request.setForGood(Boolean.TRUE);
+		refused = "DELETE FROM wealth_accounts ";
+		WealthUserRemovalDaoImple dao = new WealthUserRemovalDaoImple(database(ran, new ArrayList<>(), true));
+
+		assertThrows(IllegalStateException.class, () -> dao.remove(request));
+
+		assertTrue(ran.stream().noneMatch(sql -> sql.startsWith("DELETE FROM wealth_users ") || sql.equals(QueryConstants.DELETE_AUDIT_OF_USER)), "it stopped there");
+		verify(connection).rollback();
+		verify(connection, never()).commit();
 	}
 }

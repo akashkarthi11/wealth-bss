@@ -1,5 +1,6 @@
 package com.wealth.bss.serviceinterface;
 
+import com.wealth.common.model.dto.customer.AccountDeleteRequestDto;
 import com.wealth.common.model.dto.customer.LoginRequestDto;
 import com.wealth.common.model.dto.customer.LoginResponseDto;
 import com.wealth.common.model.dto.customer.PasswordChangeRequestDto;
@@ -30,6 +31,10 @@ public interface IfCustomerUserService {
 	// The signed-in user changes their own password: PASSWORD_MISMATCH when the current one is wrong (counted like a failed sign-in), the password policy for the new one. Every older token of the user,
 	// this one included, stops working, so the client signs in again.
 	void changePassword(PasswordChangeRequestDto request);
+
+	// The signed-in user deletes their own account and everything they recorded, with no copy kept. Refused for the only active admin and the demo account.
+	// PASSWORD_MISMATCH (counted like a failed sign-in) or USER_REMOVE_EMAIL_MISMATCH when what they typed is wrong. A failure deletes nothing.
+	void deleteOwnAccount(AccountDeleteRequestDto request);
 
 	// Admin only; signs out every older token of that user.
 	void resetPassword(PasswordResetRequestDto request);

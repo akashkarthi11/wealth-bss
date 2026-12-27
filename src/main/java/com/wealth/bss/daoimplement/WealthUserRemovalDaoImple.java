@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -98,27 +100,81 @@ public class WealthUserRemovalDaoImple extends WealthBaseDaoImple implements IfW
 		List<Link> links = jdbcTemplate.query(QueryConstants.FIND_DELETE_LINKS,
 				(row, number) -> new Link(row.getString(1), row.getString(2), row.getString(3), row.getString(4), row.getString(5)));
 		List<Step> steps = plan(owned, links);
-		String removalId = jdbcTemplate.queryForObject(QueryConstants.INSERT_REMOVED_USER, String.class, user.getId(), user.getEmail(), user.getRole(),
-				request.getRemovedBy() == null ? "" : request.getRemovedBy());
+		boolean forGood = Boolean.TRUE.equals(request.getForGood());
+		String removedBy = request.getRemovedBy() == null ? "" : request.getRemovedBy();
+		boolean bySelf = user.getId().equalsIgnoreCase(removedBy);
+		String removalId = forGood
+				? jdbcTemplate.queryForObject(QueryConstants.INSERT_REMOVED_USER_FOR_GOOD, String.class, user.getRole(), bySelf ? "" : removedBy, bySelf)
+				: jdbcTemplate.queryForObject(QueryConstants.INSERT_REMOVED_USER, String.class, user.getId(), user.getEmail(), user.getRole(), removedBy);
 		// Every copy is taken before the first delete, so a row that goes with its parent is still there to be copied.
 		for (Step step : steps) {
-			if (step.copied) {
+			if (step.copied && !forGood) {
 				String row = "TO_JSONB(" + step.table + ")" + (USERS.equals(step.table) ? WITHOUT_PASSWORD : "");
 				jdbcTemplate.update(String.format(QueryConstants.COPY_REMOVED_USER_ROWS, row, step.table, step.filter), arguments(step.filter, user.getId(), removalId, step.table));
 			}
 		}
 		int tables = 0;
 		long rows = 0;
+		Map<String, Set<String>> gone = new LinkedHashMap<>();
 		for (Step step : steps) {
-			int deleted = jdbcTemplate.update(String.format(QueryConstants.DELETE_REMOVED_USER_ROWS, step.table, step.filter), arguments(step.filter, user.getId()));
+			int deleted = forGood ? deleteWithTrail(step, user.getId(), gone)
+					: jdbcTemplate.update(String.format(QueryConstants.DELETE_REMOVED_USER_ROWS, step.table, step.filter), arguments(step.filter, user.getId()));
 			if (deleted > 0 && !USERS.equals(step.table)) {
 				tables++;
 				rows += deleted;
 			}
 		}
+		if (forGood) {
+			clearTrail(user, links, gone);
+		}
 		List<WealthRemovedUserEntity> saved = jdbcTemplate.query(QueryConstants.UPDATE_REMOVED_USER_COUNTS, new BeanPropertyRowMapper<>(WealthRemovedUserEntity.class), tables, rows, removalId);
 		LOGGER.info(WealthServiceConstants.EXITING + methodName + " | tables=" + tables + " rows=" + rows);
 		return saved.isEmpty() ? null : saved.get(0);
+	}
+
+	// Deletes one table's rows and, with them, the trail of each of those rows: the delete itself has just written the row's full picture there.
+	private int deleteWithTrail(Step step, String userId, Map<String, Set<String>> gone) {
+		List<String> ids = jdbcTemplate.queryForList(String.format(QueryConstants.DELETE_REMOVED_USER_ROWS_WITH_IDS, step.table, step.filter), String.class, arguments(step.filter, userId));
+		Set<String> known = new LinkedHashSet<>(ids);
+		known.remove(null);
+		known.remove("");
+		if (!known.isEmpty()) {
+			jdbcTemplate.update(QueryConstants.DELETE_AUDIT_OF_ROWS, step.table, known.toArray(String[]::new));
+			gone.put(step.table, known);
+		}
+		return ids.size();
+	}
+
+	// For good: the trail of every row that was ever this user's goes too, with what it says they did and the Claude work they asked for.
+	private void clearTrail(WealthUserEntity user, List<Link> links, Map<String, Set<String>> gone) {
+		// Rows of theirs deleted long ago are found by the user's id in the picture kept of them.
+		List<String[]> old = jdbcTemplate.query(QueryConstants.DELETE_AUDIT_OF_OWNER_ROWS, (row, number) -> new String[] { row.getString(1), row.getString(2) }, user.getId(), user.getId());
+		for (String[] row : old) {
+			gone.computeIfAbsent(row[0], table -> new LinkedHashSet<>()).add(row[1]);
+		}
+		// Rows that hung off any row that is gone carry no user id: they are found by the parent's id, level by level.
+		while (!gone.isEmpty()) {
+			String parent = gone.keySet().iterator().next();
+			String[] ids = gone.remove(parent).toArray(String[]::new);
+			for (Link link : links) {
+				if (!link.parent.equals(parent) || !hangsOffById(link)) {
+					continue;
+				}
+				String column = link.childColumns.get(0);
+				List<String> found = jdbcTemplate.queryForList(QueryConstants.DELETE_AUDIT_OF_CHILD_ROWS, String.class, ids, link.child, column, column, link.child);
+				if (!found.isEmpty()) {
+					gone.computeIfAbsent(link.child, table -> new LinkedHashSet<>()).addAll(found);
+				}
+			}
+		}
+		jdbcTemplate.update(QueryConstants.DELETE_AUDIT_OF_USER, user.getId(), user.getId(), user.getId());
+		jdbcTemplate.update(QueryConstants.DELETE_JOB_QUEUE_ASKED_BY, user.getEmail());
+		jdbcTemplate.update(QueryConstants.CLEAR_JOB_QUEUE_STOPPED_BY, user.getEmail());
+	}
+
+	// A child that goes or blocks with its parent and names it by one column holding the parent's id. A column that is only cleared is not followed.
+	private static boolean hangsOffById(Link link) {
+		return (RULE_DELETE.equals(link.rule) || RULES_BLOCK.contains(link.rule)) && link.childColumns.size() == 1 && List.of("id").equals(link.parentColumns);
 	}
 
 	// The user's tables with the filter of their rows, a child before its parent, the user's own row last.

@@ -29,6 +29,8 @@ import com.wealth.bss.common.model.entity.WealthUserCredentialEntity;
 import com.wealth.bss.common.model.entity.WealthUserEntity;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.common.utils.security.PasswordUtil;
+import com.wealth.bss.serviceinterface.IfAdminService;
+import com.wealth.bss.serviceinterface.IfGmailService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.client.NexusServiceClient;
 import com.wealth.common.generic.BaseError;
@@ -55,6 +57,8 @@ class CustomerUserServiceImpleTest {
 	private JwtTokenUtil jwt;
 	private NexusServiceClient nexus;
 	private EnvironmentSettings environmentSettings;
+	private IfAdminService adminService;
+	private IfGmailService gmailService;
 	private CustomerUserServiceImple service;
 
 	@SuppressWarnings("unchecked")
@@ -74,7 +78,9 @@ class CustomerUserServiceImpleTest {
 		// With nothing saved the sign-up code is the deployed key, which is what the settings return here.
 		environmentSettings = mock(EnvironmentSettings.class);
 		when(environmentSettings.signupCode(anyString())).thenAnswer(call -> call.getArgument(0));
-		service = new CustomerUserServiceImple(dao, passwords, limiter, contextService, jwt, environmentSettings, "owner-key", 604800);
+		adminService = mock(IfAdminService.class);
+		gmailService = mock(IfGmailService.class);
+		service = new CustomerUserServiceImple(dao, passwords, limiter, contextService, jwt, environmentSettings, "owner-key", 604800, adminService, gmailService);
 	}
 
 	@AfterEach
@@ -195,7 +201,7 @@ class CustomerUserServiceImpleTest {
 
 	@Test
 	void registrationIsOffWhenNoSecretKeyIsConfigured() {
-		CustomerUserServiceImple noKey = new CustomerUserServiceImple(dao, passwords, limiter, contextService, jwt, environmentSettings, "", 3600);
+		CustomerUserServiceImple noKey = new CustomerUserServiceImple(dao, passwords, limiter, contextService, jwt, environmentSettings, "", 3600, adminService, gmailService);
 		assertEquals(BaseError.SECURITY_KEY_MISMATCH, code(() -> noKey.register(register("", GOOD))));
 	}
 
@@ -420,5 +426,82 @@ class CustomerUserServiceImpleTest {
 
 		RequestHeaderUtil.clear();
 		assertEquals(BaseError.USER_NOT_FOUND, code(() -> service.changePassword(change(GOOD, "another-long-password"))));
+	}
+
+	private com.wealth.common.model.dto.customer.AccountDeleteRequestDto delete(String email, String password) {
+		com.wealth.common.model.dto.customer.AccountDeleteRequestDto r = new com.wealth.common.model.dto.customer.AccountDeleteRequestDto();
+		r.setEmail(email);
+		r.setCurrentPassword(password);
+		return r;
+	}
+
+	private WealthUserEntity savedUser(String role, boolean active) {
+		WealthUserEntity user = savedUser();
+		user.setRole(role);
+		user.setActive(active);
+		return user;
+	}
+
+	@Test
+	void aUserDeletesTheirOwnAccountOnlyWithTheirEmailAndPasswordAndNoCopyIsKept() {
+		callerIs("user");
+		when(dao.findById(any(PaginationDto.class))).thenReturn(savedUser());
+		when(dao.findCredentialByEmail(any(PaginationDto.class))).thenReturn(credential("user"));
+		when(adminService.removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(new com.wealth.common.model.dto.admin.UserRemovedDto());
+
+		assertEquals(BaseError.PASSWORD_MISMATCH, code(() -> service.deleteOwnAccount(delete("owner@example.com", "wrong-current-password"))));
+		verify(limiter).attempt(eq("login:email:owner@example.com"), anyLong(), anyLong());
+		assertEquals(BaseError.USER_REMOVE_EMAIL_MISMATCH, code(() -> service.deleteOwnAccount(delete("other@example.com", GOOD))));
+		assertEquals(BaseError.USER_REMOVE_EMAIL_MISMATCH, code(() -> service.deleteOwnAccount(delete(null, GOOD))));
+		assertEquals(BaseError.PASSWORD_EMPTY, code(() -> service.deleteOwnAccount(null)));
+		verify(adminService, never()).removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+		verify(gmailService, never()).endAccessAtGoogle();
+
+		service.deleteOwnAccount(delete(" Owner@Example.com ", GOOD));
+
+		verify(gmailService).endAccessAtGoogle();
+		verify(adminService).removeAccount(ID, "owner@example.com", true);
+		verify(limiter).reset("login:email:owner@example.com");
+	}
+
+	@Test
+	void theDemoAccountAndTheOnlyActiveAdminCannotDeleteThemselvesWhateverTheyType() {
+		callerIs("demo");
+		when(dao.findById(any(PaginationDto.class))).thenReturn(savedUser("demo", true));
+		assertEquals(BaseError.DEMO_ACCOUNT_KEPT, code(() -> service.deleteOwnAccount(delete("owner@example.com", GOOD))));
+
+		WealthUserEntity admin = savedUser("admin", true);
+		when(dao.findById(any(PaginationDto.class))).thenReturn(admin);
+		when(dao.findAll()).thenReturn(List.of(admin, savedUser("admin", false), savedUser("user", true)));
+		assertEquals(BaseError.ONLY_ADMIN_ACCOUNT, code(() -> service.deleteOwnAccount(delete("owner@example.com", GOOD))), "a deactivated admin does not count");
+		verify(dao, never()).findCredentialByEmail(any(PaginationDto.class));
+		verify(adminService, never()).removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+
+		when(dao.findAll()).thenReturn(List.of(admin, savedUser("admin", true)));
+		when(dao.findCredentialByEmail(any(PaginationDto.class))).thenReturn(credential("admin"));
+		when(adminService.removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(new com.wealth.common.model.dto.admin.UserRemovedDto());
+		service.deleteOwnAccount(delete("owner@example.com", GOOD));
+		verify(adminService).removeAccount(ID, "owner@example.com", true);
+	}
+
+	@Test
+	void aDeletionGoesOnWhenGoogleDoesNotAnswerAndStopsOnTooManyTriesAFailedRemovalOrNoCaller() {
+		callerIs("user");
+		when(dao.findById(any(PaginationDto.class))).thenReturn(savedUser());
+		when(dao.findCredentialByEmail(any(PaginationDto.class))).thenReturn(credential("user"));
+		doThrow(new IllegalStateException("no answer")).when(gmailService).endAccessAtGoogle();
+		when(adminService.removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(new com.wealth.common.model.dto.admin.UserRemovedDto());
+		service.deleteOwnAccount(delete("owner@example.com", GOOD));
+		verify(adminService).removeAccount(ID, "owner@example.com", true);
+
+		when(adminService.removeAccount(anyString(), anyString(), org.mockito.ArgumentMatchers.anyBoolean())).thenThrow(new KarthiException(BaseError.USER_REMOVE_FAILED));
+		assertEquals(BaseError.USER_REMOVE_FAILED, code(() -> service.deleteOwnAccount(delete("owner@example.com", GOOD))));
+		verify(limiter, org.mockito.Mockito.times(1)).reset(anyString());
+
+		when(limiter.count(anyString())).thenReturn(99L);
+		assertEquals(BaseError.TOO_MANY_LOGIN_ATTEMPTS, code(() -> service.deleteOwnAccount(delete("owner@example.com", GOOD))));
+
+		RequestHeaderUtil.clear();
+		assertEquals(BaseError.USER_NOT_FOUND, code(() -> service.deleteOwnAccount(delete("owner@example.com", GOOD))));
 	}
 }

@@ -770,6 +770,32 @@ public final class QueryConstants {
 	public static final String UPDATE_REMOVED_USER_COUNTS = "UPDATE WEALTH_REMOVED_USERS SET TABLE_COUNT = ?, ROW_COUNT = ? WHERE ID = CAST(? AS UUID) "
 			+ "RETURNING CAST(ID AS TEXT) AS ID, CAST(REMOVED_USER AS TEXT) AS REMOVED_USER, EMAIL, ROLE, TABLE_COUNT, ROW_COUNT";
 
+	// a removal that keeps no copy stores no email and a fresh id in place of the account's; BY_SELF says the user deleted their own account
+	public static final String INSERT_REMOVED_USER_FOR_GOOD = "INSERT INTO WEALTH_REMOVED_USERS (REMOVED_USER, ROLE, REMOVED_BY, BY_SELF) VALUES (GEN_RANDOM_UUID(), ?, CAST(NULLIF(?, '') AS UUID), ?) RETURNING CAST(ID AS TEXT)";
+
+	// %1$s the table, %2$s the filter. Gives back each deleted row's id as wealth_trg_audit writes it, so the row's trail can be found.
+	public static final String DELETE_REMOVED_USER_ROWS_WITH_IDS = "DELETE FROM %1$s WHERE %2$s RETURNING COALESCE(TO_JSONB(%1$s) ->> 'id', "
+			+ "CONCAT_WS('/', TO_JSONB(%1$s) ->> 'account_id', TO_JSONB(%1$s) ->> 'instrument_id', TO_JSONB(%1$s) ->> 'as_of'))";
+
+	public static final String DELETE_AUDIT_OF_ROWS = "DELETE FROM WEALTH_AUDIT_LOG WHERE TABLE_NAME = ? AND ROW_ID = ANY(CAST(? AS TEXT[]))";
+
+	// the whole trail of every row that ever carried this user's id, also rows deleted long ago; gives back which rows those were
+	public static final String DELETE_AUDIT_OF_OWNER_ROWS = "DELETE FROM WEALTH_AUDIT_LOG A USING (SELECT DISTINCT TABLE_NAME, ROW_ID FROM WEALTH_AUDIT_LOG "
+			+ "WHERE (BEFORE ->> 'user_id' = ? OR AFTER ->> 'user_id' = ?) AND ROW_ID <> '') B WHERE A.TABLE_NAME = B.TABLE_NAME AND A.ROW_ID = B.ROW_ID "
+			+ "RETURNING A.TABLE_NAME, A.ROW_ID";
+
+	// values: the ids of rows that are gone, the child table, its column that named them (twice), the child table. Gives back the child rows' ids.
+	public static final String DELETE_AUDIT_OF_CHILD_ROWS = "WITH P AS (SELECT UNNEST(CAST(? AS TEXT[])) AS ID) DELETE FROM WEALTH_AUDIT_LOG A USING (SELECT DISTINCT ROW_ID FROM WEALTH_AUDIT_LOG "
+			+ "WHERE TABLE_NAME = ? AND ROW_ID <> '' AND (BEFORE ->> CAST(? AS TEXT) IN (SELECT ID FROM P) OR AFTER ->> CAST(? AS TEXT) IN (SELECT ID FROM P))) B "
+			+ "WHERE A.TABLE_NAME = ? AND A.ROW_ID = B.ROW_ID RETURNING A.ROW_ID";
+
+	// what is left: rows without an id that carry the user's id, and everything the user changed
+	public static final String DELETE_AUDIT_OF_USER = "DELETE FROM WEALTH_AUDIT_LOG WHERE USER_ID = CAST(? AS UUID) OR BEFORE ->> 'user_id' = ? OR AFTER ->> 'user_id' = ?";
+
+	// Claude work names who asked by email: the items this user asked for go, and their name comes off items they stopped
+	public static final String DELETE_JOB_QUEUE_ASKED_BY = "DELETE FROM WEALTH_JOB_QUEUE WHERE PAYLOAD ->> 'requested_by' = ?";
+	public static final String CLEAR_JOB_QUEUE_STOPPED_BY = "UPDATE WEALTH_JOB_QUEUE SET PAYLOAD = PAYLOAD - 'stopped_by' WHERE PAYLOAD ->> 'stopped_by' = ?";
+
 	// ---- fetched investments (tables wealth_instruments, wealth_holdings, wealth_instrument_prices) ----
 	// an existing instrument keeps everything it has; only an empty ISIN or exchange is filled in (the update also makes RETURNING give its id)
 	// the broker cash: the latest balance of each active rupee account valued by its holdings

@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.customer.AccountDeleteRequestDto;
 import com.wealth.common.model.dto.customer.LoginRequestDto;
 import com.wealth.common.model.dto.customer.LoginResponseDto;
 import com.wealth.common.model.dto.customer.PasswordChangeRequestDto;
@@ -41,6 +42,9 @@ public interface IfCustomerUserServiceContract {
 
 	@PostMapping(WealthServiceConstants.PASSWORD_CHANGE)
 	ResponseEntity<ApiResponse<Boolean, Void>> changePassword(@RequestBody PasswordChangeRequestDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.ACCOUNT_DELETE)
+	ResponseEntity<ApiResponse<Boolean, Void>> deleteOwnAccount(@RequestBody AccountDeleteRequestDto request) throws KarthiException;
 
 	@PostMapping(WealthServiceConstants.PASSWORD_RESET)
 	ResponseEntity<ApiResponse<Boolean, Void>> resetPassword(@RequestBody PasswordResetRequestDto request)

@@ -662,6 +662,7 @@ public final class WealthServiceConstants {
 	public static final int UPSTOX_SESSION_END_MINUTE = 30;
 	public static final String PROFILE_SAVE = "/profile/save";
 	public static final String PASSWORD_CHANGE = "/password/change";
+	public static final String ACCOUNT_DELETE = "/account/delete";
 	public static final int PROFILE_NAME_MAX = 60;
 	public static final int PROFILE_UPI_MAX = 60;
 	public static final java.util.List<String> PROFILE_DATE_FORMATS = java.util.List.of("short", "numeric", "iso");
@@ -1072,6 +1073,8 @@ public final class WealthServiceConstants {
 
 	public static final String ROLE_USER = "user";
 	public static final String ROLE_ADMIN = "admin";
+	// One sign-in shared with many people: it can never delete itself.
+	public static final String ROLE_DEMO = "demo";
 	// The menu keys of the screens that used to be admin only. A role that has the key may use that screen and its APIs (the admin always may); the keys are rows of wealth_menus.
 	public static final String MENU_RECORDS = "records";
 	public static final String MENU_CONNECTION_HEALTH = "connection-health";

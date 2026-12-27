@@ -1212,6 +1212,18 @@ public class GmailServiceImple implements IfGmailService {
 	}
 
 	@Override
+	public void endAccessAtGoogle() {
+		String userId = currentUser();
+		for (int slot = 1; slot <= WealthServiceConstants.GMAIL_MAILBOX_MAX; slot++) {
+			WealthUserConnectionEntity row = userDao.find(userId, providerOf(slot));
+			String refresh = row == null ? null : unpack(row.getCredentialEnc()).get("refreshToken");
+			if (refresh != null && !refresh.isEmpty()) {
+				client.revoke(refresh);
+			}
+		}
+	}
+
+	@Override
 	public GmailStatusDto disconnectMailbox(GmailMailboxRequestDto request) {
 		disconnectSlot(slotOf(request == null ? null : request.getSlot()));
 		return statusOf(currentUser());
