@@ -6,7 +6,7 @@ import java.util.List;
 
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 
-// Video ideas and the runs that gather them.
+// Video ideas and the runs that gather them. Each belongs to one channel (channelId).
 public interface IfWealthVideoIdeaDao {
 
 	// The newest run; null when there was none.
@@ -18,31 +18,31 @@ public interface IfWealthVideoIdeaDao {
 	}
 
 	// Ideas waiting or under way, then those decided or found since `since`; at most `limit`.
-	List<VideoIdeaDto> findIdeas(LocalDate since, int limit);
+	List<VideoIdeaDto> findIdeas(String channelId, LocalDate since, int limit);
 
 	// One idea, or null.
 	VideoIdeaDto findIdea(String id);
 
 	// Titles found since `since`, at most `limit`.
-	List<String> findCoveredTitles(LocalDate since, int limit);
+	List<String> findCoveredTitles(String channelId, LocalDate since, int limit);
 
 	// Saves a new idea as proposed; idea.sources and idea.trend (may be null) are stored as JSON.
-	void insertIdea(VideoIdeaDto idea, LocalDate foundOn);
+	void insertIdea(String channelId, VideoIdeaDto idea, LocalDate foundOn);
 
 	// Saves the owner's own idea as approved, with its planned day (null = none yet).
-	void insertOwnIdea(String title, String angle, String format, LocalDate foundOn, LocalDate plannedOn);
+	void insertOwnIdea(String channelId, String title, String angle, String format, LocalDate foundOn, LocalDate plannedOn);
 
 	// Gathered ideas still proposed and found before `before` become expired.
-	void expireIdeas(LocalDate before);
+	void expireIdeas(String channelId, LocalDate before);
 
 	// Moves an idea from one status to another with its planned day (null clears it); false when its status had changed.
 	boolean decide(String id, String from, String to, LocalDate plannedOn);
 
 	// The planned days, from `from` on, of ideas approved or built.
-	List<LocalDate> findPlannedDays(LocalDate from);
+	List<LocalDate> findPlannedDays(String channelId, LocalDate from);
 
-	// Starts a run for the day; its id, or null when one is going.
-	String startRun(LocalDate day);
+	// Starts the channel's run for the day; its id, or null when one of its own is going.
+	String startRun(String channelId, LocalDate day);
 
 	// Ends a run that is going: done or failed, with what it found.
 	void finishRun(String id, String status, int headlines, int kept, String note);
@@ -50,7 +50,7 @@ public interface IfWealthVideoIdeaDao {
 	// Runs still going after `seconds` are marked failed with the note.
 	void expireRuns(int seconds, String note);
 
-	Run findLastRun();
+	Run findLastRun(String channelId);
 
-	DayRuns countRunsOn(LocalDate day);
+	DayRuns countRunsOn(String channelId, LocalDate day);
 }

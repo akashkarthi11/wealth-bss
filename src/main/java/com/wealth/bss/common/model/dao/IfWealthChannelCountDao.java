@@ -6,7 +6,7 @@ import java.util.List;
 
 import com.wealth.common.model.dto.videoideas.ChannelCountDto;
 
-// The daily totals of the YouTube channel and the blog.
+// The daily totals of a YouTube channel and its blog.
 public interface IfWealthChannelCountDao {
 
 	// One source's totals on one day; a null list was not counted that day.
@@ -14,12 +14,12 @@ public interface IfWealthChannelCountDao {
 			Instant countedAt) {
 	}
 
-	// Every count since the day given, oldest first.
-	List<Count> findSince(LocalDate since);
+	// The channel's counts since the day given, oldest first.
+	List<Count> findSince(String channelId, LocalDate since);
 
-	// The YouTube ids of the uploaded videos whose public time has come.
-	List<String> findPublicVideoIds();
+	// The YouTube ids of the channel's uploaded videos whose public time has come.
+	List<String> findPublicVideoIds(String channelId);
 
 	// Saves the day's YouTube totals; a later count of the same day replaces the earlier one. Null subscribers = not known this time, the day keeps what it had.
-	void saveYoutube(LocalDate day, int videos, long views, long likes, long comments, Long subscribers);
+	void saveYoutube(String channelId, LocalDate day, int videos, long views, long likes, long comments, Long subscribers);
 }

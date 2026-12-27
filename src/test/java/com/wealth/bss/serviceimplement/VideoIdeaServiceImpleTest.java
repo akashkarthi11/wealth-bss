@@ -36,6 +36,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoIdeaDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoIdeaDao.DayRuns;
 import com.wealth.bss.common.model.dao.IfWealthVideoIdeaDao.Run;
@@ -50,6 +51,7 @@ import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaSourceDto;
@@ -60,6 +62,8 @@ class VideoIdeaServiceImpleTest {
 
 	private static final String KEY = "service-key-for-tests";
 	private static final String ID = "11111111-1111-1111-1111-111111111111";
+	private static final String CH = "22222222-2222-2222-2222-222222222222";
+	private static final String CH2 = "33333333-3333-3333-3333-333333333333";
 	private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 	// Friday 25 December 2026, 07:05 in India.
 	private static final Instant NOW = Instant.parse("2026-12-25T01:35:00Z");
@@ -67,6 +71,7 @@ class VideoIdeaServiceImpleTest {
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	private IfWealthVideoIdeaDao dao;
+	private IfWealthVideoChannelDao channels;
 	private IfWealthConnectionDao connections;
 	private SettingsCipher cipher;
 	private VideoIdeasAgentClient agent;
@@ -78,6 +83,9 @@ class VideoIdeaServiceImpleTest {
 	@BeforeEach
 	void setUp() {
 		dao = mock(IfWealthVideoIdeaDao.class);
+		channels = mock(IfWealthVideoChannelDao.class);
+		when(channels.findByUser(any())).thenReturn(List.of(channel(CH)));
+		when(channels.findActive()).thenReturn(List.of(channel(CH)));
 		connections = mock(IfWealthConnectionDao.class);
 		cipher = mock(SettingsCipher.class);
 		agent = mock(VideoIdeasAgentClient.class);
@@ -87,14 +95,14 @@ class VideoIdeaServiceImpleTest {
 		service = at(NOW);
 		when(connections.findAll()).thenReturn(List.of(connection(true)));
 		when(cipher.decrypt("enc")).thenReturn("secret");
-		when(dao.findIdeas(any(), anyInt())).thenReturn(new ArrayList<>());
-		when(dao.findCoveredTitles(any(), anyInt())).thenReturn(new ArrayList<>());
-		when(dao.countRunsOn(any())).thenReturn(new DayRuns(0, 0, null));
+		when(dao.findIdeas(any(), any(), anyInt())).thenReturn(new ArrayList<>());
+		when(dao.findCoveredTitles(any(), any(), anyInt())).thenReturn(new ArrayList<>());
+		when(dao.countRunsOn(any(), any())).thenReturn(new DayRuns(0, 0, null));
 	}
 
 	// The run is made on the calling thread, so a test sees its result at once.
 	private VideoIdeaServiceImple at(Instant now) {
-		return new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, reports, context, KEY, Clock.fixed(now, INDIA), Runnable::run);
+		return new VideoIdeaServiceImple(dao, channels, connections, cipher, agent, youtube, reports, context, KEY, Clock.fixed(now, INDIA), Runnable::run);
 	}
 
 	private static final String TUBE = "https://www.googleapis.com";
@@ -134,7 +142,7 @@ class VideoIdeaServiceImpleTest {
 
 	private List<VideoIdeaDto> savedIdeas(int count) {
 		ArgumentCaptor<VideoIdeaDto> saved = ArgumentCaptor.forClass(VideoIdeaDto.class);
-		verify(dao, times(count)).insertIdea(saved.capture(), eq(TODAY));
+		verify(dao, times(count)).insertIdea(eq(CH), saved.capture(), eq(TODAY));
 		return saved.getAllValues();
 	}
 
@@ -166,6 +174,17 @@ class VideoIdeaServiceImpleTest {
 		return idea;
 	}
 
+	// A channel as the migration made the first one: no upload weekdays of its own are needed, the usual ones apply.
+	private static VideoChannelDto channel(String id) {
+		VideoChannelDto channel = new VideoChannelDto();
+		channel.setId(id);
+		channel.setTitle("Rupee Basics");
+		channel.setTopic("Personal finance for India");
+		channel.setLanguages(List.of("ta", "en"));
+		channel.setActive(true);
+		return channel;
+	}
+
 	private static VideoIdeaDecisionDto decision(String id, String what) {
 		VideoIdeaDecisionDto request = new VideoIdeaDecisionDto();
 		request.setId(id);
@@ -176,8 +195,8 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void everyScreenCallIsForAdminsOnly() {
 		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
-		assertThrows(KarthiException.class, () -> service.view());
-		assertThrows(KarthiException.class, () -> service.gather());
+		assertThrows(KarthiException.class, () -> service.view(null));
+		assertThrows(KarthiException.class, () -> service.gather(null));
 		assertThrows(KarthiException.class, () -> service.decide(decision(ID, "approve")));
 		assertThrows(KarthiException.class, () -> service.add(own("Mine", "", "long", null)));
 		verifyNoInteractions(dao, agent);
@@ -185,9 +204,9 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void viewShowsTheIdeasAndTheLastRunInIndiaTime() {
-		when(dao.findIdeas(eq(TODAY.minusDays(30)), anyInt())).thenReturn(List.of(stored("proposed", "long")));
-		when(dao.findLastRun()).thenReturn(new Run("done", 40, 3, "", NOW.minusSeconds(120)));
-		VideoIdeasDto view = service.view();
+		when(dao.findIdeas(eq(CH), eq(TODAY.minusDays(30)), anyInt())).thenReturn(List.of(stored("proposed", "long")));
+		when(dao.findLastRun(CH)).thenReturn(new Run("done", 40, 3, "", NOW.minusSeconds(120)));
+		VideoIdeasDto view = service.view(null);
 		assertTrue(view.isAgentReady());
 		assertFalse(view.isRunning());
 		assertEquals(1, view.getIdeas().size());
@@ -199,8 +218,8 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void aRunLeftGoingByARestartIsShownAsFailed() {
-		when(dao.findLastRun()).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(3600)));
-		VideoIdeasDto view = service.view();
+		when(dao.findLastRun(CH)).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(3600)));
+		VideoIdeasDto view = service.view(null);
 		assertFalse(view.isRunning());
 		assertEquals("failed", view.getLastRunStatus());
 		assertEquals(VideoIdeaServiceImple.NOTE_STALE, view.getLastRunNote());
@@ -209,24 +228,24 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void gatherWithoutAnAgentStartsNothingAndSaysWhy() {
 		when(connections.findAll()).thenReturn(List.of(connection(false)));
-		VideoIdeasDto view = service.gather();
+		VideoIdeasDto view = service.gather(null);
 		assertFalse(view.isAgentReady());
 		assertEquals(VideoIdeaServiceImple.NOTE_NO_AGENT, view.getNote());
-		verify(dao, never()).startRun(any());
+		verify(dao, never()).startRun(any(), any());
 		verifyNoInteractions(agent);
 	}
 
 	@Test
 	void gatherWhileARunIsGoingStartsNoSecondRun() {
-		when(dao.startRun(TODAY)).thenReturn(null);
-		assertEquals(VideoIdeaServiceImple.NOTE_GOING, service.gather().getNote());
+		when(dao.startRun(CH, TODAY)).thenReturn(null);
+		assertEquals(VideoIdeaServiceImple.NOTE_GOING, service.gather(null).getNote());
 		verifyNoInteractions(agent);
 	}
 
 	@Test
-	void aRunSendsOnlyTheDayTheCountAndEarlierTitlesAndStoresTheCheckedIdeas() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
-		when(dao.findCoveredTitles(eq(TODAY.minusDays(120)), anyInt())).thenReturn(List.of("Power of compounding"));
+	void aRunSendsOnlyTheDayTheCountEarlierTitlesAndWhatTheChannelIsAboutAndStoresTheCheckedIdeas() throws Exception {
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
+		when(dao.findCoveredTitles(eq(CH), eq(TODAY.minusDays(120)), anyInt())).thenReturn(List.of("Power of compounding"));
 		String http = "[{\"kind\":\"news\",\"title\":\"Plain link\",\"url\":\"http://example.com/a\"}]";
 		String noLink = "[{\"kind\":\"news\",\"title\":\"No link\",\"url\":\"\"}]";
 		String date = "[{\"kind\":\"date\",\"title\":\"Union Budget (usual date)\",\"url\":\"\",\"date\":\"2027-02-01T00:00:00Z\"},{\"kind\":\"other\",\"title\":\"x\",\"url\":\"\"}]";
@@ -234,13 +253,13 @@ class VideoIdeaServiceImpleTest {
 				+ idea("An idea with a plain link", http) + "," + idea("An idea with no link", noLink) + "," + idea("An idea with no source", "[]") + "," + idea("Budget in plain words", date) + ","
 				+ idea("why sips are being stopped", NEWS) + "]"));
 
-		assertNull(service.gather().getNote());
+		assertNull(service.gather(null).getNote());
 
 		ArgumentCaptor<ObjectNode> sent = ArgumentCaptor.forClass(ObjectNode.class);
 		verify(agent).ideas(anyString(), anyString(), sent.capture());
-		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[\"Power of compounding\"]}", sent.getValue().toString());
+		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[\"Power of compounding\"],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[]}}", sent.getValue().toString());
 		ArgumentCaptor<VideoIdeaDto> saved = ArgumentCaptor.forClass(VideoIdeaDto.class);
-		verify(dao, times(2)).insertIdea(saved.capture(), eq(TODAY));
+		verify(dao, times(2)).insertIdea(eq(CH), saved.capture(), eq(TODAY));
 		VideoIdeaDto first = saved.getAllValues().get(0);
 		assertEquals("Why SIPs are being stopped", first.getTitle());
 		assertEquals("this_week", first.getUrgency());
@@ -249,24 +268,24 @@ class VideoIdeaServiceImpleTest {
 		assertEquals("Budget in plain words", second.getTitle());
 		assertEquals(1, second.getSources().size());
 		assertEquals("2027-02-01", second.getSources().get(0).getDate());
-		verify(dao).expireIdeas(TODAY.minusDays(14));
+		verify(dao).expireIdeas(CH, TODAY.minusDays(14));
 		verify(dao).finishRun("run-1", "done", 40, 2, "");
 	}
 
 	@Test
 	void aRunTheAgentRefusesIsSavedAsFailedWithAPlainNote() {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenThrow(new AgentFailure("AI_DEFERRED", 30000));
-		service.gather();
-		verify(dao, never()).insertIdea(any(), any());
+		service.gather(null);
+		verify(dao, never()).insertIdea(any(), any(), any());
 		verify(dao).finishRun("run-1", "failed", 0, 0, "The AI agent could not answer (AI_DEFERRED).");
 	}
 
 	@Test
 	void aRunWithNothingNewSaysSo() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[]"));
-		service.gather();
+		service.gather(null);
 		verify(dao).finishRun("run-1", "done", 40, 0, "No new topic today.");
 	}
 
@@ -275,7 +294,7 @@ class VideoIdeaServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.runDue("wrong"));
 		assertThrows(KarthiException.class, () -> service.runDue(null));
 		verifyNoInteractions(reports);
-		assertThrows(KarthiException.class, () -> new VideoIdeaServiceImple(dao, connections, cipher, agent, youtube, reports, context, "", Clock.fixed(NOW, INDIA), Runnable::run).runDue(""));
+		assertThrows(KarthiException.class, () -> new VideoIdeaServiceImple(dao, channels, connections, cipher, agent, youtube, reports, context, "", Clock.fixed(NOW, INDIA), Runnable::run).runDue(""));
 		verifyNoInteractions(dao);
 	}
 
@@ -287,49 +306,49 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void theTickStartsTheDaysRunOnceFromSeven() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Why SIPs are being stopped", NEWS) + "]"));
 		assertEquals(1, service.runDue(KEY));
 		verify(reports).countDue();
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(1, 0, NOW));
-		when(dao.findLastRun()).thenReturn(new Run("done", 40, 1, "", NOW));
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(1, 0, NOW));
+		when(dao.findLastRun(CH)).thenReturn(new Run("done", 40, 1, "", NOW));
 		assertEquals(0, service.runDue(KEY));
 		// the day is settled: the next tick reads nothing
 		assertEquals(0, service.runDue(KEY));
-		verify(dao, times(2)).countRunsOn(TODAY);
-		verify(dao, times(1)).startRun(TODAY);
+		verify(dao, times(2)).countRunsOn(CH, TODAY);
+		verify(dao, times(1)).startRun(CH, TODAY);
 	}
 
 	@Test
 	void theTickWaitsWhileARunIsGoingAndRetriesAFailedOneLaterUpToThreeTimes() {
-		when(dao.startRun(TODAY)).thenReturn(null);
-		when(dao.findLastRun()).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(60)));
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(1, 0, NOW.minusSeconds(60)));
+		when(dao.startRun(CH, TODAY)).thenReturn(null);
+		when(dao.findLastRun(CH)).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(60)));
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(1, 0, NOW.minusSeconds(60)));
 		assertEquals(0, service.runDue(KEY));
-		verify(dao, never()).startRun(any());
+		verify(dao, never()).startRun(any(), any());
 
-		when(dao.findLastRun()).thenReturn(new Run("failed", 0, 0, "x", NOW.minusSeconds(600)));
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(600)));
+		when(dao.findLastRun(CH)).thenReturn(new Run("failed", 0, 0, "x", NOW.minusSeconds(600)));
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(600)));
 		assertEquals(0, service.runDue(KEY));
-		verify(dao, never()).startRun(any());
+		verify(dao, never()).startRun(any(), any());
 
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(2400)));
-		when(dao.startRun(TODAY)).thenReturn("run-2");
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(2400)));
+		when(dao.startRun(CH, TODAY)).thenReturn("run-2");
 		when(agent.ideas(anyString(), anyString(), any())).thenThrow(new AgentFailure("UNREACHABLE", 0));
 		assertEquals(1, service.runDue(KEY));
 
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(0, 3, NOW.minusSeconds(7200)));
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(0, 3, NOW.minusSeconds(7200)));
 		assertEquals(0, service.runDue(KEY));
-		verify(dao, times(1)).startRun(TODAY);
+		verify(dao, times(1)).startRun(CH, TODAY);
 	}
 
 	@Test
 	void theTickClearsARunLeftGoingByARestartAndStartsAgain() throws Exception {
-		when(dao.findLastRun()).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(3600)));
-		when(dao.countRunsOn(TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(3600)));
-		when(dao.startRun(TODAY)).thenReturn("run-3");
+		when(dao.findLastRun(CH)).thenReturn(new Run("running", 0, 0, "", NOW.minusSeconds(3600)));
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(3600)));
+		when(dao.startRun(CH, TODAY)).thenReturn("run-3");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[]"));
 		assertEquals(1, service.runDue(KEY));
 		verify(dao, times(2)).expireRuns(600, VideoIdeaServiceImple.NOTE_STALE);
@@ -339,19 +358,19 @@ class VideoIdeaServiceImpleTest {
 	void theTickDoesNothingWithoutAnAgent() {
 		when(connections.findAll()).thenReturn(new ArrayList<>());
 		assertEquals(0, service.runDue(KEY));
-		verify(dao, never()).startRun(any());
+		verify(dao, never()).startRun(any(), any());
 	}
 
 	@Test
 	void approvingGivesTheNextFreeDayForTheFormat() {
 		when(dao.findIdea(ID)).thenReturn(stored("proposed", "long"));
-		when(dao.findPlannedDays(TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
+		when(dao.findPlannedDays(CH, TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
 		service.decide(decision(ID, "approve"));
 		verify(dao).decide(ID, "proposed", "approved", LocalDate.of(2027, 1, 1));
 
-		assertEquals(LocalDate.of(2026, 12, 29), VideoIdeaServiceImple.nextSlot("long", TODAY, Set.of()));
-		assertEquals(LocalDate.of(2026, 12, 26), VideoIdeaServiceImple.nextSlot("short", TODAY, Set.of()));
-		assertEquals(LocalDate.of(2026, 12, 30), VideoIdeaServiceImple.nextSlot("short", TODAY, Set.of(LocalDate.of(2026, 12, 26))));
+		assertEquals(LocalDate.of(2026, 12, 29), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(channel(CH), "long"), TODAY, Set.of()));
+		assertEquals(LocalDate.of(2026, 12, 26), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(channel(CH), "short"), TODAY, Set.of()));
+		assertEquals(LocalDate.of(2026, 12, 30), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(channel(CH), "short"), TODAY, Set.of(LocalDate.of(2026, 12, 26))));
 	}
 
 	@Test
@@ -379,36 +398,36 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void anOwnIdeaGoesStraightOntoThePlanOnTheNextFreeDay() {
-		when(dao.findPlannedDays(TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
+		when(dao.findPlannedDays(CH, TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
 		VideoIdeasDto view = service.add(own("  My  own <b>idea</b> ", null, null, null));
-		verify(dao).insertOwnIdea("My own idea", "", "long", TODAY, LocalDate.of(2027, 1, 1));
+		verify(dao).insertOwnIdea(CH, "My own idea", "", "long", TODAY, LocalDate.of(2027, 1, 1));
 		assertNull(view.getNote());
 
 		service.add(own("A short one", "Say it in 40 seconds.", "short", " "));
-		verify(dao).insertOwnIdea("A short one", "Say it in 40 seconds.", "short", TODAY, LocalDate.of(2026, 12, 26));
+		verify(dao).insertOwnIdea(CH, "A short one", "Say it in 40 seconds.", "short", TODAY, LocalDate.of(2026, 12, 26));
 	}
 
 	@Test
 	void anOwnIdeaTakesTheDayTheOwnerPicked() {
 		// A Sunday: the owner's own day need not be one of the usual days. Today is allowed too.
 		service.add(own("Sunday special", "", "long", "2026-12-27"));
-		verify(dao).insertOwnIdea("Sunday special", "", "long", TODAY, LocalDate.of(2026, 12, 27));
+		verify(dao).insertOwnIdea(CH, "Sunday special", "", "long", TODAY, LocalDate.of(2026, 12, 27));
 		service.add(own("Out today", "", "short", TODAY.toString()));
-		verify(dao).insertOwnIdea("Out today", "", "short", TODAY, TODAY);
+		verify(dao).insertOwnIdea(CH, "Out today", "", "short", TODAY, TODAY);
 		service.add(own("A year on", "", "long", TODAY.plusDays(365).toString()));
-		verify(dao).insertOwnIdea("A year on", "", "long", TODAY, TODAY.plusDays(365));
+		verify(dao).insertOwnIdea(CH, "A year on", "", "long", TODAY, TODAY.plusDays(365));
 	}
 
 	@Test
 	void anOwnIdeaIsNotSavedWhenTheDayCannotBeUsedOrTheTitleIsListed() {
-		when(dao.findPlannedDays(TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
+		when(dao.findPlannedDays(CH, TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29)));
 		assertEquals(VideoIdeaServiceImple.NOTE_DAY_TAKEN, service.add(own("Mine", "", "long", "2026-12-29")).getNote());
 		assertEquals(VideoIdeaServiceImple.NOTE_DAY_RANGE, service.add(own("Mine", "", "long", TODAY.minusDays(1).toString())).getNote());
 		assertEquals(VideoIdeaServiceImple.NOTE_DAY_RANGE, service.add(own("Mine", "", "long", TODAY.plusDays(366).toString())).getNote());
 
-		when(dao.findIdeas(eq(TODAY.minusDays(30)), anyInt())).thenReturn(List.of(stored("rejected", "long")));
+		when(dao.findIdeas(eq(CH), eq(TODAY.minusDays(30)), anyInt())).thenReturn(List.of(stored("rejected", "long")));
 		assertEquals(VideoIdeaServiceImple.NOTE_TITLE_LISTED, service.add(own("a STORED idea", "", "long", null)).getNote());
-		verify(dao, never()).insertOwnIdea(any(), any(), any(), any(), any());
+		verify(dao, never()).insertOwnIdea(any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -420,7 +439,7 @@ class VideoIdeaServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.add(own("Mine", "", "weekly", null)));
 		assertThrows(KarthiException.class, () -> service.add(own("Mine", "", "long", "tomorrow")));
 		assertThrows(KarthiException.class, () -> service.add(own("Mine", "", "long", "2026-13-40")));
-		verify(dao, never()).insertOwnIdea(any(), any(), any(), any(), any());
+		verify(dao, never()).insertOwnIdea(any(), any(), any(), any(), any(), any());
 	}
 
 	@Test
@@ -428,7 +447,7 @@ class VideoIdeaServiceImpleTest {
 		VideoIdeaDto approved = stored("approved", "long");
 		approved.setPlannedOn("2026-12-29");
 		when(dao.findIdea(ID)).thenReturn(approved);
-		when(dao.findPlannedDays(TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29), LocalDate.of(2027, 1, 1)));
+		when(dao.findPlannedDays(CH, TODAY)).thenReturn(List.of(LocalDate.of(2026, 12, 29), LocalDate.of(2027, 1, 1)));
 
 		assertNull(service.decide(plan(ID, "2026-12-31")).getNote());
 		verify(dao).decide(ID, "approved", "approved", LocalDate.of(2026, 12, 31));
@@ -452,11 +471,11 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void withoutAYoutubeKeyNoYoutubeCallIsMadeAndTheTrendComesFromTheNewsAlone() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		String signals = "\"keywords\":[\"itr deadline\"],\"signals\":{\"deadlineDays\":6,\"stories\":34,\"storyDays\":2,\"topStories\":1,\"trending\":[\"itr refund status\",\"second\"]}";
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, signals) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verifyNoInteractions(youtube);
 		VideoIdeaTrendDto trend = savedIdeas(1).get(0).getTrend();
@@ -476,17 +495,17 @@ class VideoIdeaServiceImpleTest {
 		assertNull(trend.getTopVideoUrl());
 		assertEquals(List.of("itr deadline"), trend.getKeywords());
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
-		assertFalse(service.view().isYoutubeReady());
+		assertFalse(service.view(null).isYoutubeReady());
 	}
 
 	@Test
 	void onTheNewsAloneThreePointsAreHighTwoAreMediumAndFewerAreLow() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 100, 1, null)) + "," + idea("ITR deadline: what to do now", NEWS, signals("itr deadline", 5, 0, 6))
 				+ "," + idea("Fixed deposits now", NEWS, signals("fd rate", 10, 0, null)) + "," + idea("Your emergency fund", NEWS, signals("emergency fund", 1, 0, null))
 				+ "," + idea("A date far away", NEWS, signals("union budget", 4, 0, 15)) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		List<VideoIdeaTrendDto> trends = savedIdeas(5).stream().map(VideoIdeaDto::getTrend).toList();
 		assertEquals(List.of(3, 2, 1, 0, 0), trends.stream().map(VideoIdeaTrendDto::getScore).toList());
@@ -497,11 +516,11 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void theYoutubeCheckIsOnOnlyWithAKeyThatIsSavedAndSwitchedOn() {
 		when(connections.findAll()).thenReturn(List.of(connection(true), tube(false, "tube-enc")));
-		assertFalse(service.view().isYoutubeReady());
+		assertFalse(service.view(null).isYoutubeReady());
 		when(connections.findAll()).thenReturn(List.of(connection(true), tube(true, null)));
-		assertFalse(service.view().isYoutubeReady());
+		assertFalse(service.view(null).isYoutubeReady());
 		when(connections.findAll()).thenReturn(List.of(connection(true), tube(true, "tube-enc")));
-		VideoIdeasDto view = service.view();
+		VideoIdeasDto view = service.view(null);
 		assertTrue(view.isYoutubeReady());
 		assertTrue(view.isAgentReady());
 	}
@@ -509,7 +528,7 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void withAKeyEachIdeaIsMeasuredOnItsSearchPhraseAndTheAgentGetsNoVideoAndNoKey() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		String sources = "[{\"kind\":\"suggest\",\"title\":\"itr deadline extended\",\"publisher\":\"YouTube search\",\"url\":\"https://www.youtube.com/results?search_query=itr%20deadline%20extended\",\"date\":\"2026-12-25\"},"
 				+ "{\"kind\":\"search\",\"title\":\"itr refund status\",\"publisher\":\"2000+ searches\",\"url\":\"\",\"date\":\"2026-12-25\"}]";
 		// the typed search, the word it began with, then the agent's own news phrase
@@ -521,11 +540,11 @@ class VideoIdeaServiceImpleTest {
 				video("ccccccccc03", "Cricket highlights", "other", NOW.minus(1, ChronoUnit.DAYS), 9_000_000), video("ccccccccc04", "Last day for ITR filing", "big", NOW.minus(6, ChronoUnit.DAYS), 150_000)));
 		when(youtube.subscribers(TUBE, TUBE_KEY, List.of("big", "small"))).thenReturn(Map.of("big", 250_000L, "small", 9_000L));
 
-		service.gather();
+		service.gather(null);
 
 		ArgumentCaptor<ObjectNode> sent = ArgumentCaptor.forClass(ObjectNode.class);
 		verify(agent).ideas(anyString(), anyString(), sent.capture());
-		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[]}", sent.getValue().toString());
+		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[]}}", sent.getValue().toString());
 		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
 
 		VideoIdeaDto idea = savedIdeas(1).get(0);
@@ -556,7 +575,7 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void ofTenIdeasTheSixStrongestAreSavedMostPointsFirstThenMostViews() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		long[] views = { 0, 600_000, 20_000, 150_000, 0, 900_000, 120_000, 5_000, 20_000, 0 };
 		StringBuilder ideas = new StringBuilder();
 		for (int i = 0; i < views.length; i++) {
@@ -568,7 +587,7 @@ class VideoIdeaServiceImpleTest {
 		// An eleventh idea, strong on the news: more than was asked for, so it is neither measured nor saved.
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + ideas + idea("Idea 10", NEWS, signals("topic 10", 100, 1, 3)) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verify(youtube, times(10)).search(anyString(), anyString(), anyString(), any(), anyInt());
 		// 4 points: 9 lakh before 6 lakh; 2 points: 1.5 lakh before 1.2 lakh; 1 point with the same views: the agent's order
@@ -579,11 +598,11 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void aSearchPhraseOfSixtyLettersIsAskedAndALongerOneIsNot() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		String sixty = "a".repeat(60);
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, "\"keywords\":[\"" + "b".repeat(61) + "\",\"" + sixty + "\"],\"signals\":{}") + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verify(youtube).search(TUBE, TUBE_KEY, sixty, MONTH_AGO, 25);
 		assertEquals(List.of(sixty), savedIdeas(1).get(0).getTrend().getKeywords());
@@ -591,14 +610,14 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void anEmptyRunShowsTwoTitlesThatAnsweredNoSearch() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1", "run-2");
 		String head = "{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":96},\"ideas\":[],\"sent\":3,\"asks\":1,\"dropped\":{\"ungrounded\":3},\"rejected\":";
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(
 				MAPPER.readTree(head + "[{\"title\":\"Why SIPs stopped\",\"search\":\"upi pin\"},{\"title\":\"<b>Banks</b> cut rates\",\"search\":\"\"},{\"title\":\"Third\"}]}"),
 				MAPPER.readTree(head + "[7,{\"title\":\"" + "a".repeat(90) + "\",\"search\":\"" + "b".repeat(90) + "\"},{\"title\":\"" + "c".repeat(90) + "\"}]}"));
 
-		service.gather();
-		service.gather();
+		service.gather(null);
+		service.gather(null);
 
 		String said = "The AI sent 3 ideas and none could be used: 3 not answering a search. Not used: ";
 		verify(dao).finishRun("run-1", "done", 40, 0, said + "\"Why SIPs stopped\" (for: upi pin); \"Banks cut rates\" (no search named).");
@@ -607,14 +626,14 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void anEmptyRunSaysWhatTheAiSentAndWhyNothingWasKept() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2", "run-3", "run-4");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1", "run-2", "run-3", "run-4");
 		String head = "{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":96},\"ideas\":[],";
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(MAPPER.readTree(head + "\"sent\":9,\"asks\":2,\"dropped\":{\"repeated\":6,\"ungrounded\":2,\"unsafe\":0,\"unreadable\":1}}"),
 				MAPPER.readTree(head + "\"sent\":0,\"asks\":2,\"dropped\":{}}"), MAPPER.readTree(head + "\"sent\":1,\"asks\":1,\"dropped\":{\"unsafe\":1}}"),
 				MAPPER.readTree(head + "\"sent\":-4,\"asks\":\"x\",\"dropped\":[]}"));
 
 		for (int i = 0; i < 4; i++) {
-			service.gather();
+			service.gather(null);
 		}
 
 		verify(dao).finishRun("run-1", "done", 40, 0, "The AI sent 9 ideas (asked twice) and none could be used: 6 on a topic already listed, 2 not answering a search, 1 incomplete.");
@@ -625,13 +644,13 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void whenTheAgentReadNoSearchPhraseTheRunSaysTheNewsWasUsed() throws Exception {
-		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2", "run-3");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1", "run-2", "run-3");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(MAPPER.readTree("{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":0},\"ideas\":[" + idea("Why SIPs are being stopped", NEWS) + "]}"),
 				MAPPER.readTree("{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":0},\"ideas\":[]}"), MAPPER.readTree("{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":140},\"ideas\":[]}"));
 
-		service.gather();
-		service.gather();
-		service.gather();
+		service.gather(null);
+		service.gather(null);
+		service.gather(null);
 
 		verify(dao).finishRun("run-1", "done", 40, 1, VideoIdeaServiceImple.NOTE_NO_SEARCHES);
 		verify(dao).finishRun("run-2", "done", 40, 0, "No new topic today. " + VideoIdeaServiceImple.NOTE_NO_SEARCHES);
@@ -641,7 +660,7 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void withYoutubeTheViewsGiveOneTwoOrFourPointsTheMonthsMostWatchedVideoCountsAndHighNeedsFour() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 0, 0, null)) + "," + idea("Fixed deposits now", NEWS, signals("fd rate", 100, 1, null))
 				+ "," + idea("ITR deadline: what to do now", NEWS, signals("itr deadline", 30, 0, null)) + "," + idea("Your emergency fund", NEWS, signals("emergency fund", 0, 0, null))
 				+ "," + idea("Sukanya account basics", NEWS, signals("sukanya account", 0, 0, null)) + "," + idea("A topic nobody films", NEWS, signals("quiet topic", 0, 0, null)) + "]"));
@@ -658,7 +677,7 @@ class VideoIdeaServiceImpleTest {
 		when(youtube.search(TUBE, TUBE_KEY, "sukanya account", MONTH_AGO, 25)).thenReturn(List.of("sssssssss01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("sssssssss01"))).thenReturn(List.of(video("sssssssss01", "Sukanya account in 5 minutes", "s", NOW.minus(1, ChronoUnit.DAYS), 10_000)));
 
-		service.gather();
+		service.gather(null);
 
 		List<VideoIdeaTrendDto> trends = savedIdeas(6).stream().map(VideoIdeaDto::getTrend).toList();
 		// saved strongest first: of the two with 4 points, gold (5 lakh views) comes before the ITR idea (1 lakh)
@@ -685,11 +704,11 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void aRefusedKeyStopsTheYoutubeCheckAtOnceAndTheRunStillEndsWellWithTheReason() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "YouTube refused the key"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
 		verify(youtube, never()).videos(anyString(), anyString(), anyList());
@@ -705,14 +724,14 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void aUsedUpLimitInTheMiddleKeepsWhatWasCountedAndAsksNoMore() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "," + idea("Gold in plain words", NEWS, signals("gold price", 40, 0, null)) + ","
 				+ idea("Fixed deposits now", NEWS, signals("fd rate", 1, 0, null)) + "]"));
 		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 25)).thenReturn(List.of("ccccccccc01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("ccccccccc01"))).thenReturn(List.of(video("ccccccccc01", "ITR deadline extended", "big", NOW.minus(2, ChronoUnit.DAYS), 30_000)));
 		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 25)).thenThrow(new ExternalApiException(Code.SLOW_DOWN, 403, "YouTube's free daily limit is used up"));
 
-		service.gather();
+		service.gather(null);
 
 		List<VideoIdeaDto> saved = savedIdeas(3);
 		assertTrue(saved.get(0).getTrend().isVideoData());
@@ -728,12 +747,12 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void youtubeThatDoesNotAnswerIsGivenUpAfterThreeTriesAndTheIdeasAreStillSaved() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new ExternalApiException(Code.TIMEOUT, "YouTube did not answer in time"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 1, 0, null)) + "," + idea("Fixed deposits now", NEWS, signals("fd rate", 1, 0, null)) + ","
 				+ idea("Your emergency fund", NEWS, signals("emergency fund", 1, 0, null)) + "," + idea("Sukanya account basics", NEWS, signals("sukanya account", 1, 0, null)) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		// the fourth idea is not asked
 		verify(youtube, times(3)).search(anyString(), anyString(), anyString(), any(), anyInt());
@@ -745,10 +764,10 @@ class VideoIdeaServiceImpleTest {
 	void aYoutubeKeyThatCannotBeReadCountsAsNoKey() throws Exception {
 		when(connections.findAll()).thenReturn(List.of(connection(true), tube(true, "tube-enc")));
 		when(cipher.decrypt("tube-enc")).thenThrow(new IllegalStateException("no config key"));
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verifyNoInteractions(youtube);
 		assertFalse(savedIdeas(1).get(0).getTrend().isVideoData());
@@ -758,11 +777,11 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void aYoutubeFaultOfAnyOtherKindStopsTheCheckAndNeverFailsTheRun() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new NullPointerException("odd"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
 		assertFalse(savedIdeas(1).get(0).getTrend().isVideoData());
@@ -772,10 +791,10 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void anAnswerInTheOldShapeStillGivesAnIdeaWithATrendOfZeros() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Why SIPs are being stopped", NEWS) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		VideoIdeaTrendDto trend = savedIdeas(1).get(0).getTrend();
 		assertEquals(0, trend.getScore());
@@ -795,7 +814,7 @@ class VideoIdeaServiceImpleTest {
 	@Test
 	void theAgentsCountsAreBoundedAndItsSearchWordsAndSourcesAreCheckedAgain() throws Exception {
 		withYoutube();
-		when(dao.startRun(TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		String sources = "[{\"kind\":\"video\",\"title\":\"Wrong site\",\"url\":\"https://evil.example/watch?v=aaaaaaaaaa1\",\"views\":5},"
 				+ "{\"kind\":\"video\",\"title\":\"Extra path\",\"url\":\"https://www.youtube.com/watch?v=aaaaaaaaaa1&next=https://evil.example\",\"views\":5},"
 				+ "{\"kind\":\"video\",\"title\":\"No link\",\"url\":\"\",\"views\":5},"
@@ -810,7 +829,7 @@ class VideoIdeaServiceImpleTest {
 		String odd = "\"keywords\":\"itr\",\"signals\":{\"deadlineDays\":900,\"stories\":\"many\",\"storyDays\":0,\"topStories\":1.5,\"trending\":\"gold\"}";
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", sources, signals) + "," + idea("Gold in plain words", NEWS, odd) + "]"));
 
-		service.gather();
+		service.gather(null);
 
 		// the first search phrase that is plain lowercase words
 		verify(youtube).search(TUBE, TUBE_KEY, "itr filing", MONTH_AGO, 25);
@@ -873,5 +892,88 @@ class VideoIdeaServiceImpleTest {
 		VideoIdeaDecisionDto request = decision(id, "plan");
 		request.setPlannedOn(day);
 		return request;
+	}
+
+	@Test
+	void theViewNamesTheUsersChannelsAndTheOneShown() {
+		VideoIdeasDto view = service.view(null);
+		assertEquals(CH, view.getChannelId());
+		assertEquals(1, view.getChannels().size());
+		assertEquals("Rupee Basics", view.getChannels().get(0).getTitle());
+		verify(reports).reports(CH);
+	}
+
+	@Test
+	void aChannelOfAnotherUserIsRefused() {
+		assertThrows(KarthiException.class, () -> service.view(CH2));
+		assertThrows(KarthiException.class, () -> service.gather(CH2));
+		VideoIdeaDto own = new VideoIdeaDto();
+		own.setTitle("My own idea");
+		own.setChannelId(CH2);
+		assertThrows(KarthiException.class, () -> service.add(own));
+		VideoIdeaDto others = stored("proposed", "long");
+		others.setChannelId(CH2);
+		when(dao.findIdea(ID)).thenReturn(others);
+		assertThrows(KarthiException.class, () -> service.decide(decision(ID, "approve")));
+		verify(dao, never()).findIdeas(any(), any(), anyInt());
+		verify(dao, never()).decide(any(), any(), any(), any());
+		verifyNoInteractions(agent);
+	}
+
+	@Test
+	void aUserWithoutAChannelSeesAnEmptyPageAndCanStartNothing() {
+		when(channels.findByUser(any())).thenReturn(List.of());
+		VideoIdeasDto view = service.view(null);
+		assertNull(view.getChannelId());
+		assertTrue(view.getIdeas().isEmpty());
+		assertEquals(VideoIdeaServiceImple.NOTE_NO_CHANNEL, view.getNote());
+		assertEquals(VideoIdeaServiceImple.NOTE_NO_CHANNEL, service.gather(null).getNote());
+		VideoIdeaDto own = new VideoIdeaDto();
+		own.setTitle("My own idea");
+		assertThrows(KarthiException.class, () -> service.add(own));
+		verifyNoInteractions(dao, agent);
+	}
+
+	@Test
+	void theTickRunsEveryActiveChannelWithItsOwnIdeas() throws Exception {
+		when(channels.findActive()).thenReturn(List.of(channel(CH), channel(CH2)));
+		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
+		when(dao.startRun(CH2, TODAY)).thenReturn("run-2");
+		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Why SIPs are being stopped", NEWS) + "]"));
+		assertEquals(2, service.runDue(KEY));
+		verify(dao).insertIdea(eq(CH), any(), eq(TODAY));
+		verify(dao).insertIdea(eq(CH2), any(), eq(TODAY));
+		verify(dao).findCoveredTitles(eq(CH2), any(), anyInt());
+		verify(dao).finishRun("run-2", "done", 40, 1, "");
+
+		// One channel is done for the day, the other failed a while ago: only that one runs again, and the day is not settled.
+		when(dao.countRunsOn(CH, TODAY)).thenReturn(new DayRuns(1, 0, NOW));
+		when(dao.findLastRun(CH)).thenReturn(new Run("done", 40, 1, "", NOW));
+		when(dao.countRunsOn(CH2, TODAY)).thenReturn(new DayRuns(0, 1, NOW.minusSeconds(3600)));
+		when(dao.startRun(CH2, TODAY)).thenReturn("run-3");
+		assertEquals(1, service.runDue(KEY));
+		verify(dao, times(1)).startRun(CH, TODAY);
+		verify(dao, times(2)).startRun(CH2, TODAY);
+	}
+
+	@Test
+	void withNoActiveChannelTheTickStartsNothing() {
+		when(channels.findActive()).thenReturn(List.of());
+		assertEquals(0, service.runDue(KEY));
+		assertEquals(0, service.runDue(KEY));
+		verify(channels, times(1)).findActive();
+		verifyNoInteractions(dao, agent);
+	}
+
+	@Test
+	void aChannelsOwnUploadDaysGiveTheDay() {
+		VideoChannelDto sundays = channel(CH);
+		sundays.setLongDays(List.of(7, 9));
+		when(channels.findByUser(any())).thenReturn(List.of(sundays));
+		when(dao.findIdea(ID)).thenReturn(stored("proposed", "long"));
+		service.decide(decision(ID, "approve"));
+		verify(dao).decide(ID, "proposed", "approved", LocalDate.of(2026, 12, 27));
+		// its shorts have no days of their own: the usual Wednesday and Saturday
+		assertEquals(LocalDate.of(2026, 12, 26), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(sundays, "short"), TODAY, Set.of()));
 	}
 }

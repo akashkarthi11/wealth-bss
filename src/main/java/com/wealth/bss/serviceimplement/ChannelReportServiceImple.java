@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import com.wealth.bss.common.model.dao.IfWealthChannelCountDao;
 import com.wealth.bss.common.model.dao.IfWealthChannelCountDao.Count;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
@@ -27,6 +29,7 @@ import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.videoideas.ChannelCountDto;
 import com.wealth.common.model.dto.videoideas.ChannelReportDto;
+import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 
 @Service
 public class ChannelReportServiceImple implements IfChannelReportService {
@@ -39,8 +42,10 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 	private static final Duration COUNT_EVERY = Duration.ofHours(3);
 	private static final Duration RETRY_AFTER = Duration.ofMinutes(30);
 	private static final Duration LATE_AFTER = Duration.ofHours(27);
+	private static final Pattern YOUTUBE_CHANNEL_ID = Pattern.compile("^UC[A-Za-z0-9_-]{22}$");
 
 	private final IfWealthChannelCountDao dao;
+	private final IfWealthVideoChannelDao channelDao;
 	private final IfWealthConnectionDao connectionDao;
 	private final SettingsCipher cipher;
 	private final YoutubeClient youtube;
@@ -49,16 +54,17 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 	private volatile Instant nextCount = Instant.EPOCH;
 
 	@Autowired
-	public ChannelReportServiceImple(IfWealthChannelCountDao dao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, YoutubeClient youtube) {
-		this(dao, connectionDao, cipher, youtube, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
+	public ChannelReportServiceImple(IfWealthChannelCountDao dao, IfWealthVideoChannelDao channelDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, YoutubeClient youtube) {
+		this(dao, channelDao, connectionDao, cipher, youtube, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "channel-report");
 			thread.setDaemon(true);
 			return thread;
 		}));
 	}
 
-	ChannelReportServiceImple(IfWealthChannelCountDao dao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, YoutubeClient youtube, Clock clock, Executor worker) {
+	ChannelReportServiceImple(IfWealthChannelCountDao dao, IfWealthVideoChannelDao channelDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, YoutubeClient youtube, Clock clock, Executor worker) {
 		this.dao = dao;
+		this.channelDao = channelDao;
 		this.connectionDao = connectionDao;
 		this.cipher = cipher;
 		this.youtube = youtube;
@@ -67,9 +73,9 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 	}
 
 	@Override
-	public List<ChannelReportDto> reports() {
+	public List<ChannelReportDto> reports(String channelId) {
 		// Every count from the first day on: the report shows the growth since the start.
-		List<Count> counts = dao.findSince(LocalDate.EPOCH);
+		List<Count> counts = dao.findSince(channelId, LocalDate.EPOCH);
 		List<ChannelReportDto> reports = new ArrayList<>();
 		for (String source : List.of(YOUTUBE, BLOG)) {
 			List<Count> own = counts.stream().filter(count -> source.equals(count.source())).toList();
@@ -148,18 +154,43 @@ public class ChannelReportServiceImple implements IfChannelReportService {
 		try {
 			WealthConnectionEntity row = connectionDao.findAll().stream().filter(one -> WealthServiceConstants.YOUTUBE_PROVIDER.equals(one.getProvider()) && one.isEnabled()).findFirst().orElse(null);
 			String key = row == null || row.getCredentialEnc() == null || row.getCredentialEnc().isBlank() ? null : cipher.decrypt(row.getCredentialEnc());
-			List<String> ids = key == null || key.isBlank() ? List.of() : dao.findPublicVideoIds();
-			if (ids.isEmpty()) {
+			if (key == null || key.isBlank()) {
 				return;
 			}
-			YoutubeClient.Totals totals = youtube.totals(row.getBaseUrl(), key, ids);
-			// No video at all in the answer is no count: it would show a drop to 0.
-			if (totals.videos() > 0) {
-				dao.saveYoutube(LocalDate.now(clock), totals.videos(), totals.views(), totals.likes(), totals.comments(), subscribers(row.getBaseUrl(), key, totals.channelId()));
+			for (VideoChannelDto channel : channelDao.findActive()) {
+				count(row.getBaseUrl(), key, channel);
 			}
 		} catch (RuntimeException e) {
 			nextCount = Instant.now(clock).plus(RETRY_AFTER);
 			LOGGER.warn("The YouTube views could not be counted (" + e.getClass().getSimpleName() + ")");
+		}
+	}
+
+	// One channel's public videos added up and saved for today.
+	private void count(String baseUrl, String key, VideoChannelDto channel) {
+		List<String> ids = dao.findPublicVideoIds(channel.getId());
+		if (ids.isEmpty()) {
+			return;
+		}
+		YoutubeClient.Totals totals = youtube.totals(baseUrl, key, ids);
+		// No video at all in the answer is no count: it would show a drop to 0.
+		if (totals.videos() == 0) {
+			return;
+		}
+		dao.saveYoutube(channel.getId(), LocalDate.now(clock), totals.videos(), totals.views(), totals.likes(), totals.comments(), subscribers(baseUrl, key, totals.channelId()));
+		keepYoutubeId(channel, totals.channelId());
+	}
+
+	// A channel without its YouTube id gets the one its videos name. A failure (the id is another channel's) is logged and the count stays.
+	private void keepYoutubeId(VideoChannelDto channel, String youtubeId) {
+		boolean has = channel.getYoutubeChannelId() != null && !channel.getYoutubeChannelId().isBlank();
+		if (has || youtubeId == null || !YOUTUBE_CHANNEL_ID.matcher(youtubeId).matches()) {
+			return;
+		}
+		try {
+			channelDao.saveYoutubeChannelId(channel.getId(), youtubeId);
+		} catch (RuntimeException e) {
+			LOGGER.warn("The channel's YouTube id could not be saved (" + e.getClass().getSimpleName() + ")");
 		}
 	}
 }

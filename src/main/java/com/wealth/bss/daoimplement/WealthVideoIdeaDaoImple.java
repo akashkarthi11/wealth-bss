@@ -35,8 +35,8 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
-	public List<VideoIdeaDto> findIdeas(LocalDate since, int limit) {
-		return jdbcTemplate.query(VideoIdeaQueryConstants.FIND_IDEAS, (rs, n) -> idea(rs), Date.valueOf(since), limit);
+	public List<VideoIdeaDto> findIdeas(String channelId, LocalDate since, int limit) {
+		return jdbcTemplate.query(VideoIdeaQueryConstants.FIND_IDEAS, (rs, n) -> idea(rs), channelId, Date.valueOf(since), limit);
 	}
 
 	@Override
@@ -48,6 +48,7 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	private static VideoIdeaDto idea(ResultSet rs) throws SQLException {
 		VideoIdeaDto idea = new VideoIdeaDto();
 		idea.setId(rs.getString("ID"));
+		idea.setChannelId(rs.getString("CHANNEL_ID"));
 		idea.setTitle(rs.getString("TITLE"));
 		idea.setAngle(rs.getString("ANGLE"));
 		idea.setWhyNow(rs.getString("WHY_NOW"));
@@ -75,13 +76,13 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
-	public List<String> findCoveredTitles(LocalDate since, int limit) {
-		return jdbcTemplate.queryForList(VideoIdeaQueryConstants.FIND_COVERED_TITLES, String.class, Date.valueOf(since), limit);
+	public List<String> findCoveredTitles(String channelId, LocalDate since, int limit) {
+		return jdbcTemplate.queryForList(VideoIdeaQueryConstants.FIND_COVERED_TITLES, String.class, channelId, Date.valueOf(since), limit);
 	}
 
 	@Override
 	@Transactional
-	public void insertIdea(VideoIdeaDto idea, LocalDate foundOn) {
+	public void insertIdea(String channelId, VideoIdeaDto idea, LocalDate foundOn) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
 		String sources;
 		String trend;
@@ -91,21 +92,21 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 		} catch (JsonProcessingException e) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_IDEA, idea.getTitle(), idea.getAngle(), idea.getWhyNow(), idea.getFormat(), idea.getUrgency(), sources, trend, Date.valueOf(foundOn));
+		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_IDEA, channelId, idea.getTitle(), idea.getAngle(), idea.getWhyNow(), idea.getFormat(), idea.getUrgency(), sources, trend, Date.valueOf(foundOn));
 	}
 
 	@Override
 	@Transactional
-	public void insertOwnIdea(String title, String angle, String format, LocalDate foundOn, LocalDate plannedOn) {
+	public void insertOwnIdea(String channelId, String title, String angle, String format, LocalDate foundOn, LocalDate plannedOn) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
-		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_OWN_IDEA, title, angle, format, Date.valueOf(foundOn), plannedOn == null ? null : Date.valueOf(plannedOn));
+		jdbcTemplate.update(VideoIdeaQueryConstants.INSERT_OWN_IDEA, channelId, title, angle, format, Date.valueOf(foundOn), plannedOn == null ? null : Date.valueOf(plannedOn));
 	}
 
 	@Override
 	@Transactional
-	public void expireIdeas(LocalDate before) {
+	public void expireIdeas(String channelId, LocalDate before) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
-		jdbcTemplate.update(VideoIdeaQueryConstants.EXPIRE_IDEAS, Date.valueOf(before));
+		jdbcTemplate.update(VideoIdeaQueryConstants.EXPIRE_IDEAS, channelId, Date.valueOf(before));
 	}
 
 	@Override
@@ -116,15 +117,15 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
-	public List<LocalDate> findPlannedDays(LocalDate from) {
-		return jdbcTemplate.queryForList(VideoIdeaQueryConstants.FIND_PLANNED_DAYS, String.class, Date.valueOf(from)).stream().map(LocalDate::parse).toList();
+	public List<LocalDate> findPlannedDays(String channelId, LocalDate from) {
+		return jdbcTemplate.queryForList(VideoIdeaQueryConstants.FIND_PLANNED_DAYS, String.class, channelId, Date.valueOf(from)).stream().map(LocalDate::parse).toList();
 	}
 
 	@Override
 	@Transactional
-	public String startRun(LocalDate day) {
+	public String startRun(String channelId, LocalDate day) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
-		List<String> ids = jdbcTemplate.queryForList(VideoIdeaQueryConstants.START_RUN, String.class, Date.valueOf(day));
+		List<String> ids = jdbcTemplate.queryForList(VideoIdeaQueryConstants.START_RUN, String.class, channelId, Date.valueOf(day), channelId);
 		return ids.isEmpty() ? null : ids.get(0);
 	}
 
@@ -143,17 +144,17 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
-	public Run findLastRun() {
+	public Run findLastRun(String channelId) {
 		List<Run> rows = jdbcTemplate.query(VideoIdeaQueryConstants.FIND_LAST_RUN,
-				(rs, n) -> new Run(rs.getString("STATUS"), rs.getInt("HEADLINES"), rs.getInt("KEPT"), rs.getString("NOTE"), rs.getTimestamp("STARTED_AT").toInstant()));
+				(rs, n) -> new Run(rs.getString("STATUS"), rs.getInt("HEADLINES"), rs.getInt("KEPT"), rs.getString("NOTE"), rs.getTimestamp("STARTED_AT").toInstant()), channelId);
 		return rows.isEmpty() ? null : rows.get(0);
 	}
 
 	@Override
-	public DayRuns countRunsOn(LocalDate day) {
+	public DayRuns countRunsOn(String channelId, LocalDate day) {
 		return jdbcTemplate.queryForObject(VideoIdeaQueryConstants.COUNT_RUNS_ON, (rs, n) -> {
 			Timestamp last = rs.getTimestamp("LAST_AT");
 			return new DayRuns(rs.getInt("GOOD"), rs.getInt("FAILED"), last == null ? null : last.toInstant());
-		}, Date.valueOf(day));
+		}, channelId, Date.valueOf(day));
 	}
 }

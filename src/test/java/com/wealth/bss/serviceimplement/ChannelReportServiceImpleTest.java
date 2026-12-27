@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import com.wealth.bss.common.model.dao.IfWealthChannelCountDao;
 import com.wealth.bss.common.model.dao.IfWealthChannelCountDao.Count;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
@@ -35,6 +36,7 @@ import com.wealth.bss.config.YoutubeClient.Totals;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.model.dto.videoideas.ChannelCountDto;
 import com.wealth.common.model.dto.videoideas.ChannelReportDto;
+import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 
 class ChannelReportServiceImpleTest {
 
@@ -45,7 +47,12 @@ class ChannelReportServiceImpleTest {
 	private static final String TUBE = "https://www.googleapis.com";
 	private static final List<String> IDS = List.of("TZVoQ9mnOrU");
 
+	private static final String CH = "22222222-2222-2222-2222-222222222222";
+	private static final String CH2 = "33333333-3333-3333-3333-333333333333";
+	private static final String TUBE_ID = "UCabcdefghijklmnopqrstuv";
+
 	private IfWealthChannelCountDao dao;
+	private IfWealthVideoChannelDao channels;
 	private IfWealthConnectionDao connections;
 	private YoutubeClient youtube;
 	private Clock clock;
@@ -54,6 +61,8 @@ class ChannelReportServiceImpleTest {
 	@BeforeEach
 	void setUp() {
 		dao = mock(IfWealthChannelCountDao.class);
+		channels = mock(IfWealthVideoChannelDao.class);
+		when(channels.findActive()).thenReturn(List.of(channel(CH, null)));
 		connections = mock(IfWealthConnectionDao.class);
 		youtube = mock(YoutubeClient.class);
 		clock = mock(Clock.class);
@@ -67,8 +76,15 @@ class ChannelReportServiceImpleTest {
 		row.setCredentialEnc("enc");
 		row.setBaseUrl(TUBE);
 		when(connections.findAll()).thenReturn(List.of(row));
-		when(dao.findPublicVideoIds()).thenReturn(IDS);
-		service = new ChannelReportServiceImple(dao, connections, cipher, youtube, clock, Runnable::run);
+		when(dao.findPublicVideoIds(CH)).thenReturn(IDS);
+		service = new ChannelReportServiceImple(dao, channels, connections, cipher, youtube, clock, Runnable::run);
+	}
+
+	private static VideoChannelDto channel(String id, String youtubeId) {
+		VideoChannelDto channel = new VideoChannelDto();
+		channel.setId(id);
+		channel.setYoutubeChannelId(youtubeId);
+		return channel;
 	}
 
 	private static Count count(String source, int daysAgo, long views, List<ChannelCountDto> searches) {
@@ -77,9 +93,9 @@ class ChannelReportServiceImpleTest {
 
 	@Test
 	void eachDayShowsWhatItAddedAndTheWeekStartsSevenDaysBack() {
-		when(dao.findSince(LocalDate.EPOCH)).thenReturn(List.of(count("blog", 0, 51, null), count("youtube", 9, 19, null), count("youtube", 7, 40, List.of(new ChannelCountDto("itr", 4))),
+		when(dao.findSince(CH, LocalDate.EPOCH)).thenReturn(List.of(count("blog", 0, 51, null), count("youtube", 9, 19, null), count("youtube", 7, 40, List.of(new ChannelCountDto("itr", 4))),
 				count("youtube", 1, 100, null), count("youtube", 0, 95, null)));
-		List<ChannelReportDto> reports = service.reports();
+		List<ChannelReportDto> reports = service.reports(CH);
 		assertEquals(List.of("youtube", "blog"), reports.stream().map(ChannelReportDto::getSource).toList());
 		ChannelReportDto tube = reports.get(0);
 		assertEquals(95, tube.getViews());
@@ -98,8 +114,8 @@ class ChannelReportServiceImpleTest {
 
 	@Test
 	void aDaySaysHowManyVideosCameOutAndOneTakenDownIsNotCounted() {
-		when(dao.findSince(any())).thenReturn(List.of(items(3, 0), items(2, 2), items(1, 1), items(0, 4)));
-		assertEquals(List.of(2, 0, 3), service.reports().get(0).getDays().stream().map(ChannelCountDto::getItems).toList());
+		when(dao.findSince(any(), any())).thenReturn(List.of(items(3, 0), items(2, 2), items(1, 1), items(0, 4)));
+		assertEquals(List.of(2, 0, 3), service.reports(CH).get(0).getDays().stream().map(ChannelCountDto::getItems).toList());
 	}
 
 	private static Count items(int daysAgo, int items) {
@@ -108,10 +124,10 @@ class ChannelReportServiceImpleTest {
 
 	@Test
 	void anOldCountIsLateAndNoCountIsNoReport() {
-		when(dao.findSince(any())).thenReturn(List.of(count("blog", 2, 51, null)));
-		assertTrue(service.reports().get(0).isLate());
-		when(dao.findSince(any())).thenReturn(List.of());
-		assertTrue(service.reports().isEmpty());
+		when(dao.findSince(any(), any())).thenReturn(List.of(count("blog", 2, 51, null)));
+		assertTrue(service.reports(CH).get(0).isLate());
+		when(dao.findSince(any(), any())).thenReturn(List.of());
+		assertTrue(service.reports(CH).isEmpty());
 	}
 
 	@Test
@@ -120,7 +136,7 @@ class ChannelReportServiceImpleTest {
 		when(youtube.subscribers(TUBE, "key", List.of("UC1"))).thenReturn(Map.of("UC1", 4L));
 		service.countDue();
 		service.countDue();
-		verify(dao, times(1)).saveYoutube(TODAY, 1, 19, 0, 1, 4L);
+		verify(dao, times(1)).saveYoutube(CH, TODAY, 1, 19, 0, 1, 4L);
 		when(clock.instant()).thenReturn(NOW.plusSeconds(3 * 3600));
 		service.countDue();
 		verify(youtube, times(2)).totals(TUBE, "key", IDS);
@@ -131,7 +147,7 @@ class ChannelReportServiceImpleTest {
 		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1, "UC1"));
 		when(youtube.subscribers(any(), any(), any())).thenThrow(new ExternalApiException(Code.SLOW_DOWN, "used up"));
 		service.countDue();
-		verify(dao).saveYoutube(TODAY, 1, 19, 0, 1, null);
+		verify(dao).saveYoutube(CH, TODAY, 1, 19, 0, 1, null);
 	}
 
 	@Test
@@ -144,7 +160,7 @@ class ChannelReportServiceImpleTest {
 		when(clock.instant()).thenReturn(NOW.plusSeconds(31 * 60));
 		service.countDue();
 		verify(youtube, times(2)).totals(any(), any(), any());
-		verify(dao, never()).saveYoutube(any(), anyInt(), anyLong(), anyLong(), anyLong(), any());
+		verify(dao, never()).saveYoutube(any(), any(), anyInt(), anyLong(), anyLong(), anyLong(), any());
 	}
 
 	@Test
@@ -152,5 +168,33 @@ class ChannelReportServiceImpleTest {
 		when(connections.findAll()).thenReturn(List.of());
 		service.countDue();
 		verifyNoInteractions(youtube);
+	}
+
+	@Test
+	void everyActiveChannelIsCountedFromItsOwnVideos() {
+		when(channels.findActive()).thenReturn(List.of(channel(CH, TUBE_ID), channel(CH2, null), channel("no-videos", null)));
+		List<String> others = List.of("oWhOSadUxR4", "r6hPOIZauI8");
+		when(dao.findPublicVideoIds(CH2)).thenReturn(others);
+		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1, TUBE_ID));
+		when(youtube.totals(TUBE, "key", others)).thenReturn(new Totals(2, 300, 7, 2, "UC1"));
+		service.countDue();
+		verify(dao).saveYoutube(CH, TODAY, 1, 19, 0, 1, null);
+		verify(dao).saveYoutube(CH2, TODAY, 2, 300, 7, 2, null);
+		verify(youtube, times(2)).totals(any(), any(), any());
+		// "UC1" is not shaped like a YouTube channel id and the first channel has its id already
+		verify(channels, never()).saveYoutubeChannelId(any(), any());
+	}
+
+	@Test
+	void aChannelWithoutItsYoutubeIdGetsTheOneItsVideosNameAndAFailureKeepsTheCount() {
+		when(youtube.totals(TUBE, "key", IDS)).thenReturn(new Totals(1, 19, 0, 1, TUBE_ID));
+		org.mockito.Mockito.doThrow(new IllegalStateException("taken")).when(channels).saveYoutubeChannelId(CH, TUBE_ID);
+		service.countDue();
+		verify(channels).saveYoutubeChannelId(CH, TUBE_ID);
+		verify(dao).saveYoutube(CH, TODAY, 1, 19, 0, 1, null);
+		// no retry in half an hour: the count itself worked
+		when(clock.instant()).thenReturn(NOW.plusSeconds(31 * 60));
+		service.countDue();
+		verify(youtube, times(1)).totals(any(), any(), any());
 	}
 }

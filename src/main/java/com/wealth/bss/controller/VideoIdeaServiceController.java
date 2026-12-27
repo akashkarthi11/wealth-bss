@@ -28,15 +28,15 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	}
 
 	@Override
-	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> view() throws KarthiException {
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> view(String channelId) throws KarthiException {
 		LOGGER.info("Entering Video ideas view");
-		return responseTemplate.apires(videoIdeaService.view(), BaseError.Success);
+		return responseTemplate.apires(videoIdeaService.view(channelId), BaseError.Success);
 	}
 
 	@Override
-	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> gather() throws KarthiException {
+	public ResponseEntity<ApiResponse<VideoIdeasDto, Void>> gather(String channelId) throws KarthiException {
 		LOGGER.info("Entering Video ideas gather");
-		return responseTemplate.apires(videoIdeaService.gather(), BaseError.Success);
+		return responseTemplate.apires(videoIdeaService.gather(channelId), BaseError.Success);
 	}
 
 	@Override

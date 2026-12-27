@@ -28,12 +28,12 @@ public class WealthChannelCountDaoImple extends WealthBaseDaoImple implements If
 	}
 
 	@Override
-	public List<Count> findSince(LocalDate since) {
+	public List<Count> findSince(String channelId, LocalDate since) {
 		return jdbcTemplate.query(ChannelCountQueryConstants.FIND_SINCE,
 				(rs, n) -> new Count(rs.getString("SOURCE"), LocalDate.parse(rs.getString("DAY")), rs.getInt("ITEMS"), rs.getLong("VIEWS"), rs.getObject("LIKES", Long.class),
 						rs.getObject("COMMENTS", Long.class), rs.getObject("SUBSCRIBERS", Long.class), rs.getObject("GOOGLE_CLICKS", Long.class), rs.getObject("GOOGLE_SHOWN", Long.class), lines(rs.getString("SEARCHES")),
 						lines(rs.getString("ORIGINS")), rs.getTimestamp("COUNTED_AT").toInstant()),
-				Date.valueOf(since));
+				channelId, Date.valueOf(since));
 	}
 
 	// A list that cannot be read counts as not sent.
@@ -46,14 +46,14 @@ public class WealthChannelCountDaoImple extends WealthBaseDaoImple implements If
 	}
 
 	@Override
-	public List<String> findPublicVideoIds() {
-		return jdbcTemplate.queryForList(ChannelCountQueryConstants.FIND_PUBLIC_VIDEO_IDS, String.class);
+	public List<String> findPublicVideoIds(String channelId) {
+		return jdbcTemplate.queryForList(ChannelCountQueryConstants.FIND_PUBLIC_VIDEO_IDS, String.class, channelId);
 	}
 
 	@Override
 	@Transactional
-	public void saveYoutube(LocalDate day, int videos, long views, long likes, long comments, Long subscribers) {
+	public void saveYoutube(String channelId, LocalDate day, int videos, long views, long likes, long comments, Long subscribers) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
-		jdbcTemplate.update(ChannelCountQueryConstants.SAVE_YOUTUBE, Date.valueOf(day), videos, views, likes, comments, subscribers);
+		jdbcTemplate.update(ChannelCountQueryConstants.SAVE_YOUTUBE, channelId, Date.valueOf(day), videos, views, likes, comments, subscribers);
 	}
 }

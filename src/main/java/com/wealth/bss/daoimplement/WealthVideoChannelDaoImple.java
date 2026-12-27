@@ -1,0 +1,84 @@
+package com.wealth.bss.daoimplement;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.query.VideoChannelQueryConstants;
+import com.wealth.common.model.dto.videoideas.VideoChannelDto;
+
+@Repository
+public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements IfWealthVideoChannelDao {
+
+	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final TypeReference<List<String>> WORDS = new TypeReference<>() {
+	};
+
+	public WealthVideoChannelDaoImple(JdbcTemplate jdbcTemplate) {
+		super(jdbcTemplate);
+	}
+
+	@Override
+	public List<VideoChannelDto> findByUser(String userId) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_BY_USER, (rs, n) -> channel(rs), userId);
+	}
+
+	@Override
+	public List<VideoChannelDto> findActive() {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_ACTIVE, (rs, n) -> channel(rs));
+	}
+
+	@Override
+	@Transactional
+	public void saveYoutubeChannelId(String id, String youtubeChannelId) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_YOUTUBE_CHANNEL_ID, youtubeChannelId, id);
+	}
+
+	private static VideoChannelDto channel(ResultSet rs) throws SQLException {
+		VideoChannelDto channel = new VideoChannelDto();
+		channel.setId(rs.getString("ID"));
+		channel.setTitle(rs.getString("TITLE"));
+		channel.setYoutubeChannelId(rs.getString("YOUTUBE_CHANNEL_ID"));
+		channel.setLanguages(words(rs.getString("LANGUAGES")));
+		channel.setTopic(rs.getString("TOPIC"));
+		channel.setSearchWords(words(rs.getString("SEARCH_WORDS")));
+		channel.setLongDays(days(rs.getString("LONG_DAYS")));
+		channel.setShortDays(days(rs.getString("SHORT_DAYS")));
+		channel.setLongTime(rs.getString("LONG_TIME"));
+		channel.setShortTime(rs.getString("SHORT_TIME"));
+		channel.setDescriptionLine(rs.getString("DESCRIPTION_LINE"));
+		channel.setActive(rs.getBoolean("ACTIVE"));
+		return channel;
+	}
+
+	// A list that cannot be read counts as empty.
+	static List<String> words(String json) {
+		try {
+			return json == null || json.isBlank() ? new ArrayList<>() : JSON.readValue(json, WORDS);
+		} catch (JsonProcessingException e) {
+			return new ArrayList<>();
+		}
+	}
+
+	// "2,5" as weekdays; anything that is not 1 to 7 is left out.
+	static List<Integer> days(String joined) {
+		List<Integer> days = new ArrayList<>();
+		for (String part : joined == null ? new String[0] : joined.split(",")) {
+			if (part.trim().matches("[1-7]")) {
+				days.add(Integer.valueOf(part.trim()));
+			}
+		}
+		return days;
+	}
+}
