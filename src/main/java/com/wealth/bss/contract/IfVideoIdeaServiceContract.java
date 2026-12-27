@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.VideoChannelDto;
+import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeasDto;
@@ -28,4 +30,11 @@ public interface IfVideoIdeaServiceContract {
 
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_ADD)
 	ResponseEntity<ApiResponse<VideoIdeasDto, Void>> add(@RequestBody VideoIdeaDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNELS)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channels() throws KarthiException;
+
+	// No id = a new channel; with an id = that channel's settings and its active mark.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_SAVE)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> saveChannel(@RequestBody VideoChannelDto request) throws KarthiException;
 }

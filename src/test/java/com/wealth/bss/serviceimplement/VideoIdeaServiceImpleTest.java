@@ -935,6 +935,16 @@ class VideoIdeaServiceImpleTest {
 	}
 
 	@Test
+	void aPausedChannelDoesNotGather() {
+		VideoChannelDto paused = channel(CH);
+		paused.setActive(false);
+		when(channels.findByUser(any())).thenReturn(List.of(paused));
+		assertEquals(VideoIdeaServiceImple.NOTE_PAUSED, service.gather(null).getNote());
+		verifyNoInteractions(agent);
+		verify(dao, never()).startRun(any(), any());
+	}
+
+	@Test
 	void theTickRunsEveryActiveChannelWithItsOwnIdeas() throws Exception {
 		when(channels.findActive()).thenReturn(List.of(channel(CH), channel(CH2)));
 		when(dao.startRun(CH, TODAY)).thenReturn("run-1");

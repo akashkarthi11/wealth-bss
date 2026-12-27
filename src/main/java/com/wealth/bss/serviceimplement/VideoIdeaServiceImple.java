@@ -79,6 +79,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	static final String NOTE_DAY_TAKEN = "That day already has a video planned. Pick another day.";
 	static final String NOTE_DAY_RANGE = "Pick a day from today up to one year ahead.";
 	static final String NOTE_TITLE_LISTED = "An idea with this title is already in the list.";
+	static final String NOTE_PAUSED = "This channel is paused. Turn it on again in Channels to gather ideas.";
 	static final String NOTE_NO_CHANNEL = "There is no channel yet. Ideas are gathered for a channel.";
 	static final String NOTE_NO_SEARCHES = "What people search could not be read today; the news was used instead.";
 	private static final String DECISION_PLAN = "plan";
@@ -205,6 +206,9 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		Mine mine = mine(channelId);
 		if (mine.chosen() == null) {
 			return read(mine, NOTE_NO_CHANNEL);
+		}
+		if (!mine.chosen().isActive()) {
+			return read(mine, NOTE_PAUSED);
 		}
 		WealthConnectionEntity connection = agentConnection();
 		if (connection == null) {

@@ -2,8 +2,10 @@ package com.wealth.bss.daoimplement;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -15,6 +17,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.VideoChannelQueryConstants;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 
 @Repository
@@ -31,6 +35,46 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	@Override
 	public List<VideoChannelDto> findByUser(String userId) {
 		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_BY_USER, (rs, n) -> channel(rs), userId);
+	}
+
+	@Override
+	public List<VideoChannelDto> findCards(String userId, LocalDate from) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_CARDS, (rs, n) -> {
+			VideoChannelDto channel = channel(rs);
+			channel.setIdeasToDecide(rs.getInt("TO_DECIDE"));
+			channel.setNextVideoOn(rs.getString("NEXT_ON"));
+			channel.setNextVideoAt(rs.getString("NEXT_AT"));
+			return channel;
+		}, java.sql.Date.valueOf(from), userId);
+	}
+
+	@Override
+	@Transactional
+	public String insert(String userId, VideoChannelDto channel) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.queryForObject(VideoChannelQueryConstants.INSERT, String.class, userId, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()),
+				array(channel.getLongDays()), array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine());
+	}
+
+	@Override
+	@Transactional
+	public boolean update(String userId, VideoChannelDto channel) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.UPDATE, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()), array(channel.getLongDays()),
+				array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isActive(), channel.getId(), userId) == 1;
+	}
+
+	private static String json(List<String> words) {
+		try {
+			return JSON.writeValueAsString(words);
+		} catch (JsonProcessingException e) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+	}
+
+	// [2, 5] as the array text {2,5}.
+	static String array(List<Integer> days) {
+		return days.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
 	}
 
 	@Override
