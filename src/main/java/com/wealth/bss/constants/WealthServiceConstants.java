@@ -1016,6 +1016,8 @@ public final class WealthServiceConstants {
 	// The channel's kept YouTube sign-in: ask Google whether it still works, or forget it.
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CHECK = "/channels/youtube/check";
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_FORGET = "/channels/youtube/forget";
+	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_URL = "/channels/youtube/connect-url";
+	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_FINISH = "/channels/youtube/connect-finish";
 	// AI keys and guides (admin), and the one public call an AI makes with its key.
 	public static final String VIDEO_IDEAS_AI_KEYS = "/ai-keys";
 	public static final String VIDEO_IDEAS_AI_KEY_CREATE = "/ai-keys/create";

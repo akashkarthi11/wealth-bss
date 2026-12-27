@@ -40,6 +40,10 @@ public interface IfWealthVideoChannelDao {
 	// Saves what a check found (ok or ended) and the time; rights null = keep the saved ones.
 	void saveSigninCheck(String id, String status, String rights);
 
+	// Keeps a new sign-in (encrypted) for the user's own channel as accepted, with its rights and the YouTube id it belongs to.
+	// false when the channel is not theirs, already has another YouTube id, or another channel has this one.
+	boolean saveConnect(String userId, String id, String youtubeChannelId, String stored, String rights);
+
 	// Forgets the sign-in of the user's own channel; false when there was none.
 	boolean clearSignin(String userId, String id);
 }

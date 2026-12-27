@@ -46,6 +46,9 @@ public class YoutubeClient {
 	private static final Set<String> LIMIT_REASONS = Set.of("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded");
 	private static final Set<String> OFF_REASONS = Set.of("accessNotConfigured", "SERVICE_DISABLED");
 	private static final String TOKEN_URL = "https://oauth2.googleapis.com/token";
+	private static final String AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+	// What Connect with Google asks for: upload, manage (captions, playlists, comments) and the channel's numbers.
+	private static final String CONNECT_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly";
 	// Google's words for a sign-in that is over: ended or taken back, or its client is gone.
 	private static final Set<String> SIGNIN_OVER = Set.of("invalid_grant", "invalid_client", "unauthorized_client", "deleted_client");
 
@@ -120,6 +123,69 @@ public class YoutubeClient {
 				throw new ExternalApiException(Code.MAPPING_FAILED, status, "Google sent an answer that could not be read");
 			}
 			return new Access(token, answer.path("scope").asText(""));
+		});
+	}
+
+	// Google's page where the owner allows the app to act for a channel. Nothing is sent from here; the state comes back with Google's answer.
+	public String consentUrl(String clientId, String redirectUri, String state) {
+		if (blank(clientId) || blank(redirectUri) || blank(state)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The Google sign-in is not set up");
+		}
+		return AUTH_URL + "?client_id=" + encode(clientId) + "&redirect_uri=" + encode(redirectUri) + "&response_type=code&scope=" + encode(CONNECT_SCOPE) + "&access_type=offline&prompt=consent&state=" + encode(state);
+	}
+
+	// What Google gives for the one-time code of a connect: the lasting sign-in (empty when Google gave none), a first token and the rights that were allowed.
+	public record Granted(String refreshToken, String token, String scope) {
+
+		// The sign-in and the token stay out of any text made from the record.
+		@Override
+		public String toString() {
+			return "Granted[" + scope + "]";
+		}
+	}
+
+	// Swaps the one-time code of a connect for a sign-in. Never tried twice: Google takes a code once.
+	public Granted exchange(String clientId, String clientSecret, String redirectUri, String code) {
+		if (blank(clientId) || blank(clientSecret) || blank(redirectUri) || blank(code)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The Google sign-in is not set up");
+		}
+		String form = "client_id=" + encode(clientId) + "&client_secret=" + encode(clientSecret) + "&redirect_uri=" + encode(redirectUri) + "&code=" + encode(code) + "&grant_type=authorization_code";
+		HttpRequest request = ExternalApiCaller.request(ExternalApiCaller.root(LABEL, tokenUrl)).header("Content-Type", "application/x-www-form-urlencoded").POST(BodyPublishers.ofString(form)).build();
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, "token.connect", request, false), reply -> {
+			int status = reply.status();
+			if (!reply.ok()) {
+				throw new ExternalApiException(status == TOO_MANY ? Code.SLOW_DOWN : status >= 500 ? Code.REMOTE_ERROR : Code.REFUSED, status, "Google answered HTTP " + status + " to the YouTube connect");
+			}
+			JsonNode answer = reply.json();
+			String token = answer.path("access_token").asText("");
+			if (token.isEmpty()) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, status, "Google sent an answer that could not be read");
+			}
+			return new Granted(answer.path("refresh_token").asText(""), token, answer.path("scope").asText(""));
+		});
+	}
+
+	// The YouTube channel a sign-in acts for.
+	public record OwnChannel(String id, String title) {
+	}
+
+	// The channel the token acts for; null when the Google account has no YouTube channel. CONFIG_ERROR when the YouTube Data API is off for the app's Google project.
+	public OwnChannel ownChannel(String token) {
+		HttpRequest request = signed(API + "/channels?part=snippet&mine=true", token).GET().build();
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, "channels.mine", request, true), reply -> {
+			if (!reply.ok()) {
+				JsonNode error = reply.json().path("error");
+				Set<String> reasons = new HashSet<>();
+				error.path("errors").forEach(one -> reasons.add(one.path("reason").asText("")));
+				error.path("details").forEach(one -> reasons.add(one.path("reason").asText("")));
+				if (reply.status() == FORBIDDEN && reasons.stream().anyMatch(OFF_REASONS::contains)) {
+					throw new ExternalApiException(Code.CONFIG_ERROR, reply.status(), "YouTube Data API is not switched on for the app's Google project");
+				}
+				throw signedRefusal(reply);
+			}
+			JsonNode item = reply.json().path("items").path(0);
+			String id = item.path("id").asText("");
+			return id.isEmpty() ? null : new OwnChannel(id, item.path("snippet").path("title").asText(""));
 		});
 	}
 

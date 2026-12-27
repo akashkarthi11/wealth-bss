@@ -11,6 +11,7 @@ import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.videoideas.AiKeyDto;
 import com.wealth.common.model.dto.videoideas.AiKeysDto;
+import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
 import com.wealth.common.model.dto.videoideas.VideoGuideDto;
@@ -48,6 +49,14 @@ public interface IfVideoIdeaServiceContract {
 
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_FORGET)
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelYoutube(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	// id and redirectUri; the answer carries Google's page in url.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_URL)
+	ResponseEntity<ApiResponse<VideoChannelConnectDto, Void>> channelYoutubeConnectUrl(@RequestBody VideoChannelConnectDto request) throws KarthiException;
+
+	// code, state and redirectUri as Google sent them back.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_FINISH)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelYoutubeConnectFinish(@RequestBody VideoChannelConnectDto request) throws KarthiException;
 
 	// The AI keys of the signed-in user. The key itself is in the answer to a create only, the one time it is shown.
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEYS)

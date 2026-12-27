@@ -1,5 +1,6 @@
 package com.wealth.bss.serviceinterface;
 
+import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
 
@@ -17,6 +18,12 @@ public interface IfVideoChannelService {
 
 	// Forgets the channel's kept YouTube sign-in. Google's own list of permissions is not changed.
 	VideoChannelsDto forgetYoutube(VideoChannelDto request);
+
+	// Google's page for connecting the YouTube of one of the user's channels (id and redirectUri); a start not done says why in note.
+	VideoChannelConnectDto connectYoutubeUrl(VideoChannelConnectDto request);
+
+	// Finishes a connect with what Google sent back (code, state, redirectUri). Done = savedId is the channel; else note says why and nothing is kept.
+	VideoChannelsDto connectYoutubeFinish(VideoChannelConnectDto request);
 
 	// From the minute tick: every kept sign-in is asked of Google about once a day, in the background.
 	void checkSigninsDue();

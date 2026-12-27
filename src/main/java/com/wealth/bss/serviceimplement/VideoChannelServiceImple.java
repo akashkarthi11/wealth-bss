@@ -1,5 +1,8 @@
 package com.wealth.bss.serviceimplement;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -7,6 +10,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,7 +27,10 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthCommonConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
+import com.wealth.bss.common.model.entity.WealthCommonConnectionEntity;
+import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
@@ -34,6 +41,7 @@ import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
 import com.wealth.common.utils.generic.RequestHeaderUtil;
@@ -48,6 +56,30 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	static final String NOTE_SIGNIN_UNSURE = "Google could not be asked just now. Try again in a while.";
 	static final String NOTE_SIGNIN_NONE = "The app keeps no YouTube sign-in for this channel.";
 	static final String NOTE_SIGNIN_FORGOTTEN = "The app has forgotten the sign-in.";
+	static final String NOTE_CONNECT_NOT_SET_UP = "Connect with Google is not set up: the app has no Google client saved (the one Gmail uses, under Connections).";
+	static final String NOTE_CONNECT_NO_KEY = "This server cannot keep a sign-in just now.";
+	static final String NOTE_CONNECT_ENDED = "This connect link has ended or was already used. Start again from Channels.";
+	static final String NOTE_CONNECT_GOOGLE = "Google did not complete the sign-in. Start again from Channels.";
+	static final String NOTE_CONNECT_UNSURE = "Google could not be asked just now. Start again from Channels in a while.";
+	static final String NOTE_CONNECT_NO_KEEP = "Google gave no sign-in the app can keep. Start again from Channels.";
+	static final String NOTE_CONNECT_NO_UPLOAD = "The permission to upload videos was not given. Start again and allow every box on Google's page.";
+	static final String NOTE_CONNECT_API_OFF = "The YouTube Data API is not switched on in the app's Google project, so YouTube cannot be asked. Nothing was kept.";
+	static final String NOTE_CONNECT_YOUTUBE = "YouTube did not say which channel this sign-in is for. Nothing was kept. Start again from Channels.";
+	static final String NOTE_CONNECT_NO_CHANNEL = "This Google account has no YouTube channel. Nothing was kept.";
+	static final String NOTE_CONNECT_OTHER_CHANNEL = "This sign-in is for another YouTube channel (%s). Nothing was kept. Start again and choose the account of this channel.";
+	static final String NOTE_CONNECT_TAKEN = "This YouTube channel is already connected to another channel in the app. Nothing was kept.";
+	static final String NOTE_CONNECTED = "YouTube is connected: %s.";
+	// The state of a connect: a clear mark so the return page knows it is YouTube's, then the encrypted user, channel, end time and one-time word.
+	static final String STATE_PREFIX = "yt.";
+	private static final String STATE_MARK = "yt";
+	private static final String STATE_SEPARATOR = "|";
+	private static final int STATE_PARTS = 5;
+	static final Duration CONNECT_LIFE = Duration.ofMinutes(10);
+	private static final String CONNECT_ONCE = "ytconnect:";
+	private static final int NONCE_BYTES = 16;
+	private static final Pattern YOUTUBE_CHANNEL = Pattern.compile("^UC[A-Za-z0-9_-]{22}$");
+	private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
+	private static final String RIGHT_UPLOAD = "upload";
 	static final String SIGNIN_OK = "ok";
 	static final String SIGNIN_ENDED = "ended";
 	// The tick looks once an hour; a sign-in Google accepted is asked about again after this long.
@@ -71,24 +103,36 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	private final IfRequestContextService requestContextService;
 	private final SettingsCipher cipher;
 	private final YoutubeClient youtube;
+	private final IfWealthCommonConnectionDao commonDao;
+	private final LoginRateLimiter rateLimiter;
+	private final SecureRandom random = new SecureRandom();
 	private final Clock clock;
 	private final Executor worker;
 	private volatile Instant nextSigninLook = Instant.EPOCH;
 
 	@Autowired
-	public VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube) {
-		this(dao, requestContextService, cipher, youtube, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
+	public VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, IfWealthCommonConnectionDao commonDao,
+			LoginRateLimiter rateLimiter) {
+		this(dao, requestContextService, cipher, youtube, commonDao, rateLimiter, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "video-channels");
 			thread.setDaemon(true);
 			return thread;
 		}));
 	}
 
+	// Without the saved Google client and the one-time counter: Connect with Google then says it is not set up.
 	VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, Clock clock, Executor worker) {
+		this(dao, requestContextService, cipher, youtube, null, null, clock, worker);
+	}
+
+	VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, IfWealthCommonConnectionDao commonDao,
+			LoginRateLimiter rateLimiter, Clock clock, Executor worker) {
 		this.dao = dao;
 		this.requestContextService = requestContextService;
 		this.cipher = cipher;
 		this.youtube = youtube;
+		this.commonDao = commonDao;
+		this.rateLimiter = rateLimiter;
 		this.clock = clock;
 		this.worker = worker;
 	}
@@ -143,6 +187,149 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		requestContextService.requireAdmin();
 		String userId = RequestHeaderUtil.getUserId();
 		return read(userId, null, dao.clearSignin(userId, ownChannel(userId, request)) ? NOTE_SIGNIN_FORGOTTEN : NOTE_SIGNIN_NONE);
+	}
+
+	@Override
+	public VideoChannelConnectDto connectYoutubeUrl(VideoChannelConnectDto request) {
+		requestContextService.requireAdmin();
+		String userId = RequestHeaderUtil.getUserId();
+		VideoChannelDto asked = new VideoChannelDto();
+		asked.setId(request == null ? null : request.getId());
+		String id = ownChannel(userId, asked);
+		String redirect = redirect(request.getRedirectUri());
+		VideoChannelConnectDto answer = new VideoChannelConnectDto();
+		answer.setId(id);
+		GoogleApp app = googleApp();
+		if (!cipher.isConfigured() || app == null) {
+			answer.setNote(cipher.isConfigured() ? NOTE_CONNECT_NOT_SET_UP : NOTE_CONNECT_NO_KEY);
+			return answer;
+		}
+		byte[] nonce = new byte[NONCE_BYTES];
+		random.nextBytes(nonce);
+		String plain = String.join(STATE_SEPARATOR, STATE_MARK, userId, id, String.valueOf(Instant.now(clock).plus(CONNECT_LIFE).toEpochMilli()), Base64.getUrlEncoder().withoutPadding().encodeToString(nonce));
+		answer.setUrl(youtube.consentUrl(app.clientId(), redirect, STATE_PREFIX + cipher.encrypt(plain)));
+		return answer;
+	}
+
+	@Override
+	public VideoChannelsDto connectYoutubeFinish(VideoChannelConnectDto request) {
+		requestContextService.requireAdmin();
+		String userId = RequestHeaderUtil.getUserId();
+		if (request == null || blank(request.getCode()) || blank(request.getState()) || request.getCode().length() > WealthServiceConstants.GMAIL_CODE_MAX_LENGTH
+				|| request.getState().length() > WealthServiceConstants.GMAIL_CODE_MAX_LENGTH) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String redirect = redirect(request.getRedirectUri());
+		String[] state = state(userId, request.getState());
+		VideoChannelDto channel = state == null ? null : dao.findByUser(userId).stream().filter(one -> one.getId().equals(state[2])).findFirst().orElse(null);
+		// The state works once: a second use of the same one is refused, also while the first is still being finished.
+		if (channel == null || rateLimiter == null || !rateLimiter.attempt(CONNECT_ONCE + state[4], 1, CONNECT_LIFE.toSeconds())) {
+			return read(userId, null, NOTE_CONNECT_ENDED);
+		}
+		GoogleApp app = googleApp();
+		if (!cipher.isConfigured() || app == null) {
+			return read(userId, null, cipher.isConfigured() ? NOTE_CONNECT_NOT_SET_UP : NOTE_CONNECT_NO_KEY);
+		}
+		YoutubeClient.Granted granted;
+		try {
+			granted = youtube.exchange(app.clientId(), app.clientSecret(), redirect, request.getCode());
+		} catch (ExternalApiException e) {
+			LOGGER.warn("A YouTube connect was not completed by Google (" + e.code() + ")");
+			return read(userId, null, passing(e) ? NOTE_CONNECT_UNSURE : NOTE_CONNECT_GOOGLE);
+		}
+		if (blank(granted.refreshToken())) {
+			return read(userId, null, NOTE_CONNECT_NO_KEEP);
+		}
+		String rights = rights(granted.scope());
+		if (rights == null || !Arrays.asList(rights.split(" ")).contains(RIGHT_UPLOAD)) {
+			return read(userId, null, NOTE_CONNECT_NO_UPLOAD);
+		}
+		YoutubeClient.OwnChannel own;
+		try {
+			own = youtube.ownChannel(granted.token());
+		} catch (ExternalApiException e) {
+			LOGGER.warn("YouTube did not name the channel of a connect (" + e.code() + ")");
+			return read(userId, null, e.code() == Code.CONFIG_ERROR ? NOTE_CONNECT_API_OFF : passing(e) ? NOTE_CONNECT_UNSURE : NOTE_CONNECT_YOUTUBE);
+		}
+		if (own == null || !YOUTUBE_CHANNEL.matcher(own.id()).matches()) {
+			return read(userId, null, NOTE_CONNECT_NO_CHANNEL);
+		}
+		if (!blank(channel.getYoutubeChannelId()) && !channel.getYoutubeChannelId().equals(own.id())) {
+			return read(userId, null, String.format(NOTE_CONNECT_OTHER_CHANNEL, named(own.title())));
+		}
+		String sealed = cipher.encrypt(JSON.createObjectNode().put("clientId", app.clientId()).put("clientSecret", app.clientSecret()).put("refreshToken", granted.refreshToken()).toString());
+		if (!dao.saveConnect(userId, channel.getId(), own.id(), sealed, rights)) {
+			return read(userId, null, NOTE_CONNECT_TAKEN);
+		}
+		return read(userId, channel.getId(), String.format(NOTE_CONNECTED, named(own.title())));
+	}
+
+	// The Google client the app has saved (the one Gmail uses); the secret stays out of any text made from the record.
+	private record GoogleApp(String clientId, String clientSecret) {
+
+		@Override
+		public String toString() {
+			return "GoogleApp";
+		}
+	}
+
+	// null when none is saved or it cannot be read on this server.
+	private GoogleApp googleApp() {
+		WealthCommonConnectionEntity saved = commonDao == null ? null : commonDao.find(WealthServiceConstants.GMAIL_APP);
+		String plain = saved == null ? null : cipher.decrypt(saved.getCredentialEnc());
+		try {
+			JsonNode node = plain == null ? null : JSON.readTree(plain);
+			return node == null || node.path("clientId").asText("").isBlank() || node.path("clientSecret").asText("").isBlank() ? null
+					: new GoogleApp(node.path("clientId").asText(), node.path("clientSecret").asText());
+		} catch (JsonProcessingException e) {
+			return null;
+		}
+	}
+
+	// The parts of a state this server made for this user that has not ended (mark, user, channel, end, one-time word); else null.
+	private String[] state(String userId, String state) {
+		String plain = state.startsWith(STATE_PREFIX) ? cipher.decrypt(state.substring(STATE_PREFIX.length())) : null;
+		String[] parts = plain == null ? new String[0] : plain.split(Pattern.quote(STATE_SEPARATOR));
+		if (parts.length != STATE_PARTS || !STATE_MARK.equals(parts[0]) || !parts[1].equals(userId) || parts[2].length() != ID_LENGTH || parts[4].isBlank()) {
+			return null;
+		}
+		try {
+			return Instant.now(clock).toEpochMilli() > Long.parseLong(parts[3]) ? null : parts;
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	// The return address of the app's Google client: https (http on this machine), the one callback path, no query, fragment or login part.
+	private static String redirect(String value) {
+		String uri = value == null ? "" : value.trim();
+		try {
+			URI parsed = uri.isEmpty() || uri.length() > WealthServiceConstants.GMAIL_REDIRECT_MAX_LENGTH || CONTROL.matcher(uri).find() ? null : new URI(uri);
+			String host = parsed == null ? null : parsed.getHost();
+			boolean local = "localhost".equals(host) || "127.0.0.1".equals(host);
+			if (host != null && ("https".equals(parsed.getScheme()) || "http".equals(parsed.getScheme()) && local) && parsed.getRawQuery() == null && parsed.getRawFragment() == null
+					&& parsed.getRawUserInfo() == null && WealthServiceConstants.GMAIL_CALLBACK_PATH.equals(parsed.getPath())) {
+				return uri;
+			}
+		} catch (URISyntaxException e) {
+			// Refused below.
+		}
+		throw new KarthiException(BaseError.INVALID_REQUEST);
+	}
+
+	// A failure that may pass by itself: Google was slow, away or over a limit.
+	private static boolean passing(ExternalApiException e) {
+		return e.code() == Code.SLOW_DOWN || e.code() == Code.TIMEOUT || e.code() == Code.UNREACHABLE || e.code() == Code.REMOTE_ERROR;
+	}
+
+	// A channel's name from YouTube as one short line for a note.
+	private static String named(String title) {
+		String line = title == null ? "" : CONTROL.matcher(title).replaceAll(" ").trim();
+		return line.isEmpty() ? "no name" : line.length() > TITLE_MAX ? line.substring(0, TITLE_MAX) : line;
+	}
+
+	private static boolean blank(String value) {
+		return value == null || value.isBlank();
 	}
 
 	@Override

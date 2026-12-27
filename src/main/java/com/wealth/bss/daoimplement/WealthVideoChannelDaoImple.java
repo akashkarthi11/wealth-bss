@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -106,6 +107,18 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	public void saveSigninCheck(String id, String status, String rights) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
 		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_SIGNIN_CHECK, status, rights, id);
+	}
+
+	@Override
+	@Transactional
+	public boolean saveConnect(String userId, String id, String youtubeChannelId, String stored, String rights) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		try {
+			return jdbcTemplate.update(VideoChannelQueryConstants.SAVE_CONNECT, youtubeChannelId, stored, rights, id, userId, youtubeChannelId, youtubeChannelId) == 1;
+		} catch (DuplicateKeyException e) {
+			// Another channel took the same YouTube id in the same moment.
+			return false;
+		}
 	}
 
 	@Override

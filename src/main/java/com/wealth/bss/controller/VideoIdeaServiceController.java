@@ -15,6 +15,7 @@ import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
 import com.wealth.common.model.dto.videoideas.AiKeyDto;
 import com.wealth.common.model.dto.videoideas.AiKeysDto;
+import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelsDto;
 import com.wealth.common.model.dto.videoideas.VideoGuideDto;
@@ -89,6 +90,18 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelYoutube(VideoChannelDto request) throws KarthiException {
 		LOGGER.info("Entering Video channel YouTube sign-in forget");
 		return responseTemplate.apires(videoChannelService.forgetYoutube(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelConnectDto, Void>> channelYoutubeConnectUrl(VideoChannelConnectDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel YouTube connect start");
+		return responseTemplate.apires(videoChannelService.connectYoutubeUrl(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelYoutubeConnectFinish(VideoChannelConnectDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel YouTube connect finish");
+		return responseTemplate.apires(videoChannelService.connectYoutubeFinish(request), BaseError.Success);
 	}
 
 	@Override
