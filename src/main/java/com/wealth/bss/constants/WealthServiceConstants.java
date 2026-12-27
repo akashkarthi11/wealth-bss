@@ -1010,6 +1010,10 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_ADD = "/add";
 	public static final String INTERNAL_VIDEO_IDEAS_BASE = "/wealth-service/api/v1/internal/video-ideas";
 	public static final String INTERNAL_VIDEO_IDEAS_RUN_DUE = "/run-due";
+	// The Rupee Basics blog, read inside the app. The owner's laptop sends the posts. Admin only.
+	public static final String BLOG_BASE = "/wealth-service/api/v1/blog";
+	public static final String BLOG_VIEW = "/view";
+	public static final String BLOG_POST = "/post";
 	// The connection that holds the YouTube Data API key (Video ideas: what people watch).
 	public static final String YOUTUBE_PROVIDER = "youtube-data";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs
