@@ -125,6 +125,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int STORIES_MAX = 100;
 	private static final int TOP_STORIES_MAX = 60;
 	private static final int DEADLINE_MAX = 366;
+	private static final int SENT_MAX = 100;
 	private static final int STORY_DAYS_MAX = 7;
 	private static final int STORY_DAYS_USUAL = 2;
 	// Trend points. News stories: 30 or more 2, 5 or more 1. A top story, a trending search, a money date within 14 days: 1 each.
@@ -378,7 +379,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			List<VideoIdeaDto> best = measured.stream()
 					.sorted(Comparator.comparingInt((VideoIdeaDto idea) -> idea.getTrend().getScore()).thenComparingLong(idea -> views(idea.getTrend())).reversed()).limit(IDEAS_PER_RUN).toList();
 			best.forEach(idea -> dao.insertIdea(idea, today));
-			dao.finishRun(runId, RUN_DONE, headlines, best.size(), runNote(best.size(), check, answer.path("feeds").path("phrases")));
+			dao.finishRun(runId, RUN_DONE, headlines, best.size(), runNote(best.size(), check, answer));
 		} catch (AgentFailure failure) {
 			LOGGER.warn("The AI agent did not gather video ideas: " + failure.getCode());
 			dao.finishRun(runId, RUN_FAILED, headlines, 0, "The AI agent could not answer (" + cut(failure.getCode(), 60) + ").");
@@ -528,9 +529,39 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	}
 
 	// What the run's line says: that nothing new was found, that the agent read no search phrase (it says 0), and why YouTube was not counted.
-	private static String runNote(int kept, VideoCheck check, JsonNode phrases) {
+	private static String runNote(int kept, VideoCheck check, JsonNode answer) {
+		JsonNode phrases = answer.path("feeds").path("phrases");
 		String searches = phrases.isIntegralNumber() && phrases.asLong() == 0 ? NOTE_NO_SEARCHES + " " : "";
-		return cut(((kept == 0 ? "No new topic today. " : "") + searches + (check == null ? "" : check.note)).trim(), NOTE_MAX);
+		return cut(((kept == 0 ? emptyNote(answer) + " " : "") + searches + (check == null ? "" : check.note)).trim(), NOTE_MAX);
+	}
+
+	// Why a run kept nothing, from the agent's counts; an agent that sends no counts gets the plain line.
+	private static String emptyNote(JsonNode answer) {
+		if (!answer.path("sent").isIntegralNumber()) {
+			return "No new topic today.";
+		}
+		int sent = count(answer.path("sent"));
+		String asks = count(answer.path("asks")) > 1 ? " (asked twice)" : "";
+		if (sent == 0) {
+			return "The AI sent no ideas" + asks + ".";
+		}
+		JsonNode dropped = answer.path("dropped");
+		List<String> why = new ArrayList<>();
+		addReason(why, count(dropped.path("repeated")), "on a topic already listed");
+		addReason(why, count(dropped.path("ungrounded")), "not answering a search");
+		addReason(why, count(dropped.path("unsafe")), "promising a return or giving a tip");
+		addReason(why, count(dropped.path("unreadable")), "incomplete");
+		return "The AI sent " + sent + (sent == 1 ? " idea" : " ideas") + asks + " and none could be used" + (why.isEmpty() ? "" : ": " + String.join(", ", why)) + ".";
+	}
+
+	private static void addReason(List<String> why, int count, String reason) {
+		if (count > 0) {
+			why.add(count + " " + reason);
+		}
+	}
+
+	private static int count(JsonNode value) {
+		return Math.min(SENT_MAX, Math.max(0, value.asInt(0)));
 	}
 
 	// One idea of the agent's answer as it is stored: text cut to size, known values only, and at least one source. Null when it cannot be used.

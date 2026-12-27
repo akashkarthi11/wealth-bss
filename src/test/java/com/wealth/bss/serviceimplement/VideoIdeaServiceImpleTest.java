@@ -590,6 +590,24 @@ class VideoIdeaServiceImpleTest {
 	}
 
 	@Test
+	void anEmptyRunSaysWhatTheAiSentAndWhyNothingWasKept() throws Exception {
+		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2", "run-3", "run-4");
+		String head = "{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":96},\"ideas\":[],";
+		when(agent.ideas(anyString(), anyString(), any())).thenReturn(MAPPER.readTree(head + "\"sent\":9,\"asks\":2,\"dropped\":{\"repeated\":6,\"ungrounded\":2,\"unsafe\":0,\"unreadable\":1}}"),
+				MAPPER.readTree(head + "\"sent\":0,\"asks\":2,\"dropped\":{}}"), MAPPER.readTree(head + "\"sent\":1,\"asks\":1,\"dropped\":{\"unsafe\":1}}"),
+				MAPPER.readTree(head + "\"sent\":-4,\"asks\":\"x\",\"dropped\":[]}"));
+
+		for (int i = 0; i < 4; i++) {
+			service.gather();
+		}
+
+		verify(dao).finishRun("run-1", "done", 40, 0, "The AI sent 9 ideas (asked twice) and none could be used: 6 on a topic already listed, 2 not answering a search, 1 incomplete.");
+		verify(dao).finishRun("run-2", "done", 40, 0, "The AI sent no ideas (asked twice).");
+		verify(dao).finishRun("run-3", "done", 40, 0, "The AI sent 1 idea and none could be used: 1 promising a return or giving a tip.");
+		verify(dao).finishRun("run-4", "done", 40, 0, "The AI sent no ideas.");
+	}
+
+	@Test
 	void whenTheAgentReadNoSearchPhraseTheRunSaysTheNewsWasUsed() throws Exception {
 		when(dao.startRun(TODAY)).thenReturn("run-1", "run-2", "run-3");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(MAPPER.readTree("{\"ok\":true,\"headlines\":40,\"feeds\":{\"phrases\":0},\"ideas\":[" + idea("Why SIPs are being stopped", NEWS) + "]}"),
