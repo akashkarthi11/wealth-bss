@@ -46,7 +46,7 @@ class BlogPostServiceImpleTest {
 
 	@Test
 	void aPostIsOnlineFromTheMomentOfItsTime() {
-		when(dao.findAll()).thenReturn(List.of(post("later", NOW.plusSeconds(1), null), post("now", NOW, null), post("before", NOW.minusSeconds(60), null)));
+		when(dao.findAll()).thenReturn(List.of(post("later", NOW.plusSeconds(1), null), post("now", NOW, "<p>First lines</p>"), post("before", NOW.minusSeconds(60), null)));
 
 		List<BlogPostDto> posts = service.view();
 		assertEquals(List.of("later", "now", "before"), posts.stream().map(BlogPostDto::getSlug).toList());
@@ -54,7 +54,8 @@ class BlogPostServiceImpleTest {
 		assertTrue(posts.get(1).isOnline());
 		assertTrue(posts.get(2).isOnline());
 		assertEquals("2026-12-27T12:00:00+05:30", posts.get(1).getOnlineAt());
-		assertNull(posts.get(1).getHtml());
+		assertEquals("<p>First lines</p>", posts.get(1).getHtml());
+		assertNull(posts.get(2).getHtml());
 	}
 
 	@Test
