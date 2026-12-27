@@ -15,6 +15,7 @@ import com.wealth.bss.common.model.entity.WealthInterestMonthEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateAccountEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
+import com.wealth.common.model.dto.open.OpenBankRateDto;
 
 // The interest module's data: the accounts set up for interest, their rates, the day-by-day ledger and the income entries the nightly job writes.
 // Every write takes the actor (owner for a set-up, cron for the nightly job) and runs in one transaction.
@@ -97,6 +98,18 @@ public interface IfWealthInterestDao {
 
 	// The page was read again and says the same: the time it was checked moves on.
 	void touchBankRate(String id);
+
+	// A bank kept only for the public rates page: its page and the exact words that page must still say.
+	record RatePage(String bank, String url, List<String> words) {
+	}
+
+	// The published rates for the public page. Never one a person typed in.
+	List<OpenBankRateDto> findOpenPageRates();
+
+	List<RatePage> findPublicRatePages();
+
+	// The page was read: true = it still says the words (shown, checked now), false = it does not (hidden from the public page until it does again).
+	void markPublicRate(String bank, boolean stated);
 
 	// Every active savings account of every user, with its latest balance and its interest set-up when it has one.
 	List<WealthInterestRateAccountEntity> findSavingsForRates();

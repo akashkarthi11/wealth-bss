@@ -9,6 +9,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthInterestDao;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
@@ -24,12 +27,17 @@ import com.wealth.bss.common.model.entity.WealthInterestSetupEntity;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.InterestQueryConstants;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.open.OpenBankRateDto;
+import com.wealth.common.model.dto.open.OpenRateSlabDto;
 
 @Repository
 public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWealthInterestDao {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(WealthInterestDaoImple.class);
 
+	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final TypeReference<List<OpenRateSlabDto>> SLABS = new TypeReference<>() {
+	};
 	private static final String OWN_RATE_NOTE = "Rate entered by the account owner on the Interest page";
 	private static final String OWN_FD_RATE_NOTE = "FD rate entered by the account owner on the Interest page";
 	private static final String OWNER_SOURCE = "owner-entered";
@@ -274,6 +282,37 @@ public class WealthInterestDaoImple extends WealthBaseDaoImple implements IfWeal
 	@Override
 	public void touchBankRate(String id) {
 		jdbcTemplate.update(InterestQueryConstants.TOUCH_BANK_RATE, id);
+	}
+
+	@Override
+	public List<OpenBankRateDto> findOpenPageRates() {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_OPEN_PAGE_RATES, (rs, row) -> {
+			OpenBankRateDto dto = new OpenBankRateDto();
+			dto.setBank(rs.getString("BANK_NAME"));
+			dto.setUrl(rs.getString("SOURCE_URL"));
+			dto.setPaid(rs.getString("CREDIT_FREQUENCY"));
+			dto.setCheckedOn(rs.getString("CHECKED_ON"));
+			dto.setSlabs(slabs(rs.getString("SLABS")));
+			return dto;
+		});
+	}
+
+	private static List<OpenRateSlabDto> slabs(String json) {
+		try {
+			return JSON.readValue(json, SLABS);
+		} catch (JsonProcessingException e) {
+			throw new IllegalStateException("A stored rate could not be read");
+		}
+	}
+
+	@Override
+	public List<RatePage> findPublicRatePages() {
+		return jdbcTemplate.query(InterestQueryConstants.FIND_PUBLIC_RATE_PAGES, (rs, row) -> new RatePage(rs.getString("BANK_NAME"), rs.getString("SOURCE_URL"), List.of(rs.getString("PAGE_WORDS").split("[|]"))));
+	}
+
+	@Override
+	public void markPublicRate(String bank, boolean stated) {
+		jdbcTemplate.update(stated ? InterestQueryConstants.CONFIRM_PUBLIC_RATE : InterestQueryConstants.HIDE_PUBLIC_RATE, bank);
 	}
 
 	@Override

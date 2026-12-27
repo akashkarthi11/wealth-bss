@@ -156,6 +156,19 @@ public final class InterestQueryConstants {
 	public static final String FIND_OPEN_BANK_RATES = "SELECT CAST(ID AS TEXT) AS ID, BANK_NAME, BALANCE_FROM, BALANCE_TO, ANNUAL_RATE, CREDIT_FREQUENCY, TO_CHAR(EFFECTIVE_FROM, " + DAY + ") AS EFFECTIVE_FROM, "
 			+ "SOURCE_KIND, SOURCE_URL, EVIDENCE FROM " + BANK_RATES + " WHERE ACCOUNT_TYPE = 'savings' AND EFFECTIVE_TO IS NULL ORDER BY LOWER(BANK_NAME), BALANCE_FROM";
 	// A rate read from a bank's own page, one slab for every balance. Parameters: bank, rate, how often it is paid, the day it applies from, the page, the words read.
+	// The public page: rates read from the banks' own pages (the nightly ones, and those kept only for that page). One not seen on its bank's page for 14 days is left out.
+	public static final String FIND_OPEN_PAGE_RATES = "SELECT BANK_NAME, SOURCE_URL, CREDIT_FREQUENCY, TO_CHAR(CHECKED_AT AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS CHECKED_ON, SLABS FROM ("
+			+ "SELECT BANK_NAME, SOURCE_URL, CREDIT_FREQUENCY, MIN(CHECKED_AT) AS CHECKED_AT, CAST(JSONB_AGG(JSONB_BUILD_OBJECT('upTo', BALANCE_TO, 'percent', TRIM_SCALE(ANNUAL_RATE * 100)) ORDER BY BALANCE_FROM) AS TEXT) AS SLABS "
+			+ "FROM " + BANK_RATES + " WHERE ACCOUNT_TYPE = 'savings' AND EFFECTIVE_TO IS NULL AND SOURCE_KIND = 'bank_page' GROUP BY BANK_NAME, SOURCE_URL, CREDIT_FREQUENCY "
+			+ "UNION ALL SELECT BANK_NAME, SOURCE_URL, CREDIT_FREQUENCY, CHECKED_AT, CAST(SLABS AS TEXT) FROM WEALTH_PUBLIC_BANK_RATES WHERE STATED) AS R "
+			+ "WHERE CHECKED_AT > NOW() - INTERVAL '14 days' ORDER BY LOWER(BANK_NAME)";
+
+	public static final String FIND_PUBLIC_RATE_PAGES = "SELECT BANK_NAME, SOURCE_URL, ARRAY_TO_STRING(PAGE_WORDS, '|') AS PAGE_WORDS FROM WEALTH_PUBLIC_BANK_RATES ORDER BY LOWER(BANK_NAME)";
+
+	public static final String CONFIRM_PUBLIC_RATE = "UPDATE WEALTH_PUBLIC_BANK_RATES SET STATED = TRUE, CHECKED_AT = NOW(), UPDT_DT = NOW() WHERE BANK_NAME = ?";
+
+	public static final String HIDE_PUBLIC_RATE = "UPDATE WEALTH_PUBLIC_BANK_RATES SET STATED = FALSE, UPDT_DT = NOW() WHERE BANK_NAME = ?";
+
 	public static final String INSERT_BANK_RATE = "INSERT INTO " + BANK_RATES + " (BANK_NAME, ACCOUNT_TYPE, BALANCE_FROM, BALANCE_TO, ANNUAL_RATE, CREDIT_FREQUENCY, EFFECTIVE_FROM, SOURCE_KIND, SOURCE_URL, EVIDENCE) "
 			+ "VALUES (?, 'savings', 0, NULL, ?, ?, CAST(? AS DATE), 'bank_page', ?, ?) ON CONFLICT DO NOTHING";
 	// The open period ends the day before the new one starts; the past is never rewritten.

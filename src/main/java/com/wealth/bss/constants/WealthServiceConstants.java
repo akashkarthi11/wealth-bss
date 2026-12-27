@@ -1014,6 +1014,17 @@ public final class WealthServiceConstants {
 	public static final String BLOG_BASE = "/wealth-service/api/v1/blog";
 	public static final String BLOG_VIEW = "/view";
 	public static final String BLOG_POST = "/post";
+
+	// Public, no sign-in: the menus given to the role blog and their pages. OPEN_MENUS is the whole list of menus that may ever be public, whatever the role holds.
+	public static final String OPEN_BASE = "/wealth-service/api/v1/open";
+	public static final String OPEN_MENU = "/menu";
+	public static final String OPEN_BANK_RATES = "/bank-rates";
+	public static final String OPEN_ROLE = "blog";
+	public static final String OPEN_MENU_BANK_RATES = "bank-rates";
+	public static final java.util.Set<String> OPEN_MENUS = java.util.Set.of(OPEN_MENU_BANK_RATES);
+	public static final String OPEN_RATE_KEY = "openview:";
+	public static final long OPEN_IP_LIMIT = 600;
+	public static final long OPEN_WINDOW_SECONDS = 3600;
 	// The connection that holds the YouTube Data API key (Video ideas: what people watch).
 	public static final String YOUTUBE_PROVIDER = "youtube-data";
 	// the four kinds of API usage: our BSS APIs, our BFF APIs (reported by the BFF), the third-party APIs we call, and the scheduled jobs

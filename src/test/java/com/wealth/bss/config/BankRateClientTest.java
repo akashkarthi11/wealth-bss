@@ -96,6 +96,18 @@ class BankRateClientTest {
 	}
 
 	@Test
+	void aPublicPageIsConfirmedOnlyWhenEveryWordIsStillThere() {
+		IfApiUsageService usage = mock(IfApiUsageService.class);
+		BankRateClient client = new BankRateClient(usage, url -> "<td>Upto&nbsp;INR 5 lakh</td>\n<td>3.00%</td><td>Above INR 5 lakh</td><td>5.00%</td>");
+
+		assertEquals(true, client.states("RBL Bank", "https://x", List.of("Upto INR 5 lakh 3.00%", "Above INR 5 lakh 5.00%")));
+		assertEquals(false, client.states("RBL Bank", "https://x", List.of("Upto INR 5 lakh 3.00%", "Above INR 5 lakh 6.00%")));
+		assertEquals(false, client.states("RBL Bank", "https://x", List.of()));
+		BankRateClient empty = new BankRateClient(usage, url -> " ");
+		assertThrows(IllegalStateException.class, () -> empty.states("RBL Bank", "https://x", List.of("a")));
+	}
+
+	@Test
 	void aBankWithoutAPageIsRefusedAndAPageThatCannotBeReadIsCountedAsFailed() {
 		IfApiUsageService usage = mock(IfApiUsageService.class);
 		BankRateClient client = new BankRateClient(usage, url -> {

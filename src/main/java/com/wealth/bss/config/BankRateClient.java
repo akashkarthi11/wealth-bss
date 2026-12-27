@@ -90,6 +90,25 @@ public class BankRateClient {
 		}
 	}
 
+	// Whether a bank's page still says every one of these words. IllegalStateException when the page cannot be read.
+	public boolean states(String bank, String url, List<String> words) {
+		long started = System.nanoTime();
+		boolean worked = false;
+		try {
+			String html = fetch.apply(url);
+			if (html == null || html.isBlank() || html.length() > MAX_CHARS) {
+				throw new IllegalStateException("The rate page is empty or over the size limit");
+			}
+			worked = true;
+			String text = plain(html);
+			return !words.isEmpty() && words.stream().allMatch(text::contains);
+		} finally {
+			if (usage != null) {
+				usage.recordExternal(PROVIDER, bank, worked, (System.nanoTime() - started) / 1_000_000L);
+			}
+		}
+	}
+
 	static Published parse(Source source, String html) {
 		if (html == null || html.length() > MAX_CHARS) {
 			throw new IllegalStateException("The rate page is empty or over the size limit");

@@ -1,5 +1,7 @@
 package com.wealth.bss.serviceimplement;
 
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
@@ -90,6 +92,30 @@ class InterestRateServiceImpleTest {
 		r.setAnnualRate(new BigDecimal(rate));
 		r.setEffectiveFrom(from);
 		return r;
+	}
+
+	@Test
+	void thePublicPagesAreConfirmedHiddenOrLeftAndNeverTouchAnAccount() {
+		when(dao.findPublicRatePages()).thenReturn(List.of(new IfWealthInterestDao.RatePage("A", "https://a", List.of("x")), new IfWealthInterestDao.RatePage("B", "https://b", List.of("x")),
+				new IfWealthInterestDao.RatePage("C", "https://c", List.of("x"))));
+		when(pages.states("A", "https://a", List.of("x"))).thenReturn(true);
+		when(pages.states("B", "https://b", List.of("x"))).thenReturn(false);
+		when(pages.states("C", "https://c", List.of("x"))).thenThrow(new IllegalStateException("HTTP 403"));
+
+		String note = service.refresh();
+
+		assertTrue(note.endsWith("Public page: 1 confirmed, rate changed and hidden: B, not read: C."), note);
+		verify(dao).markPublicRate("A", true);
+		verify(dao).markPublicRate("B", false);
+		verify(dao, never()).markPublicRate(eq("C"), anyBoolean());
+		verify(dao, never()).createSource(any());
+	}
+
+	@Test
+	void aFailureOfThePublicPagesDoesNotFailTheJob() {
+		when(dao.findPublicRatePages()).thenThrow(new IllegalStateException("db"));
+
+		assertTrue(service.refresh().startsWith("Bank rates: 1 page read"));
 	}
 
 	@Test

@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.wealth.bss.common.model.dao.IfWealthInterestDao;
+import com.wealth.bss.common.model.dao.IfWealthInterestDao.RatePage;
 import com.wealth.bss.common.model.entity.WealthBankRateEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateAccountEntity;
 import com.wealth.bss.common.model.entity.WealthInterestRateEntity;
@@ -88,9 +89,35 @@ public class InterestRateServiceImple implements IfInterestRateService {
 			}
 		}
 		String note = "Bank rates: " + read + (read == 1 ? " page read" : " pages read") + (unread.isEmpty() ? "" : " (not " + String.join(", ", unread) + ")") + ", " + changed + " changed, " + setUp
-				+ (setUp == 1 ? " account set up, " : " accounts set up, ") + moved + (moved == 1 ? " account rate updated." : " account rates updated.");
+				+ (setUp == 1 ? " account set up, " : " accounts set up, ") + moved + (moved == 1 ? " account rate updated." : " account rates updated.") + checkPublic();
 		LOGGER.info(note);
 		return note;
+	}
+
+	// The banks kept only for the public rates page. No account is ever given one of these rates. Never fails the job.
+	private String checkPublic() {
+		int checked = 0;
+		List<String> gone = new ArrayList<>();
+		List<String> unread = new ArrayList<>();
+		try {
+			for (RatePage page : dao.findPublicRatePages()) {
+				try {
+					boolean stated = pages.states(page.bank(), page.url(), page.words());
+					dao.markPublicRate(page.bank(), stated);
+					checked += stated ? 1 : 0;
+					if (!stated) {
+						gone.add(page.bank());
+					}
+				} catch (RuntimeException e) {
+					unread.add(page.bank());
+				}
+			}
+		} catch (RuntimeException e) {
+			LOGGER.warn("The public rates could not be checked (" + e.getClass().getSimpleName() + ")");
+			return "";
+		}
+		return checked + gone.size() + unread.size() == 0 ? "" : " Public page: " + checked + " confirmed" + (gone.isEmpty() ? "" : ", rate changed and hidden: " + String.join(", ", gone))
+				+ (unread.isEmpty() ? "" : ", not read: " + String.join(", ", unread)) + ".";
 	}
 
 	// What the page says against what is stored: nothing stored is a first period from today; the same rate only moves the time it was checked; another rate ends the stored period
