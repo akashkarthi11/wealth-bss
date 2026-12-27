@@ -244,4 +244,65 @@ class YoutubeClientTest {
 		assertEquals(List.of("GET /youtube/v3/videos?part=snippet,statistics&id=TZVoQ9mnOrU%2CoWhOSadUxR4"), addresses);
 		assertEquals(List.of(KEY), keys);
 	}
+
+	// A local stand-in for Google's sign-in address; every value here is made up.
+	private YoutubeClient signinClient(IfApiUsageService usage, List<String> forms) {
+		server.createContext("/token", exchange -> {
+			forms.add(exchange.getRequestMethod() + " " + exchange.getRequestHeaders().getFirst("Content-Type") + " " + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+			reply(exchange, code, answer);
+		});
+		return new YoutubeClient(new ExternalApiCaller(usage), base + "/token");
+	}
+
+	@Test
+	void aKeptSigninGivesATokenAndItsRights() {
+		IfApiUsageService usage = mock(IfApiUsageService.class);
+		List<String> forms = new ArrayList<>();
+		answer = "{\"access_token\":\"made-up-token\",\"expires_in\":3599,\"scope\":\"https://www.googleapis.com/auth/youtube.upload\",\"token_type\":\"Bearer\"}";
+		YoutubeClient.Access access = signinClient(usage, forms).access("client & id", "made-up-secret", "made-up/refresh");
+		assertEquals("made-up-token", access.token());
+		assertEquals("https://www.googleapis.com/auth/youtube.upload", access.scope());
+		assertFalse(access.toString().contains("made-up-token"));
+		assertEquals(List.of("POST application/x-www-form-urlencoded client_id=client+%26+id&client_secret=made-up-secret&refresh_token=made-up%2Frefresh&grant_type=refresh_token"), forms);
+		verify(usage).recordExternal(eq("youtube-data"), eq("token"), eq(true), anyLong());
+	}
+
+	@Test
+	void onlyGooglesOwnWordsEndASignin() {
+		List<String> forms = new ArrayList<>();
+		YoutubeClient client = signinClient(null, forms);
+		code = 400;
+		answer = "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}";
+		ExternalApiException over = assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c"));
+		assertEquals(Code.AUTH_REFUSED, over.code());
+		assertFalse(over.getMessage().contains("revoked"));
+		code = 401;
+		answer = "{\"error\":\"invalid_client\"}";
+		assertEquals(Code.AUTH_REFUSED, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		// Anything else leaves the question open: the sign-in is not marked ended for it.
+		code = 400;
+		answer = "{\"error\":\"invalid_request\"}";
+		assertEquals(Code.REFUSED, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		code = 403;
+		answer = "{\"error\":\"access_denied\"}";
+		assertEquals(Code.REFUSED, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		code = 429;
+		assertEquals(Code.SLOW_DOWN, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		code = 503;
+		answer = "busy";
+		assertEquals(Code.REMOTE_ERROR, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		code = 200;
+		answer = "{\"scope\":\"x\"}";
+		assertEquals(Code.MAPPING_FAILED, assertThrows(ExternalApiException.class, () -> client.access("a", "b", "c")).code());
+		assertEquals(7, forms.size());
+	}
+
+	@Test
+	void anEmptySigninIsNeverSent() {
+		List<String> forms = new ArrayList<>();
+		YoutubeClient client = signinClient(null, forms);
+		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.access("a", "b", " ")).code());
+		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.access(null, "b", "c")).code());
+		assertTrue(forms.isEmpty());
+	}
 }

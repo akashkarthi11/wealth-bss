@@ -1,6 +1,7 @@
 package com.wealth.bss.config;
 
 import java.net.URLEncoder;
+import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -23,6 +24,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 
 // YouTube Data API reads for Video ideas: a search, the videos' titles and views, the channels' subscribers. Public figures only; nothing about any user is sent.
 // The key goes in the X-Goog-Api-Key header, never in the address, and is never logged. Every call is counted once as outside usage (provider youtube-data).
+// access() asks Google whether a channel's kept sign-in still works; the sign-in and the token it gives are never logged.
 @Component
 public class YoutubeClient {
 
@@ -39,8 +41,12 @@ public class YoutubeClient {
 	private static final Set<String> KEY_REASONS = Set.of("API_KEY_INVALID", "keyInvalid");
 	private static final Set<String> LIMIT_REASONS = Set.of("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded");
 	private static final Set<String> OFF_REASONS = Set.of("accessNotConfigured", "SERVICE_DISABLED");
+	private static final String TOKEN_URL = "https://oauth2.googleapis.com/token";
+	// Google's words for a sign-in that is over: ended or taken back, or its client is gone.
+	private static final Set<String> SIGNIN_OVER = Set.of("invalid_grant", "invalid_client", "unauthorized_client", "deleted_client");
 
 	private final ExternalApiCaller caller;
+	private final String tokenUrl;
 
 	public YoutubeClient() {
 		this(new ExternalApiCaller(null));
@@ -48,7 +54,47 @@ public class YoutubeClient {
 
 	@Autowired
 	public YoutubeClient(ExternalApiCaller caller) {
+		this(caller, TOKEN_URL);
+	}
+
+	// A test points the sign-in address at a local server.
+	YoutubeClient(ExternalApiCaller caller, String tokenUrl) {
 		this.caller = caller;
+		this.tokenUrl = tokenUrl;
+	}
+
+	// What Google gives for a kept sign-in: a short-lived token and the rights it carries (Google's scope addresses, a space between them).
+	public record Access(String token, String scope) {
+
+		// The token stays out of any text made from the record.
+		@Override
+		public String toString() {
+			return "Access[" + scope + "]";
+		}
+	}
+
+	// A fresh token from a channel's kept sign-in. AUTH_REFUSED only when Google says the sign-in is over; any other failure leaves that open.
+	public Access access(String clientId, String clientSecret, String refreshToken) {
+		if (clientId == null || clientId.isBlank() || clientSecret == null || clientSecret.isBlank() || refreshToken == null || refreshToken.isBlank()) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The YouTube sign-in is not usable");
+		}
+		String form = "client_id=" + encode(clientId) + "&client_secret=" + encode(clientSecret) + "&refresh_token=" + encode(refreshToken) + "&grant_type=refresh_token";
+		HttpRequest request = ExternalApiCaller.request(ExternalApiCaller.root(LABEL, tokenUrl)).header("Content-Type", "application/x-www-form-urlencoded").POST(BodyPublishers.ofString(form)).build();
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, "token", request, false), reply -> {
+			JsonNode answer = reply.json();
+			int status = reply.status();
+			if (!reply.ok()) {
+				if ((status == BAD_REQUEST || status == UNAUTHORIZED) && SIGNIN_OVER.contains(answer.path("error").asText(""))) {
+					throw new ExternalApiException(Code.AUTH_REFUSED, status, "Google no longer accepts the YouTube sign-in");
+				}
+				throw new ExternalApiException(status == TOO_MANY ? Code.SLOW_DOWN : status >= 500 ? Code.REMOTE_ERROR : Code.REFUSED, status, "Google answered HTTP " + status + " to the YouTube sign-in");
+			}
+			String token = answer.path("access_token").asText("");
+			if (token.isEmpty()) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, status, "Google sent an answer that could not be read");
+			}
+			return new Access(token, answer.path("scope").asText(""));
+		});
 	}
 
 	// One video as YouTube lists it; views is 0 when YouTube hides the count.

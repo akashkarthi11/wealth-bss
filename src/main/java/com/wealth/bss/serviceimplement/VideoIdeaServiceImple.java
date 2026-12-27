@@ -47,6 +47,7 @@ import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfVideoIdeaService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -163,6 +164,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private final VideoIdeasAgentClient agent;
 	private final YoutubeClient youtube;
 	private final IfChannelReportService channelReports;
+	private final IfVideoChannelService videoChannels;
 	private final IfRequestContextService requestContextService;
 	private final String serviceKey;
 	private final Clock clock;
@@ -171,8 +173,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	@Autowired
 	public VideoIdeaServiceImple(IfWealthVideoIdeaDao dao, IfWealthVideoChannelDao channelDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, VideoIdeasAgentClient agent, YoutubeClient youtube,
-			IfChannelReportService channelReports, IfRequestContextService requestContextService, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
-		this(dao, channelDao, connectionDao, cipher, agent, youtube, channelReports, requestContextService, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
+			IfChannelReportService channelReports, IfVideoChannelService videoChannels, IfRequestContextService requestContextService, @Value("${WEALTH_SERVICE_KEY:}") String serviceKey) {
+		this(dao, channelDao, connectionDao, cipher, agent, youtube, channelReports, videoChannels, requestContextService, serviceKey, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "video-ideas");
 			thread.setDaemon(true);
 			return thread;
@@ -180,7 +182,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	}
 
 	VideoIdeaServiceImple(IfWealthVideoIdeaDao dao, IfWealthVideoChannelDao channelDao, IfWealthConnectionDao connectionDao, SettingsCipher cipher, VideoIdeasAgentClient agent, YoutubeClient youtube,
-			IfChannelReportService channelReports, IfRequestContextService requestContextService, String serviceKey, Clock clock, Executor worker) {
+			IfChannelReportService channelReports, IfVideoChannelService videoChannels, IfRequestContextService requestContextService, String serviceKey, Clock clock, Executor worker) {
 		this.dao = dao;
 		this.channelDao = channelDao;
 		this.connectionDao = connectionDao;
@@ -188,6 +190,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		this.agent = agent;
 		this.youtube = youtube;
 		this.channelReports = channelReports;
+		this.videoChannels = videoChannels;
 		this.requestContextService = requestContextService;
 		this.serviceKey = serviceKey == null ? "" : serviceKey;
 		this.clock = clock;
@@ -341,6 +344,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
 		channelReports.countDue();
+		videoChannels.checkSigninsDue();
 		LocalDate today = LocalDate.now(clock);
 		if (LocalTime.now(clock).isBefore(RUN_FROM) || today.equals(settledDay)) {
 			return 0;

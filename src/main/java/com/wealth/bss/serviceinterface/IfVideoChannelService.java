@@ -11,4 +11,13 @@ public interface IfVideoChannelService {
 
 	// No id = a new channel; with an id = that channel's settings and its active mark. The list comes back; a note says why nothing was saved.
 	VideoChannelsDto save(VideoChannelDto request);
+
+	// Asks Google now whether the channel's kept YouTube sign-in still works; the list comes back with a note that says what was found.
+	VideoChannelsDto checkYoutube(VideoChannelDto request);
+
+	// Forgets the channel's kept YouTube sign-in. Google's own list of permissions is not changed.
+	VideoChannelsDto forgetYoutube(VideoChannelDto request);
+
+	// From the minute tick: every kept sign-in is asked of Google about once a day, in the background.
+	void checkSigninsDue();
 }

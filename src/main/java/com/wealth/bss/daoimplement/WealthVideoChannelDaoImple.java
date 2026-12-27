@@ -2,6 +2,8 @@ package com.wealth.bss.daoimplement;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,6 +91,30 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_YOUTUBE_CHANNEL_ID, youtubeChannelId, id);
 	}
 
+	@Override
+	public String findSignin(String userId, String id) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_SIGNIN, (rs, n) -> rs.getString("YOUTUBE_SIGNIN_ENC"), id, userId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public List<Signin> findSigninsDue(Instant checkedBefore) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_SIGNINS_DUE, (rs, n) -> new Signin(rs.getString("ID"), rs.getString("YOUTUBE_SIGNIN_ENC")), Timestamp.from(checkedBefore));
+	}
+
+	@Override
+	@Transactional
+	public void saveSigninCheck(String id, String status, String rights) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_SIGNIN_CHECK, status, rights, id);
+	}
+
+	@Override
+	@Transactional
+	public boolean clearSignin(String userId, String id) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.CLEAR_SIGNIN, id, userId) == 1;
+	}
+
 	private static VideoChannelDto channel(ResultSet rs) throws SQLException {
 		VideoChannelDto channel = new VideoChannelDto();
 		channel.setId(rs.getString("ID"));
@@ -103,7 +129,16 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		channel.setShortTime(rs.getString("SHORT_TIME"));
 		channel.setDescriptionLine(rs.getString("DESCRIPTION_LINE"));
 		channel.setActive(rs.getBoolean("ACTIVE"));
+		channel.setYoutubeSignin(rs.getString("YOUTUBE_SIGNIN_STATUS"));
+		channel.setYoutubeRights(rights(rs.getString("YOUTUBE_SIGNIN_RIGHTS")));
+		channel.setYoutubeSigninAt(rs.getString("YOUTUBE_SIGNIN_AT"));
+		channel.setYoutubeCheckedAt(rs.getString("YOUTUBE_SIGNIN_CHECKED_AT"));
 		return channel;
+	}
+
+	// "upload manage" as a list; nothing kept = empty.
+	static List<String> rights(String words) {
+		return words == null || words.isBlank() ? new ArrayList<>() : new ArrayList<>(List.of(words.trim().split(" +")));
 	}
 
 	// A list that cannot be read counts as empty.

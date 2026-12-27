@@ -1,5 +1,6 @@
 package com.wealth.bss.common.model.dao;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -25,4 +26,20 @@ public interface IfWealthVideoChannelDao {
 
 	// Keeps the id YouTube names for the channel; a channel that has one keeps it.
 	void saveYoutubeChannelId(String id, String youtubeChannelId);
+
+	// A channel and its YouTube sign-in as stored (encrypted).
+	record Signin(String channelId, String stored) {
+	}
+
+	// The stored sign-in of the user's own channel; null when it is not theirs or none is kept.
+	String findSignin(String userId, String id);
+
+	// The sign-ins Google accepted last time that were not checked since the time given.
+	List<Signin> findSigninsDue(Instant checkedBefore);
+
+	// Saves what a check found (ok or ended) and the time; rights null = keep the saved ones.
+	void saveSigninCheck(String id, String status, String rights);
+
+	// Forgets the sign-in of the user's own channel; false when there was none.
+	boolean clearSignin(String userId, String id);
 }

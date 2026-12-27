@@ -67,4 +67,16 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 		LOGGER.info("Entering Video channel save");
 		return responseTemplate.apires(videoChannelService.save(request), BaseError.Success);
 	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> checkChannelYoutube(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel YouTube sign-in check");
+		return responseTemplate.apires(videoChannelService.checkYoutube(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelYoutube(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel YouTube sign-in forget");
+		return responseTemplate.apires(videoChannelService.forgetYoutube(request), BaseError.Success);
+	}
 }

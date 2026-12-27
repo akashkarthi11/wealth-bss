@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -13,12 +15,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
@@ -28,6 +33,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
+import com.wealth.bss.config.ExternalApiException;
+import com.wealth.bss.config.ExternalApiException.Code;
+import com.wealth.bss.config.SettingsCipher;
+import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -42,7 +51,12 @@ class VideoChannelServiceImpleTest {
 
 	private IfWealthVideoChannelDao dao;
 	private IfRequestContextService context;
+	private YoutubeClient youtube;
 	private VideoChannelServiceImple service;
+	// A made-up key and a made-up sign-in; nothing here is real.
+	private final SettingsCipher cipher = new SettingsCipher(Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.UTF_8)));
+	private static final Instant NOW = Instant.parse("2026-12-27T10:00:00Z");
+	private static final String UPLOAD_AND_MANAGE = "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/youtube.upload";
 
 	@BeforeEach
 	void setUp() {
@@ -50,7 +64,118 @@ class VideoChannelServiceImpleTest {
 		context = mock(IfRequestContextService.class);
 		when(dao.findByUser(any())).thenReturn(List.of(stored(MINE, "Rupee Basics")));
 		when(dao.findCards(any(), any())).thenReturn(List.of(stored(MINE, "Rupee Basics")));
-		service = new VideoChannelServiceImple(dao, context, Clock.fixed(Instant.parse("2026-12-27T10:00:00Z"), ZoneId.of("Asia/Kolkata")));
+		youtube = mock(YoutubeClient.class);
+		service = at(NOW);
+	}
+
+	// The background look runs on the calling thread, so a test sees its result at once.
+	private VideoChannelServiceImple at(Instant now) {
+		return new VideoChannelServiceImple(dao, context, cipher, youtube, Clock.fixed(now, ZoneId.of("Asia/Kolkata")), Runnable::run);
+	}
+
+	private String kept() {
+		return cipher.encrypt("{\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-secret\",\"refreshToken\":\"made-up-refresh\"}");
+	}
+
+	@Test
+	void aCheckAsksGoogleAndSavesWhatTheSigninAllows() {
+		when(dao.findSignin(any(), any())).thenReturn(kept());
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new YoutubeClient.Access("made-up-token", UPLOAD_AND_MANAGE));
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_OK, service.checkYoutube(asked(MINE, null)).getNote());
+		verify(dao).saveSigninCheck(MINE, "ok", "upload manage");
+	}
+
+	@Test
+	void aSigninGoogleNoLongerAcceptsIsMarkedEnded() {
+		when(dao.findSignin(any(), any())).thenReturn(kept());
+		when(youtube.access(anyString(), anyString(), anyString())).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "over"));
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_ENDED, service.checkYoutube(asked(MINE, null)).getNote());
+		verify(dao).saveSigninCheck(MINE, "ended", null);
+	}
+
+	@Test
+	void whenGoogleCannotBeAskedTheSavedStateStays() {
+		when(dao.findSignin(any(), any())).thenReturn(kept());
+		for (Code code : List.of(Code.UNREACHABLE, Code.TIMEOUT, Code.REMOTE_ERROR, Code.SLOW_DOWN, Code.REFUSED, Code.MAPPING_FAILED)) {
+			doThrow(new ExternalApiException(code, "not now")).when(youtube).access(anyString(), anyString(), anyString());
+			assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_UNSURE, service.checkYoutube(asked(MINE, null)).getNote());
+		}
+		verify(dao, never()).saveSigninCheck(any(), any(), any());
+	}
+
+	@Test
+	void aSigninThisServerCannotReadIsMarkedEndedWithoutAskingGoogle() {
+		when(dao.findSignin(any(), any())).thenReturn("not-what-this-server-wrote", cipher.encrypt("{\"clientId\":\"only-this\"}"));
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_ENDED, service.checkYoutube(asked(MINE, null)).getNote());
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_ENDED, service.checkYoutube(asked(MINE, null)).getNote());
+		verify(dao, times(2)).saveSigninCheck(MINE, "ended", null);
+		verifyNoInteractions(youtube);
+	}
+
+	@Test
+	void aServerWithoutTheSettingsKeyDecidesNothing() {
+		when(dao.findSignin(any(), any())).thenReturn(kept());
+		VideoChannelServiceImple keyless = new VideoChannelServiceImple(dao, context, new SettingsCipher(""), youtube, Clock.fixed(NOW, ZoneId.of("Asia/Kolkata")), Runnable::run);
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_UNSURE, keyless.checkYoutube(asked(MINE, null)).getNote());
+		verify(dao, never()).saveSigninCheck(any(), any(), any());
+		verifyNoInteractions(youtube);
+	}
+
+	@Test
+	void aChannelWithoutASigninSaysSo() {
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_NONE, service.checkYoutube(asked(MINE, null)).getNote());
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_NONE, service.forgetYoutube(asked(MINE, null)).getNote());
+		verifyNoInteractions(youtube);
+	}
+
+	@Test
+	void forgettingRemovesOnlyTheUsersOwnSignin() {
+		when(dao.clearSignin(any(), any())).thenReturn(true);
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_FORGOTTEN, service.forgetYoutube(asked(MINE, null)).getNote());
+		verify(dao).clearSignin(any(), org.mockito.ArgumentMatchers.eq(MINE));
+		assertThrows(KarthiException.class, () -> service.forgetYoutube(asked(OTHER, null)));
+		assertThrows(KarthiException.class, () -> service.checkYoutube(asked(OTHER, null)));
+		assertThrows(KarthiException.class, () -> service.checkYoutube(asked("short", null)));
+		assertThrows(KarthiException.class, () -> service.checkYoutube(null));
+		verify(dao, times(1)).clearSignin(any(), any());
+		verify(dao, never()).findSignin(any(), any());
+	}
+
+	@Test
+	void theSigninCallsAreForAdminsOnly() {
+		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireAdmin();
+		assertThrows(KarthiException.class, () -> service.checkYoutube(asked(MINE, null)));
+		assertThrows(KarthiException.class, () -> service.forgetYoutube(asked(MINE, null)));
+		verifyNoInteractions(dao);
+	}
+
+	@Test
+	void theTickLooksOnceAnHourAndChecksTheSigninsThatAreDue() {
+		when(dao.findSigninsDue(any())).thenReturn(List.of(new IfWealthVideoChannelDao.Signin(MINE, kept()), new IfWealthVideoChannelDao.Signin(OTHER, kept())));
+		when(youtube.access(anyString(), anyString(), anyString())).thenReturn(new YoutubeClient.Access("made-up-token", "")).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "over"));
+		service.checkSigninsDue();
+		service.checkSigninsDue();
+		verify(dao, times(1)).findSigninsDue(NOW.minus(Duration.ofHours(20)));
+		// Google named no rights, so the saved ones stay.
+		verify(dao).saveSigninCheck(MINE, "ok", null);
+		verify(dao).saveSigninCheck(OTHER, "ended", null);
+	}
+
+	@Test
+	void aFailedLookDoesNotStopTheTick() {
+		when(dao.findSigninsDue(any())).thenThrow(new IllegalStateException("database away"));
+		service.checkSigninsDue();
+		verify(dao, never()).saveSigninCheck(any(), any(), any());
+	}
+
+	@Test
+	void googlesScopesBecomeTheAppsWords() {
+		assertEquals("upload manage", VideoChannelServiceImple.rights(UPLOAD_AND_MANAGE));
+		assertEquals("upload", VideoChannelServiceImple.rights("https://www.googleapis.com/auth/youtube.upload  https://www.googleapis.com/auth/youtube.upload"));
+		assertEquals("upload manage numbers", VideoChannelServiceImple.rights("https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube"));
+		assertEquals("", VideoChannelServiceImple.rights("https://www.googleapis.com/auth/gmail.readonly"));
+		assertNull(VideoChannelServiceImple.rights(" "));
+		assertNull(VideoChannelServiceImple.rights(null));
 	}
 
 	@Test

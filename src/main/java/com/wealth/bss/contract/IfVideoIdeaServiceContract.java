@@ -37,4 +37,11 @@ public interface IfVideoIdeaServiceContract {
 	// No id = a new channel; with an id = that channel's settings and its active mark.
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_SAVE)
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> saveChannel(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	// Only the id is read.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_CHECK)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> checkChannelYoutube(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_FORGET)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelYoutube(@RequestBody VideoChannelDto request) throws KarthiException;
 }
