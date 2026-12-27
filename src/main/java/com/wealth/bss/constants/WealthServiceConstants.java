@@ -1021,7 +1021,7 @@ public final class WealthServiceConstants {
 	public static final String OPEN_BANK_RATES = "/bank-rates";
 	public static final String OPEN_ROLE = "blog";
 	public static final String OPEN_MENU_BANK_RATES = "bank-rates";
-	public static final java.util.Set<String> OPEN_MENUS = java.util.Set.of(OPEN_MENU_BANK_RATES);
+	public static final java.util.Set<String> OPEN_MENUS = java.util.Set.of(OPEN_MENU_BANK_RATES, "vda-report");
 	public static final String OPEN_RATE_KEY = "openview:";
 	public static final long OPEN_IP_LIMIT = 600;
 	public static final long OPEN_WINDOW_SECONDS = 3600;

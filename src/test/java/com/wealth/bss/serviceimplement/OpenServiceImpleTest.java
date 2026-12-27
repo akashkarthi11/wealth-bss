@@ -105,4 +105,12 @@ class OpenServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.bankRates());
 		verifyNoInteractions(users, menus, interest);
 	}
+
+	/** The crypto tax report needs no data from the server: only its menu is public. */
+	@Test
+	void theVdaReportCanBeGivenToTheBlog() {
+		given("bank-rates,vda-report");
+		when(menus.findAll()).thenReturn(List.of(menu("bank-rates", true), menu("vda-report", true), menu("tax", true)));
+		assertEquals(List.of("bank-rates", "vda-report"), service.menu().stream().map(m -> m.getKey()).toList());
+	}
 }
