@@ -24,6 +24,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -49,6 +50,7 @@ import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 // An AI key puts one approved idea on YouTube: claim, seo-check, open-upload, finish, after-public, release. A refusal is an answer (ok false), never an exception.
 // The AI never gets the channel's sign-in: the app opens every upload itself, always Private with a public time, and hands out only the upload address.
 @Service
+@Order(10)
 public class AiUploadServiceImple implements IfAiUploadService {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(AiUploadServiceImple.class);
@@ -199,7 +201,8 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		help.add(entry(CALL_CLAIM, "Takes one approved idea of the channel for you, so no other key makes it. Tells the public time the app will set. A claim nobody touches for 48 hours frees itself.",
 				"channelId, ideaId", "uploadId, state, title, angle, whyNow, format, language, languages, publicAt, publicAtIndia, descriptionLine"));
 		help.add(entry(CALL_CHECK, "Checks the video's texts against the channel's fixed SEO rules and keeps them for the upload. The channel's description line is added when it is missing.",
-				"channelId, ideaId, data: title, description, tags (list), thumbnailText (the words on the thumbnail), texts (title and description for each other language of the channel, by language code)",
+				"channelId, ideaId, data: title and description (in the channel's first language, the language that claim returns), tags (list), thumbnailText (the words on the thumbnail), "
+						+ "texts (title and description for each other language of the channel, by language code, such as {\"en\": {\"title\": \"...\", \"description\": \"...\"}})",
 				"pass, failed (the broken rules in words), advice, title, description (as it will be sent), texts, descriptionLineAdded"));
 		help.add(entry(CALL_OPEN, "Opens the upload on YouTube after a passed check: always Private, with the public time. Returns an address; send the file there with PUT and no Authorization header.",
 				"channelId, ideaId, data: bytes (size of the file, optional), fileType (optional, video/mp4)", "uploadAddress, fileType, publicAt, publicAtIndia, publicTimeMoved"));

@@ -56,7 +56,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	static final String NOTE_SIGNIN_UNSURE = "Google could not be asked just now. Try again in a while.";
 	static final String NOTE_SIGNIN_NONE = "The app keeps no YouTube sign-in for this channel.";
 	static final String NOTE_SIGNIN_FORGOTTEN = "The app has forgotten the sign-in.";
-	static final String NOTE_CONNECT_NOT_SET_UP = "Connect with Google is not set up: the app has no Google client saved (the one Gmail uses, under Connections).";
+	static final String NOTE_CONNECT_NOT_SET_UP = "Connect with Google is not set up: the app has no Google client saved.";
 	static final String NOTE_CONNECT_NO_KEY = "This server cannot keep a sign-in just now.";
 	static final String NOTE_CONNECT_ENDED = "This connect link has ended or was already used. Start again from Channels.";
 	static final String NOTE_CONNECT_GOOGLE = "Google did not complete the sign-in. Start again from Channels.";
@@ -80,6 +80,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	private static final Pattern YOUTUBE_CHANNEL = Pattern.compile("^UC[A-Za-z0-9_-]{22}$");
 	private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
 	private static final String RIGHT_UPLOAD = "upload";
+	static final String RIGHT_NUMBERS = "numbers";
+	// A kept sign-in may hold a second part that only reads the numbers (the laptop's own numbers sign-in, moved into the app).
+	static final String NUMBERS_TOKEN = "numbersRefreshToken";
 	static final String SIGNIN_OK = "ok";
 	static final String SIGNIN_ENDED = "ended";
 	// The tick looks once an hour; a sign-in Google accepted is asked about again after this long.
@@ -273,9 +276,14 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		}
 	}
 
-	// null when none is saved or it cannot be read on this server.
+	// YouTube's own Google client when one is saved, else the one Gmail uses; null when neither is saved or readable on this server.
 	private GoogleApp googleApp() {
-		WealthCommonConnectionEntity saved = commonDao == null ? null : commonDao.find(WealthServiceConstants.GMAIL_APP);
+		GoogleApp own = googleApp(WealthServiceConstants.YOUTUBE_APP);
+		return own != null ? own : googleApp(WealthServiceConstants.GMAIL_APP);
+	}
+
+	private GoogleApp googleApp(String provider) {
+		WealthCommonConnectionEntity saved = commonDao == null ? null : commonDao.find(provider);
 		String plain = saved == null ? null : cipher.decrypt(saved.getCredentialEnc());
 		try {
 			JsonNode node = plain == null ? null : JSON.readTree(plain);
@@ -373,7 +381,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		}
 		try {
 			YoutubeClient.Access access = youtube.access(signin.path("clientId").asText(""), signin.path("clientSecret").asText(""), signin.path("refreshToken").asText(""));
-			dao.saveSigninCheck(id, SIGNIN_OK, rights(access.scope()));
+			dao.saveSigninCheck(id, SIGNIN_OK, withNumbers(rights(access.scope()), signin));
 			return SIGNIN_OK;
 		} catch (ExternalApiException e) {
 			if (e.code() != Code.AUTH_REFUSED) {
@@ -385,7 +393,29 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		}
 	}
 
-	// The kept sign-in: clientId, clientSecret and refreshToken as JSON; null when it is not that.
+	// The word "numbers" is added only while Google accepts the sign-in's own numbers part for the numbers, and left out when Google refuses that part.
+	// null = keep the saved words: Google named no rights, or could not be asked about the numbers part just now.
+	private String withNumbers(String rights, JsonNode signin) {
+		String own = signin.path(NUMBERS_TOKEN).asText("");
+		if (rights == null || own.isBlank() || Arrays.asList(rights.split(" ")).contains(RIGHT_NUMBERS)) {
+			return rights;
+		}
+		try {
+			String granted = rights(youtube.access(signin.path("clientId").asText(""), signin.path("clientSecret").asText(""), own).scope());
+			if (granted == null) {
+				return null;
+			}
+			return Arrays.asList(granted.split(" ")).contains(RIGHT_NUMBERS) ? (rights + " " + RIGHT_NUMBERS).trim() : rights;
+		} catch (ExternalApiException e) {
+			if (e.code() == Code.AUTH_REFUSED) {
+				return rights;
+			}
+			LOGGER.warn("The numbers part of a channel's YouTube sign-in could not be checked (" + e.code() + ")");
+			return null;
+		}
+	}
+
+	// The kept sign-in: clientId, clientSecret and refreshToken as JSON (numbersRefreshToken may be with them); null when it is not that.
 	private static JsonNode signin(String plain) {
 		try {
 			JsonNode node = plain == null ? null : JSON.readTree(plain);

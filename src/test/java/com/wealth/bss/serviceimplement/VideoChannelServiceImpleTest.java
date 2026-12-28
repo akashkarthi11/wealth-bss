@@ -85,6 +85,53 @@ class VideoChannelServiceImpleTest {
 		verify(dao).saveSigninCheck(MINE, "ok", "upload manage");
 	}
 
+	private static final String NUMBERS_ONLY = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly";
+
+	private String keptWithNumbers() {
+		return cipher.encrypt("{\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-secret\",\"refreshToken\":\"made-up-refresh\",\"numbersRefreshToken\":\"made-up-numbers\"}");
+	}
+
+	@Test
+	void aNumbersPartGoogleAcceptsAddsTheWordNumbers() {
+		when(dao.findSignin(any(), any())).thenReturn(keptWithNumbers());
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new YoutubeClient.Access("made-up-token", UPLOAD_AND_MANAGE));
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenReturn(new YoutubeClient.Access("made-up-token-2", NUMBERS_ONLY));
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_OK, service.checkYoutube(asked(MINE, null)).getNote());
+		verify(dao).saveSigninCheck(MINE, "ok", "upload manage numbers");
+	}
+
+	@Test
+	void aNumbersPartGoogleRefusesOrThatCannotReadTheNumbersLeavesTheWordOut() {
+		when(dao.findSignin(any(), any())).thenReturn(keptWithNumbers());
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new YoutubeClient.Access("made-up-token", UPLOAD_AND_MANAGE));
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "over"))
+				.thenReturn(new YoutubeClient.Access("made-up-token-2", "https://www.googleapis.com/auth/youtube.readonly"));
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_OK, service.checkYoutube(asked(MINE, null)).getNote());
+		assertEquals(VideoChannelServiceImple.NOTE_SIGNIN_OK, service.checkYoutube(asked(MINE, null)).getNote());
+		// the upload sign-in is fine both times: only the word is missing
+		verify(dao, times(2)).saveSigninCheck(MINE, "ok", "upload manage");
+	}
+
+	@Test
+	void whenTheNumbersPartCannotBeAskedTheSavedWordsStay() {
+		when(dao.findSignin(any(), any())).thenReturn(keptWithNumbers());
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new YoutubeClient.Access("made-up-token", UPLOAD_AND_MANAGE));
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenThrow(new ExternalApiException(Code.UNREACHABLE, "away")).thenReturn(new YoutubeClient.Access("made-up-token-2", " "));
+		service.checkYoutube(asked(MINE, null));
+		service.checkYoutube(asked(MINE, null));
+		verify(dao, times(2)).saveSigninCheck(MINE, "ok", null);
+	}
+
+	@Test
+	void aSigninThatReadsTheNumbersItselfIsNotAskedTwice() {
+		when(dao.findSignin(any(), any())).thenReturn(keptWithNumbers());
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh"))
+				.thenReturn(new YoutubeClient.Access("made-up-token", UPLOAD_AND_MANAGE + " https://www.googleapis.com/auth/yt-analytics.readonly"));
+		service.checkYoutube(asked(MINE, null));
+		verify(dao).saveSigninCheck(MINE, "ok", "upload manage numbers");
+		verify(youtube, times(1)).access(anyString(), anyString(), anyString());
+	}
+
 	@Test
 	void aSigninGoogleNoLongerAcceptsIsMarkedEnded() {
 		when(dao.findSignin(any(), any())).thenReturn(kept());

@@ -5,6 +5,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import com.wealth.bss.constants.WealthServiceConstants;
 // The key goes in the X-Goog-Api-Key header, never in the address, and is never logged. Every call is counted once as outside usage (provider youtube-data).
 // access() asks Google whether a channel's kept sign-in still works; the sign-in and the token it gives are never logged.
 // The calls that take a token act for the channel itself: open an upload, read an own video, playlist, first comment. An upload address is never logged.
+// The channel's own numbers (search phrases, origins of views) come from YouTube Analytics with a token that has the numbers right.
 @Component
 public class YoutubeClient {
 
@@ -54,6 +56,11 @@ public class YoutubeClient {
 
 	private static final String GOOGLE_API = "https://www.googleapis.com";
 	private static final String UPLOAD = "/upload/youtube/v3";
+	private static final String ANALYTICS_API = "https://youtubeanalytics.googleapis.com";
+	private static final String REPORTS = "/v2/reports";
+	private static final Pattern OWN_CHANNEL_ID = Pattern.compile("^UC[A-Za-z0-9_-]{22}$");
+	// YouTube gives at most this many search phrases in one answer.
+	private static final int SEARCH_ROWS_MAX = 25;
 	private static final String JSON_TYPE = "application/json; charset=UTF-8";
 	// YouTube's category "Education", as every video of the laptop's maker has.
 	private static final String CATEGORY = "27";
@@ -70,6 +77,7 @@ public class YoutubeClient {
 	private final ExternalApiCaller caller;
 	private final String tokenUrl;
 	private final String apiRoot;
+	private final String analyticsRoot;
 
 	public YoutubeClient() {
 		this(new ExternalApiCaller(null));
@@ -87,9 +95,15 @@ public class YoutubeClient {
 
 	// A test points the calls made with a token at a local server too.
 	YoutubeClient(ExternalApiCaller caller, String tokenUrl, String apiRoot) {
+		this(caller, tokenUrl, apiRoot, ANALYTICS_API);
+	}
+
+	// And the reads of the channel's own numbers.
+	YoutubeClient(ExternalApiCaller caller, String tokenUrl, String apiRoot, String analyticsRoot) {
 		this.caller = caller;
 		this.tokenUrl = tokenUrl;
 		this.apiRoot = apiRoot;
+		this.analyticsRoot = analyticsRoot;
 	}
 
 	// What Google gives for a kept sign-in: a short-lived token and the rights it carries (Google's scope addresses, a space between them).
@@ -422,6 +436,61 @@ public class YoutubeClient {
 			throw new ExternalApiException(Code.MAPPING_FAILED, "YouTube sent an answer that could not be read");
 		}
 		return id;
+	}
+
+	// One line of a channel's own numbers as YouTube names it: a search phrase or a kind of origin, with its views.
+	public record Line(String name, long views) {
+	}
+
+	// What people typed into YouTube's search before they watched the channel's videos, most views first; at most max phrases.
+	public List<Line> searchTerms(String token, String channelId, LocalDate from, LocalDate to, int max) {
+		return report("reports.searches", token, channelId, from, to,
+				"&dimensions=insightTrafficSourceDetail&filters=" + encode("insightTrafficSourceType==YT_SEARCH") + "&sort=-views&maxResults=" + Math.max(1, Math.min(max, SEARCH_ROWS_MAX)));
+	}
+
+	// The channel's views by where they came from, under YouTube's own names (YT_SEARCH, EXT_URL and so on).
+	public List<Line> origins(String token, String channelId, LocalDate from, LocalDate to) {
+		return report("reports.origins", token, channelId, from, to, "&dimensions=insightTrafficSourceType");
+	}
+
+	// One read of YouTube Analytics for the channel named. Google answers 403 when the sign-in is not that channel's or lacks the numbers right.
+	private List<Line> report(String endpoint, String token, String channelId, LocalDate from, LocalDate to, String more) {
+		if (blank(token) || channelId == null || !OWN_CHANNEL_ID.matcher(channelId).matches() || from == null || to == null || to.isBefore(from)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The YouTube numbers cannot be asked for");
+		}
+		String address = ExternalApiCaller.root(LABEL, analyticsRoot) + REPORTS + "?ids=" + encode("channel==" + channelId) + "&startDate=" + from + "&endDate=" + to + "&metrics=views" + more;
+		HttpRequest request = ExternalApiCaller.request(address).header("Authorization", "Bearer " + token).GET().build();
+		return caller.send(new ExternalApiCaller.Call(WealthServiceConstants.YOUTUBE_PROVIDER, LABEL, endpoint, request, true), reply -> {
+			if (!reply.ok()) {
+				throw numbersRefusal(reply);
+			}
+			JsonNode answer = reply.json();
+			// A table without its column names is not YouTube's answer; saving it would empty the lists.
+			if (!answer.path("columnHeaders").isArray()) {
+				throw new ExternalApiException(Code.MAPPING_FAILED, reply.status(), "YouTube sent an answer that could not be read");
+			}
+			List<Line> lines = new ArrayList<>();
+			// No row is an answer too: nothing was watched that way yet.
+			for (JsonNode row : answer.path("rows")) {
+				String name = row.path(0).asText("");
+				if (!name.isBlank()) {
+					lines.add(new Line(name, Math.max(0L, row.path(1).asLong(0L))));
+				}
+			}
+			return lines;
+		});
+	}
+
+	// Why YouTube Analytics refused; the API switched off in the app's Google project is told apart, the rest as for any call with a token.
+	private static ExternalApiException numbersRefusal(ExternalApiCaller.Reply reply) {
+		JsonNode error = reply.json().path("error");
+		Set<String> reasons = new HashSet<>();
+		error.path("errors").forEach(one -> reasons.add(one.path("reason").asText("")));
+		error.path("details").forEach(one -> reasons.add(one.path("reason").asText("")));
+		if (reply.status() == FORBIDDEN && reasons.stream().anyMatch(OFF_REASONS::contains)) {
+			return new ExternalApiException(Code.CONFIG_ERROR, reply.status(), "YouTube Analytics API is not switched on for the app's Google project");
+		}
+		return signedRefusal(reply);
 	}
 
 	// A request that carries the channel's token; a blank token is never sent.

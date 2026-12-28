@@ -344,6 +344,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			throw new KarthiException(BaseError.SERVICE_KEY_REJECTED);
 		}
 		channelReports.countDue();
+		channelReports.listsDue();
 		videoChannels.checkSigninsDue();
 		LocalDate today = LocalDate.now(clock);
 		if (LocalTime.now(clock).isBefore(RUN_FROM) || today.equals(settledDay)) {

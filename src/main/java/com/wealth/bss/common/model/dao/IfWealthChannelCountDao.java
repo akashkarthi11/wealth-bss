@@ -22,4 +22,7 @@ public interface IfWealthChannelCountDao {
 
 	// Saves the day's YouTube totals; a later count of the same day replaces the earlier one. Null subscribers = not known this time, the day keeps what it had.
 	void saveYoutube(String channelId, LocalDate day, int videos, long views, long likes, long comments, Long subscribers);
+
+	// Puts the search phrases and origins (JSON lists of label and count) on the channel's newest YouTube count; false when it has none yet.
+	boolean saveYoutubeLists(String channelId, String searches, String origins);
 }

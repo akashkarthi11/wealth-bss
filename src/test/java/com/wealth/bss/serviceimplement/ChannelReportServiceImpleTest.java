@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -27,11 +30,14 @@ import com.wealth.bss.common.model.dao.IfWealthChannelCountDao;
 import com.wealth.bss.common.model.dao.IfWealthChannelCountDao.Count;
 import com.wealth.bss.common.model.dao.IfWealthConnectionDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao.NumbersSignin;
 import com.wealth.bss.common.model.entity.WealthConnectionEntity;
 import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
+import com.wealth.bss.config.YoutubeClient.Access;
+import com.wealth.bss.config.YoutubeClient.Line;
 import com.wealth.bss.config.YoutubeClient.Totals;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.model.dto.videoideas.ChannelCountDto;
@@ -56,6 +62,7 @@ class ChannelReportServiceImpleTest {
 	private IfWealthConnectionDao connections;
 	private YoutubeClient youtube;
 	private Clock clock;
+	private SettingsCipher cipher;
 	private ChannelReportServiceImple service;
 
 	@BeforeEach
@@ -68,7 +75,7 @@ class ChannelReportServiceImpleTest {
 		clock = mock(Clock.class);
 		when(clock.getZone()).thenReturn(INDIA);
 		when(clock.instant()).thenReturn(NOW);
-		SettingsCipher cipher = mock(SettingsCipher.class);
+		cipher = mock(SettingsCipher.class);
 		when(cipher.decrypt("enc")).thenReturn("key");
 		WealthConnectionEntity row = new WealthConnectionEntity();
 		row.setProvider(WealthServiceConstants.YOUTUBE_PROVIDER);
@@ -89,6 +96,167 @@ class ChannelReportServiceImpleTest {
 
 	private static Count count(String source, int daysAgo, long views, List<ChannelCountDto> searches) {
 		return new Count(source, TODAY.minusDays(daysAgo), 2, views, 3L, null, daysAgo == 1 ? 7L : null, null, null, searches, null, NOW.minusSeconds(86_400L * daysAgo));
+	}
+
+	// Half past nine in the evening in India, the same day.
+	private static final Instant EVENING = NOW.plusSeconds(30 * 60);
+	private static final LocalDate SINCE = LocalDate.of(2005, 2, 14);
+	private static final String TUBE_ID2 = "UCzyxwvutsrqponmlkjihgfe";
+	// Made-up sign-ins: one for everything, and one with a numbers part of its own.
+	private static final String ONE_SIGNIN = "{\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-secret\",\"refreshToken\":\"made-up-refresh\"}";
+	private static final String TWO_PARTS = "{\"clientId\":\"made-up-client\",\"clientSecret\":\"made-up-secret\",\"refreshToken\":\"made-up-refresh\",\"numbersRefreshToken\":\"made-up-numbers\"}";
+
+	private void evening(String... signins) {
+		when(clock.instant()).thenReturn(EVENING);
+		when(cipher.isConfigured()).thenReturn(true);
+		when(cipher.decrypt("one")).thenReturn(ONE_SIGNIN);
+		when(cipher.decrypt("two")).thenReturn(TWO_PARTS);
+		List<NumbersSignin> found = new java.util.ArrayList<>();
+		for (int i = 0; i < signins.length; i++) {
+			found.add(new NumbersSignin(i == 0 ? CH : CH2, i == 0 ? TUBE_ID : TUBE_ID2, signins[i], "upload manage numbers"));
+		}
+		when(channels.findNumbersSignins()).thenReturn(found);
+	}
+
+	@Test
+	void theListsAreReadOnceADayFromHalfPastNineWithTheSigninsOwnNumbersPart() {
+		evening("two");
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenReturn(new Access("numbers-token", "numbers"));
+		// What YouTube answered for the owner's channel on 2026-12-28.
+		when(youtube.origins("numbers-token", TUBE_ID, SINCE, TODAY)).thenReturn(List.of(new Line("NO_LINK_OTHER", 0), new Line("SUBSCRIBER", 1), new Line("YT_CHANNEL", 3), new Line("EXT_URL", 2)));
+		when(youtube.searchTerms("numbers-token", TUBE_ID, SINCE, TODAY, 10)).thenReturn(List.of());
+
+		when(clock.instant()).thenReturn(EVENING.minusSeconds(1));
+		service.listsDue();
+		verifyNoInteractions(youtube);
+		when(clock.instant()).thenReturn(EVENING);
+		service.listsDue();
+		service.listsDue();
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(2 * 3600));
+		service.listsDue();
+
+		verify(dao, times(1)).saveYoutubeLists(CH, "[]", "[{\"label\":\"Channel page\",\"count\":3},{\"label\":\"Blog and other sites\",\"count\":2},{\"label\":\"YouTube home\",\"count\":1}]");
+		verify(youtube, never()).access(anyString(), anyString(), eq("made-up-refresh"));
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+		verify(channels, never()).saveSigninRights(any(), any());
+		// the next evening it is read again
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(24 * 3600));
+		service.listsDue();
+		verify(youtube, times(2)).access("made-up-client", "made-up-secret", "made-up-numbers");
+	}
+
+	@Test
+	void aSigninForEverythingReadsTheNumbersItself() {
+		evening("one");
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new Access("all-token", "all"));
+		when(youtube.searchTerms("all-token", TUBE_ID, SINCE, TODAY, 10)).thenReturn(List.of(new Line("sip", 4)));
+		when(youtube.origins("all-token", TUBE_ID, SINCE, TODAY)).thenReturn(List.of(new Line("YT_SEARCH", 4)));
+		service.listsDue();
+		verify(dao).saveYoutubeLists(CH, "[{\"label\":\"sip\",\"count\":4}]", "[{\"label\":\"YouTube search\",\"count\":4}]");
+	}
+
+	@Test
+	void theListsAreCleanedSortedAndCutToFiveLikeTheLaptopsReport() {
+		evening("one");
+		when(youtube.access(anyString(), anyString(), anyString())).thenReturn(new Access("all-token", "all"));
+		when(youtube.searchTerms(any(), any(), any(), any(), anyInt())).thenReturn(List.of(new Line("a", 1), new Line("<b>  \"sip\"  vs  fd\n</b>", 9), new Line("\u0b9a\u0bbf\u0baa\u0bcd \u20b9500 (50%)", 7),
+				new Line("***", 6), new Line("none", 0), new Line("c", 5), new Line("d", 4), new Line("e", 3), new Line("x".repeat(90), 2)));
+		when(youtube.origins(any(), any(), any(), any())).thenReturn(List.of(new Line("ADVERTISING", 2), new Line("NEW_KIND_2", 3), new Line("END_SCREEN", 1)));
+		service.listsDue();
+		verify(dao).saveYoutubeLists(CH, "[{\"label\":\"b sip vs fd b\",\"count\":9},{\"label\":\"\u0b9a\u0bbf\u0baa\u0bcd \u20b9500 (50%)\",\"count\":7},{\"label\":\"c\",\"count\":5},{\"label\":\"d\",\"count\":4},{\"label\":\"e\",\"count\":3}]",
+				"[{\"label\":\"new kind 2\",\"count\":3},{\"label\":\"advertising\",\"count\":2},{\"label\":\"End screens\",\"count\":1}]");
+		assertEquals(80, ChannelReportServiceImple.words("x".repeat(90)).length());
+		assertEquals("", ChannelReportServiceImple.words(null));
+		assertEquals("Suggested videos", ChannelReportServiceImple.origin("RELATED_VIDEO"));
+	}
+
+	@Test
+	void oneChannelThatFailsDoesNotStopTheOthersAndChangesNoSignin() {
+		evening("one", "two");
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenReturn(new Access("first", "all"));
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenReturn(new Access("second", "numbers"));
+		// Google's answer when the sign-in is not this channel's, or lacks the numbers right.
+		when(youtube.searchTerms(eq("first"), any(), any(), any(), anyInt())).thenThrow(new ExternalApiException(Code.REFUSED, 403, "YouTube answered HTTP 403 (forbidden)"));
+		when(youtube.searchTerms(eq("second"), any(), any(), any(), anyInt())).thenReturn(List.of());
+		when(youtube.origins(eq("second"), any(), any(), any())).thenReturn(List.of());
+		service.listsDue();
+		verify(dao, times(1)).saveYoutubeLists(any(), any(), any());
+		verify(dao).saveYoutubeLists(CH2, "[]", "[]");
+		verify(youtube).origins("second", TUBE_ID2, SINCE, TODAY);
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+		verify(channels, never()).saveSigninRights(any(), any());
+		// a plain refusal is not asked again the same evening
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(31 * 60));
+		service.listsDue();
+		verify(youtube, times(2)).access(anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void aNumbersPartGoogleRefusesLosesOnlyTheWordNumbers() {
+		evening("two");
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-numbers")).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "over"));
+		service.listsDue();
+		verify(channels).saveSigninRights(CH, "upload manage");
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+		verify(dao, never()).saveYoutubeLists(any(), any(), any());
+		verify(youtube, never()).searchTerms(any(), any(), any(), any(), anyInt());
+	}
+
+	@Test
+	void aSigninForEverythingThatGoogleRefusesHasEnded() {
+		evening("one");
+		when(youtube.access("made-up-client", "made-up-secret", "made-up-refresh")).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "over"));
+		service.listsDue();
+		verify(channels).saveSigninCheck(CH, "ended", null);
+		verify(channels, never()).saveSigninRights(any(), any());
+		verify(dao, never()).saveYoutubeLists(any(), any(), any());
+	}
+
+	@Test
+	void aTokenYoutubeTurnsDownOrAnApiSwitchedOffChangesNothing() {
+		evening("one");
+		when(youtube.access(anyString(), anyString(), anyString())).thenReturn(new Access("all-token", "all"));
+		int asked = 0;
+		for (ExternalApiException refusal : List.of(new ExternalApiException(Code.AUTH_REFUSED, 401, "no"), new ExternalApiException(Code.CONFIG_ERROR, 403, "off"), new ExternalApiException(Code.MAPPING_FAILED, 200, "odd"))) {
+			doThrow(refusal).when(youtube).origins(any(), any(), any(), any());
+			service.listsDue();
+			asked++;
+			when(clock.instant()).thenReturn(EVENING.plusSeconds(asked * 24 * 3600L));
+		}
+		verify(youtube, times(3)).origins(any(), any(), any(), any());
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+		verify(channels, never()).saveSigninRights(any(), any());
+		verify(dao, never()).saveYoutubeLists(any(), any(), any());
+	}
+
+	@Test
+	void whenGoogleIsAwayTheListsAreTriedAgainAfterHalfAnHour() {
+		evening("one");
+		when(youtube.access(anyString(), anyString(), anyString())).thenThrow(new ExternalApiException(Code.UNREACHABLE, "away")).thenReturn(new Access("all-token", "all"));
+		service.listsDue();
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(29 * 60));
+		service.listsDue();
+		verify(youtube, times(1)).access(anyString(), anyString(), anyString());
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(31 * 60));
+		service.listsDue();
+		verify(youtube, times(2)).access(anyString(), anyString(), anyString());
+		verify(dao).saveYoutubeLists(CH, "[]", "[]");
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+	}
+
+	@Test
+	void aSigninThisServerCannotReadIsLeftAloneAndAServerWithoutItsKeyAsksNothing() {
+		evening("odd", "one");
+		when(cipher.decrypt("odd")).thenReturn("not-json", (String) null);
+		when(youtube.access(anyString(), anyString(), anyString())).thenReturn(new Access("all-token", "all"));
+		service.listsDue();
+		verify(dao, times(1)).saveYoutubeLists(CH2, "[]", "[]");
+		verify(channels, never()).saveSigninCheck(any(), any(), any());
+
+		when(cipher.isConfigured()).thenReturn(false);
+		when(clock.instant()).thenReturn(EVENING.plusSeconds(24 * 3600));
+		service.listsDue();
+		verify(channels, times(1)).findNumbersSignins();
 	}
 
 	@Test

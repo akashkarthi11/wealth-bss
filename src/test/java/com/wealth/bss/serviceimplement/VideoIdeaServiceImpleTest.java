@@ -314,6 +314,7 @@ class VideoIdeaServiceImpleTest {
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Why SIPs are being stopped", NEWS) + "]"));
 		assertEquals(1, service.runDue(KEY));
 		verify(reports).countDue();
+		verify(reports).listsDue();
 		verify(videoChannels).checkSigninsDue();
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 

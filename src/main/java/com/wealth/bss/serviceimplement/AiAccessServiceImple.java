@@ -13,6 +13,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -331,6 +332,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 				}
 			}
 		}
+		toMake.sort(Comparator.comparing((Map<String, Object> one) -> (String) one.get("plannedOn"), Comparator.nullsLast(Comparator.naturalOrder())));
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("channelId", channel.getId());
 		data.put("toMake", toMake);
@@ -454,8 +456,35 @@ public class AiAccessServiceImple implements IfAiAccessService {
 		return list;
 	}
 
+	// Every part that answers calls beyond the six here (the uploads, the blog), as one; null when there is none.
 	private IfAiUploadService uploads() {
-		return uploadsGiven != null ? uploadsGiven : uploadsBean == null ? null : uploadsBean.getIfAvailable();
+		if (uploadsGiven != null) {
+			return uploadsGiven;
+		}
+		List<IfAiUploadService> parts = uploadsBean == null ? List.of() : uploadsBean.orderedStream().toList();
+		return parts.isEmpty() ? null : parts.size() == 1 ? parts.get(0) : new Parts(parts);
+	}
+
+	// Several parts behind one face: a call goes to the first part that handles it, and the help is theirs in order.
+	private record Parts(List<IfAiUploadService> parts) implements IfAiUploadService {
+
+		@Override
+		public boolean handles(String call) {
+			return parts.stream().anyMatch(part -> part.handles(call));
+		}
+
+		@Override
+		public AiCallResultDto handle(Caller caller, AiCallRequestDto request) {
+			String call = request.getCall() == null ? "" : request.getCall().trim().toLowerCase(Locale.ROOT);
+			return parts.stream().filter(part -> part.handles(call)).findFirst().map(part -> part.handle(caller, request)).orElse(null);
+		}
+
+		@Override
+		public List<Map<String, String>> help() {
+			List<Map<String, String>> help = new ArrayList<>();
+			parts.forEach(part -> help.addAll(part.help()));
+			return help;
+		}
 	}
 
 	private AiKeysDto read(String userId, List<VideoChannelDto> mine, String note) {
@@ -548,13 +577,13 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	private static final List<String> ORDER = List.of(
 			"1. start: see the channels and the calls.",
 			"2. guides: read all four guides of the channel and follow them exactly.",
-			"3. ideas: take one idea from toMake, the one with the earliest plannedOn. Do not make a title that is in made.",
+			"3. ideas: take the first idea in toMake (the list is in order of plannedOn, earliest first). Do not make a title that is in made.",
 			"4. Make the video on your own machine as the creator guide says, test the draft as the viewer test guide says, and write the title, description and tags as the SEO guide says.",
 			"5. Upload through the upload calls in the list of calls, in the order they give. The app holds the YouTube sign-in and opens the upload for you.",
 			"6. After the video is public: report to see the numbers, and lesson to add what was learned.");
 
 	private static final List<String> RULES = List.of(
-			"The key reaches the video part only. Banks, investments and other money data cannot be reached with it.",
+			"The key reaches the video part and the channel's blog posts only. Banks, investments and other money data cannot be reached with it.",
 			"Never ask for the Google or YouTube sign-in. The app keeps it and never gives it out.",
 			"Only an idea the owner approved is made, and each idea once.",
 			"A video is uploaded as private with a public time, never public at once.",

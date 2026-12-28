@@ -52,8 +52,8 @@ public class ThirdPartyServiceImple implements IfThirdPartyService {
 	@Override
 	public List<ThirdPartyDto> list() {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_SETTINGS_CONNECTIONS);
-		// The Gmail rows have their own cards (Connections and My connections), not a key box here.
-		return connectionDao.findAll().stream().filter(row -> !row.getProvider().startsWith(WealthServiceConstants.GMAIL_APP)).map(this::toDto).toList();
+		// The Gmail rows have their own cards (Connections and My connections), not a key box here. YouTube's Google client is an id and a secret, not one key.
+		return connectionDao.findAll().stream().filter(row -> !row.getProvider().startsWith(WealthServiceConstants.GMAIL_APP) && !WealthServiceConstants.YOUTUBE_APP.equals(row.getProvider())).map(this::toDto).toList();
 	}
 
 	@Override

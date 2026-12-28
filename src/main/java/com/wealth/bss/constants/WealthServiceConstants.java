@@ -736,6 +736,8 @@ public final class WealthServiceConstants {
 	// gmail: the Google client in the main and common tables. gmail-user: each user's mailbox token in the user table.
 	public static final String GMAIL_APP = "gmail";
 	public static final String GMAIL_USER = "gmail-user";
+	// youtube-app: a Google client of its own for Connect with Google on a video channel, in the common table. None saved = Gmail's client is used.
+	public static final String YOUTUBE_APP = "youtube-app";
 	// A user may connect up to this many Gmail mailboxes. The first is GMAIL_USER, the others GMAIL_USER-2 to GMAIL_USER-5 (one provider row each, migration 0086). The user-level data
 	// (statement passwords, the timed read switch, what the last read found, where a read is) stays on the first.
 	public static final int GMAIL_MAILBOX_MAX = 5;

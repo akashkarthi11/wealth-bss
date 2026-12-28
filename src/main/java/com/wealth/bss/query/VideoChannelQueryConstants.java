@@ -44,6 +44,14 @@ public final class VideoChannelQueryConstants {
 	public static final String SAVE_SIGNIN_CHECK = "UPDATE WEALTH_VIDEO_CHANNELS SET YOUTUBE_SIGNIN_STATUS = ?, YOUTUBE_SIGNIN_RIGHTS = COALESCE(?, YOUTUBE_SIGNIN_RIGHTS), YOUTUBE_SIGNIN_CHECKED_AT = NOW() "
 			+ "WHERE ID = CAST(? AS UUID) AND YOUTUBE_SIGNIN_ENC IS NOT NULL";
 
+	// The sign-ins whose words include the numbers right, of active channels that know their YouTube id: the daily read of the channel's own numbers.
+	public static final String FIND_NUMBERS_SIGNINS = "SELECT CAST(C.ID AS TEXT) AS ID, C.YOUTUBE_CHANNEL_ID, C.YOUTUBE_SIGNIN_ENC, C.YOUTUBE_SIGNIN_RIGHTS FROM WEALTH_VIDEO_CHANNELS C "
+			+ "JOIN WEALTH_USERS U ON U.ID = C.USER_ID WHERE C.ACTIVE AND U.ACTIVE AND C.YOUTUBE_SIGNIN_ENC IS NOT NULL AND C.YOUTUBE_SIGNIN_STATUS = 'ok' AND C.YOUTUBE_CHANNEL_ID IS NOT NULL "
+			+ "AND (' ' || C.YOUTUBE_SIGNIN_RIGHTS || ' ') LIKE '% numbers %' ORDER BY C.CREATED_AT, C.ID";
+
+	// Only the words change: the state and the time of the last check stay.
+	public static final String SAVE_SIGNIN_RIGHTS = "UPDATE WEALTH_VIDEO_CHANNELS SET YOUTUBE_SIGNIN_RIGHTS = ? WHERE ID = CAST(? AS UUID) AND YOUTUBE_SIGNIN_ENC IS NOT NULL";
+
 	// A sign-in from Connect with Google, for the user's own channel. The YouTube id is filled when the channel has none and never changed;
 	// nothing is saved when another channel already has that id.
 	public static final String SAVE_CONNECT = "UPDATE WEALTH_VIDEO_CHANNELS C SET YOUTUBE_CHANNEL_ID = ?, YOUTUBE_SIGNIN_ENC = ?, YOUTUBE_SIGNIN_STATUS = 'ok', YOUTUBE_SIGNIN_RIGHTS = ?, YOUTUBE_SIGNIN_AT = NOW(), "

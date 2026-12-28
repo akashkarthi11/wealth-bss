@@ -110,6 +110,19 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	}
 
 	@Override
+	public List<NumbersSignin> findNumbersSignins() {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_NUMBERS_SIGNINS,
+				(rs, n) -> new NumbersSignin(rs.getString("ID"), rs.getString("YOUTUBE_CHANNEL_ID"), rs.getString("YOUTUBE_SIGNIN_ENC"), rs.getString("YOUTUBE_SIGNIN_RIGHTS")));
+	}
+
+	@Override
+	@Transactional
+	public void saveSigninRights(String id, String rights) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_SIGNIN_RIGHTS, rights, id);
+	}
+
+	@Override
 	@Transactional
 	public boolean saveConnect(String userId, String id, String youtubeChannelId, String stored, String rights) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);

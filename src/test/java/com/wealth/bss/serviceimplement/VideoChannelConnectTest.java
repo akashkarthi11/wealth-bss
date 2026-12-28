@@ -173,6 +173,22 @@ class VideoChannelConnectTest {
 	}
 
 	@Test
+	void youtubesOwnGoogleClientIsUsedBeforeTheOneOfGmail() {
+		WealthCommonConnectionEntity own = new WealthCommonConnectionEntity();
+		own.setCredentialEnc(cipher.encrypt("{\"clientId\":\"made-up-youtube-client\",\"clientSecret\":\"made-up-youtube-secret\"}"));
+		when(commonDao.find("youtube-app")).thenReturn(own);
+		assertNull(service.connectYoutubeUrl(start(MINE, REDIRECT)).getNote());
+		verify(youtube).consentUrl(eq("made-up-youtube-client"), eq(REDIRECT), anyString());
+
+		// A row that is not a full client is passed over: the client Gmail uses is taken.
+		WealthCommonConnectionEntity half = new WealthCommonConnectionEntity();
+		half.setCredentialEnc(cipher.encrypt("{\"clientId\":\"made-up-youtube-client\"}"));
+		when(commonDao.find("youtube-app")).thenReturn(half);
+		service.connectYoutubeUrl(start(MINE, REDIRECT));
+		verify(youtube).consentUrl(eq("made-up-client"), eq(REDIRECT), anyString());
+	}
+
+	@Test
 	void aFinishedConnectKeepsTheSigninSealedFillsTheYouTubeIdAndSaysWhichChannel() {
 		VideoChannelsDto view = service.connectYoutubeFinish(back("made-up-code", state()));
 
