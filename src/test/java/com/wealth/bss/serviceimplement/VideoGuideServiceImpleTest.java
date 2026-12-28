@@ -154,10 +154,10 @@ class VideoGuideServiceImpleTest {
 	}
 
 	@Test
-	void theScreenShowsTheFourGuidesInItsOwnOrder() {
+	void theScreenShowsTheGuidesInItsOwnOrder() {
 		fill(FIRST);
 		VideoGuidesDto view = service.view(asked(FIRST, null, null, null));
-		assertEquals(List.of("creator", "seo", "viewer_test", "lessons"), view.getGuides().stream().map(VideoGuideDto::getKind).toList());
+		assertEquals(List.of("creator", "seo", "viewer_test", "lessons", "restrictions"), view.getGuides().stream().map(VideoGuideDto::getKind).toList());
 		assertEquals("the seo text", view.getGuides().get(1).getBody());
 		assertTrue(view.getVersions().isEmpty());
 		assertEquals(FIRST, view.getChannelId());
@@ -198,7 +198,7 @@ class VideoGuideServiceImpleTest {
 		fill(FIRST);
 		dao.source = FIRST;
 		List<VideoGuideDto> started = service.current("user", SECOND);
-		assertEquals(4, started.size());
+		assertEquals(5, started.size());
 		assertEquals("the creator text", started.get(0).getBody());
 		// Lessons are not copied: the new channel starts with the app's starter text.
 		assertEquals(VideoGuideServiceImple.STARTERS.get("lessons"), started.get(3).getBody());
@@ -218,9 +218,9 @@ class VideoGuideServiceImpleTest {
 	}
 
 	@Test
-	void withNothingToCopyAChannelGetsTheFourStarterTexts() {
+	void withNothingToCopyAChannelGetsTheStarterTexts() {
 		List<VideoGuideDto> started = service.view(asked(FIRST, null, null, null)).getGuides();
-		assertEquals(4, started.size());
+		assertEquals(5, started.size());
 		for (VideoGuideDto guide : started) {
 			assertEquals(VideoGuideServiceImple.STARTERS.get(guide.getKind()), guide.getBody());
 			assertFalse(guide.getBody().isBlank());

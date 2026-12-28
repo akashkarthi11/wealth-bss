@@ -28,12 +28,13 @@ import com.wealth.common.utils.generic.RequestHeaderUtil;
 @Service
 public class VideoGuideServiceImple implements IfVideoGuideService {
 
+	static final String RESTRICTIONS = "restrictions";
 	static final String CREATOR = "creator";
 	static final String SEO = "seo";
 	static final String VIEWER_TEST = "viewer_test";
 	static final String LESSONS = "lessons";
 	// The order of the cards on the screen and of the guides an AI gets.
-	static final List<String> KINDS = List.of(CREATOR, SEO, VIEWER_TEST, LESSONS);
+	static final List<String> KINDS = List.of(CREATOR, SEO, VIEWER_TEST, LESSONS, RESTRICTIONS);
 	static final int BODY_MAX = 60000;
 	static final int LESSON_MAX = 600;
 	static final String NOTE_NO_CHANNEL = "Add a channel first.";
@@ -51,6 +52,25 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	// What a channel starts with when the user has no guides to copy. Plain words, so that any AI can follow them.
 	static final Map<String, String> STARTERS = Map.of(
+			RESTRICTIONS, """
+					# Restrictions
+
+					What to do and what not to do for this channel. Read it before every video and keep to it.
+
+					## Do
+					- Give each video a different format and opening.
+					- Check facts on official pages and give the date.
+					- Watch the whole video before upload.
+
+					## Don't
+					- Upload many similar videos fast.
+					- Show a passed deadline as current.
+					- Promise returns or give buy or sell tips.
+					- Invent experiences or comments.
+					- Use clips or music without rights.
+					- Buy views or subscribers, or swap subscriptions.
+					- Use a title the video does not answer.
+					""",
 			CREATOR, """
 					# Creator guide
 

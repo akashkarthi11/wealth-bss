@@ -102,7 +102,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	static final String NOTE_PAUSED = "The channel is paused.";
 	static final String NOTE_UNKNOWN_CALL = "There is no such call. The start call lists the calls.";
 	static final String NOTE_NEED_CHANNEL = "Send channelId. The start call lists the channels.";
-	static final String NOTE_KIND = "kind is one of creator, seo, viewer_test, lessons.";
+	static final String NOTE_KIND = "kind is one of restrictions, creator, seo, viewer_test, lessons.";
 	static final String NOTE_LESSON_CAP = "This key has added 10 lessons today. Add more tomorrow.";
 	static final String NOTE_FAILED = "The app could not do this just now. Try again in a while.";
 
@@ -567,7 +567,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	private static final List<Map<String, String>> OWN_CALLS = List.of(
 			help(CALL_START, "Says who the key is, which channels it may work for, the calls there are, the order of work and the fixed rules.", "Nothing.", "key, how, channels, calls, order, rules"),
 			help(CALL_CHANNELS, "The channels this key may work for, with language, topic, description line, upload days and times, and the state of the YouTube sign-in the app keeps.", "Nothing.", "channels"),
-			help(CALL_GUIDES, "The guides of a channel as the owner wrote them: creator, seo, viewer_test and lessons. Read them before making anything.", "channelId; kind for one guide only.",
+			help(CALL_GUIDES, "The guides of a channel as the owner wrote them: creator, seo, viewer_test, lessons and restrictions. Read them before making anything.", "channelId; kind for one guide only.",
 					"channelId, guides (kind, version, changedAt, savedBy, text)"),
 			help(CALL_IDEAS, "The ideas the owner approved and that wait to be made, and what was made in the last 60 days so that nothing is repeated.", "channelId.",
 					"channelId, toMake (id, title, angle, whyNow, format, urgency, origin, plannedOn, publicAtIndia, publicAtUtc, sources, trend), made (id, title, format, status, plannedOn, videoId)"),
@@ -576,7 +576,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 
 	private static final List<String> ORDER = List.of(
 			"1. start: see the channels and the calls.",
-			"2. guides: read all four guides of the channel and follow them exactly.",
+			"2. guides: read all the guides of the channel and follow them exactly, the restrictions first.",
 			"3. ideas: take the first idea in toMake (the list is in order of plannedOn, earliest first). Do not make a title that is in made.",
 			"4. Make the video on your own machine as the creator guide says, test the draft as the viewer test guide says, and write the title, description and tags as the SEO guide says.",
 			"5. Upload through the upload calls in the list of calls, in the order they give. The app holds the YouTube sign-in and opens the upload for you.",

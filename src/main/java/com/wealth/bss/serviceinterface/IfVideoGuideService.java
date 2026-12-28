@@ -5,7 +5,7 @@ import java.util.List;
 import com.wealth.common.model.dto.videoideas.VideoGuideDto;
 import com.wealth.common.model.dto.videoideas.VideoGuidesDto;
 
-// The guides an AI reads for a channel: creator, seo, viewer_test and lessons. Saving makes a new version; older ones are kept.
+// The guides an AI reads for a channel: restrictions, creator, seo, viewer_test and lessons. Saving makes a new version; older ones are kept.
 public interface IfVideoGuideService {
 
 	// What adding a lesson did: the new version of the lessons guide, or version null and why not in note.

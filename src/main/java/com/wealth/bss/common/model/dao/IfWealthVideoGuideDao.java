@@ -4,7 +4,7 @@ import java.util.List;
 
 import com.wealth.common.model.dto.videoideas.VideoGuideDto;
 
-// The guides an AI reads for a channel (creator, seo, viewer_test, lessons). Every save is a new version and older ones are kept.
+// The guides an AI reads for a channel (restrictions, creator, seo, viewer_test, lessons). Every save is a new version and older ones are kept.
 public interface IfWealthVideoGuideDao {
 
 	// The version in use of each kind the channel has, with its text.

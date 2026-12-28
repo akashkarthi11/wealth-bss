@@ -382,7 +382,7 @@ class AiAccessServiceImpleTest {
 	@Test
 	void guidesGivesTheTextsInUseOrOneOfThem() {
 		known(true);
-		List<VideoGuideDto> four = new ArrayList<>();
+		List<VideoGuideDto> every = new ArrayList<>();
 		for (String kind : VideoGuideServiceImple.KINDS) {
 			VideoGuideDto guide = new VideoGuideDto();
 			guide.setKind(kind);
@@ -390,11 +390,11 @@ class AiAccessServiceImpleTest {
 			guide.setBody("the " + kind + " text");
 			guide.setSavedBy("Karthi");
 			guide.setCreatedAt("2026-12-27T21:15");
-			four.add(guide);
+			every.add(guide);
 		}
-		when(guides.current(USER, FIRST)).thenReturn(four);
+		when(guides.current(USER, FIRST)).thenReturn(every);
 		AiCallResultDto all = service.call(ask("guides", FIRST));
-		assertEquals(4, list(all, "guides").size());
+		assertEquals(5, list(all, "guides").size());
 		assertEquals(Map.of("kind", "seo", "version", 3, "changedAt", "2026-12-27T21:15", "savedBy", "Karthi", "text", "the seo text"), list(all, "guides").get(1));
 		assertEquals(FIRST, all.getData().get("channelId"));
 		AiCallRequestDto one = ask("guides", FIRST);
