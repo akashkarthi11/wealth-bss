@@ -142,13 +142,13 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	@Override
 	public VideoChannelsDto list() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		return read(RequestHeaderUtil.getUserId(), null, null);
 	}
 
 	@Override
 	public VideoChannelsDto save(VideoChannelDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		if (request == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -174,7 +174,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	@Override
 	public VideoChannelsDto checkYoutube(VideoChannelDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		String id = ownChannel(userId, request);
 		String stored = dao.findSignin(userId, id);
@@ -187,14 +187,14 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	@Override
 	public VideoChannelsDto forgetYoutube(VideoChannelDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		return read(userId, null, dao.clearSignin(userId, ownChannel(userId, request)) ? NOTE_SIGNIN_FORGOTTEN : NOTE_SIGNIN_NONE);
 	}
 
 	@Override
 	public VideoChannelConnectDto connectYoutubeUrl(VideoChannelConnectDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		VideoChannelDto asked = new VideoChannelDto();
 		asked.setId(request == null ? null : request.getId());
@@ -216,7 +216,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	@Override
 	public VideoChannelsDto connectYoutubeFinish(VideoChannelConnectDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		if (request == null || blank(request.getCode()) || blank(request.getState()) || request.getCode().length() > WealthServiceConstants.GMAIL_CODE_MAX_LENGTH
 				|| request.getState().length() > WealthServiceConstants.GMAIL_CODE_MAX_LENGTH) {

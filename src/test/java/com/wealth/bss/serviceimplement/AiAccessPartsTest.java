@@ -65,8 +65,10 @@ class AiAccessPartsTest {
 		when(uploads.help()).thenReturn(List.of(Map.of("call", "claim", "does", "Takes an idea.", "send", "ideaId", "returns", "claim")));
 		when(blog.handles("blog-save")).thenReturn(true);
 		when(blog.help()).thenReturn(List.of(Map.of("call", "blog-save", "does", "Saves a post.", "send", "data", "returns", "saved")));
+		IfRequestContextService context = mock(IfRequestContextService.class);
+		when(context.roleHasMenu("admin", "video-ideas")).thenReturn(true);
 		service = new AiAccessServiceImple(dao, channelDao, mock(IfWealthVideoIdeaDao.class), mock(IfVideoGuideService.class), mock(IfChannelReportService.class), provider,
-				mock(IfRequestContextService.class), rateLimiter);
+				context, rateLimiter);
 	}
 
 	private static AiCallRequestDto asked(String call) {

@@ -390,7 +390,7 @@ public class AdminServiceImple implements IfAdminService {
 
 	// What a role has when nothing is saved for it: the entries not flagged admin only (a submenu of an admin-only menu is flagged too).
 	private List<String> defaultKeys() {
-		return assignable().stream().filter(entry -> !entry.isAdminOnly() && !parentIsAdminOnly(entry)).map(WealthMenuEntity::getMenuKey).toList();
+		return assignable().stream().filter(entry -> !entry.isAdminOnly() && !parentIsAdminOnly(entry) && !WealthServiceConstants.MENUS_ONLY_WHEN_TICKED.contains(entry.getMenuKey())).map(WealthMenuEntity::getMenuKey).toList();
 	}
 
 	// Every entry, each top-level menu followed by its submenus: what the permission screen shows.

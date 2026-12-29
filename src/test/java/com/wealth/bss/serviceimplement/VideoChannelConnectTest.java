@@ -151,7 +151,7 @@ class VideoChannelConnectTest {
 			assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.connectYoutubeUrl(start(MINE, bad))).getMessage());
 		}
 		assertTrue(service.connectYoutubeUrl(start(MINE, "http://localhost:3000/my-connections/gmail/callback")).getUrl().startsWith("https://google.example/"));
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu("video-ideas");
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.connectYoutubeUrl(start(MINE, REDIRECT))).getMessage());
 		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.connectYoutubeFinish(back("made-up-code", "yt.x"))).getMessage());
 	}

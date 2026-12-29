@@ -16,6 +16,11 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
+import com.wealth.common.client.NexusServiceClient;
+import org.springframework.beans.factory.ObjectProvider;
+import com.wealth.common.model.dto.ThreadLocalDto;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.wealth.bss.common.model.dao.IfWealthBlogPostDao;
@@ -25,6 +30,7 @@ import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.model.dto.blog.BlogPostDto;
 import com.wealth.common.model.dto.blog.BlogPostRequestDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 class BlogPostServiceImpleTest {
 
@@ -42,6 +48,38 @@ class BlogPostServiceImpleTest {
 		BlogPostRequestDto request = new BlogPostRequestDto();
 		request.setSlug(slug);
 		return request;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void as(String role) {
+		ThreadLocalDto dto = new ThreadLocalDto();
+		dto.setRole(role);
+		NexusServiceClient nexus = mock(NexusServiceClient.class);
+		when(nexus.getRequestHeaderCache("reader")).thenReturn(dto);
+		ObjectProvider<NexusServiceClient> provider = mock(ObjectProvider.class);
+		when(provider.getIfAvailable()).thenReturn(nexus);
+		new RequestHeaderUtil(provider);
+		RequestHeaderUtil.setUserId("reader");
+	}
+
+	@BeforeEach
+	@SuppressWarnings("unchecked")
+	void asAdmin() {
+		as("admin");
+	}
+
+	@AfterEach
+	void clear() {
+		RequestHeaderUtil.clear();
+	}
+
+	@Test
+	void anotherRoleSeesOnlyWhatIsOnline() {
+		as("co-dev");
+		when(dao.findAll()).thenReturn(List.of(post("later", NOW.plusSeconds(1), null), post("before", NOW.minusSeconds(60), null)));
+		when(dao.findOne("later")).thenReturn(Optional.of(post("later", NOW.plusSeconds(1), "<p>Soon</p>")));
+		assertEquals(List.of("before"), service.view().stream().map(BlogPostDto::getSlug).toList());
+		assertThrows(KarthiException.class, () -> service.post(slug("later")));
 	}
 
 	@Test
@@ -73,8 +111,8 @@ class BlogPostServiceImpleTest {
 	}
 
 	@Test
-	void onlyAnAdminReadsThePosts() {
-		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(caller).requireAdmin();
+	void thePostsNeedTheBlogMenu() {
+		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(caller).requireMenu("blog");
 		assertThrows(KarthiException.class, service::view);
 		assertThrows(KarthiException.class, () -> service.post(slug("now")));
 		verifyNoInteractions(dao);

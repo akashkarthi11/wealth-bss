@@ -88,6 +88,7 @@ class AiAccessServiceImpleTest {
 		reports = mock(IfChannelReportService.class);
 		uploads = mock(IfAiUploadService.class);
 		context = mock(IfRequestContextService.class);
+		when(context.roleHasMenu("admin", "video-ideas")).thenReturn(true);
 		rateLimiter = mock(LoginRateLimiter.class);
 		when(rateLimiter.attempt(anyString(), anyLong(), anyLong())).thenReturn(true);
 		when(channelDao.findByUser(any())).thenReturn(List.of(channel(FIRST, "Rupee Basics", true), channel(SECOND, "Second", true), channel(PAUSED, "Resting", false)));
@@ -155,7 +156,7 @@ class AiAccessServiceImpleTest {
 
 	@Test
 	void theKeysAreForAdminsOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.view());
 		assertThrows(KarthiException.class, () -> service.create(wanted("Claude")));
 		assertThrows(KarthiException.class, () -> service.revoke(withId(KEY_ID)));

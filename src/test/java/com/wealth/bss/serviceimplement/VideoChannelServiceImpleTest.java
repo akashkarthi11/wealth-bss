@@ -190,7 +190,7 @@ class VideoChannelServiceImpleTest {
 
 	@Test
 	void theSigninCallsAreForAdminsOnly() {
-		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.checkYoutube(asked(MINE, null)));
 		assertThrows(KarthiException.class, () -> service.forgetYoutube(asked(MINE, null)));
 		verifyNoInteractions(dao);
@@ -227,7 +227,7 @@ class VideoChannelServiceImpleTest {
 
 	@Test
 	void theListIsForAdminsOnly() {
-		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.list());
 		assertThrows(KarthiException.class, () -> service.save(asked(null, "Tamil Kitchen")));
 		verifyNoInteractions(dao);

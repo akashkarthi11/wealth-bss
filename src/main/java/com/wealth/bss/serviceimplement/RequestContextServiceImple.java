@@ -89,18 +89,23 @@ public class RequestContextServiceImple implements IfRequestContextService {
 	@Override
 	public void requireMenu(String menuKey) {
 		ThreadLocalDto caller = RequestHeaderUtil.getThreadLocalDto();
-		if (caller == null || caller.getRole() == null || caller.getRole().isBlank()) {
+		if (caller == null || !roleHasMenu(caller.getRole(), menuKey)) {
 			throw new KarthiException(BaseError.ADMIN_ONLY_ACTION);
 		}
-		if (WealthServiceConstants.ROLE_ADMIN.equals(caller.getRole())) {
-			return;
+	}
+
+	@Override
+	public boolean roleHasMenu(String role, String menuKey) {
+		if (role == null || role.isBlank()) {
+			return false;
+		}
+		if (WealthServiceConstants.ROLE_ADMIN.equals(role)) {
+			return true;
 		}
 		PaginationDto paginationDto = new PaginationDto();
-		paginationDto.setSearchText(caller.getRole());
+		paginationDto.setSearchText(role);
 		String csv = wealthUserDao.findMenusByRole(paginationDto);
-		if (menuKey == null || csv == null || !java.util.Arrays.asList(csv.split(",")).contains(menuKey)) {
-			throw new KarthiException(BaseError.ADMIN_ONLY_ACTION);
-		}
+		return menuKey != null && csv != null && java.util.Arrays.asList(csv.split(",")).contains(menuKey);
 	}
 
 	// Canonical UUID text, so only a valid id ever reaches the cache key or the query.

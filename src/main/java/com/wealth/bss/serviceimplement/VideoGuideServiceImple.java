@@ -171,7 +171,7 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	@Override
 	public VideoGuidesDto view(VideoGuideDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		String channelId = channel(userId, request, false);
 		if (channelId == null) {
@@ -184,7 +184,7 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	@Override
 	public VideoGuidesDto save(VideoGuideDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		String channelId = channel(userId, request, true);
 		String kind = kind(request, true);
@@ -205,7 +205,7 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	@Override
 	public VideoGuidesDto restore(VideoGuideDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		String channelId = channel(userId, request, true);
 		String kind = kind(request, true);

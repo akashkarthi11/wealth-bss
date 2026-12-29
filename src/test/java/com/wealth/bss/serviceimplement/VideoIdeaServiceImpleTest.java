@@ -197,7 +197,7 @@ class VideoIdeaServiceImpleTest {
 
 	@Test
 	void everyScreenCallIsForAdminsOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.view(null));
 		assertThrows(KarthiException.class, () -> service.gather(null));
 		assertThrows(KarthiException.class, () -> service.decide(decision(ID, "approve")));

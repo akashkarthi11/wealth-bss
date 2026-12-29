@@ -1,5 +1,7 @@
 package com.wealth.bss.serviceimplement;
 
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+import com.wealth.common.model.dto.ThreadLocalDto;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -39,17 +41,26 @@ public class BlogPostServiceImple implements IfBlogPostService {
 
 	@Override
 	public List<BlogPostDto> view() {
-		requestContextService.requireAdmin();
-		return dao.findAll().stream().map(this::toDto).toList();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_BLOG);
+		return dao.findAll().stream().map(this::toDto).filter(this::shown).toList();
 	}
 
 	@Override
 	public BlogPostDto post(BlogPostRequestDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_BLOG);
 		if (request == null || request.getSlug() == null || request.getSlug().isBlank()) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		return dao.findOne(request.getSlug()).map(this::toDto).orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
+		return dao.findOne(request.getSlug()).map(this::toDto).filter(this::shown).orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
+	}
+
+	// Only an admin sees a post before it is online.
+	private boolean shown(BlogPostDto post) {
+		if (post.isOnline()) {
+			return true;
+		}
+		ThreadLocalDto caller = RequestHeaderUtil.getThreadLocalDto();
+		return caller != null && WealthServiceConstants.ROLE_ADMIN.equals(caller.getRole());
 	}
 
 	// Blogger puts a scheduled post online by itself, so its time alone says whether it is out.

@@ -152,14 +152,14 @@ public class AiAccessServiceImple implements IfAiAccessService {
 
 	@Override
 	public AiKeysDto view() {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		return read(userId, channelDao.findByUser(userId), null);
 	}
 
 	@Override
 	public AiKeysDto create(AiKeyDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		if (request == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -189,7 +189,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 
 	@Override
 	public AiKeysDto revoke(AiKeyDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		boolean cut = dao.revoke(userId, id(request));
 		return read(userId, channelDao.findByUser(userId), cut ? NOTE_CUT : NOTE_ALREADY_CUT);
@@ -197,7 +197,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 
 	@Override
 	public AiKeysDto calls(AiKeyDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		String keyId = request == null || request.getId() == null || request.getId().isBlank() ? null : id(request);
 		AiKeysDto view = read(userId, channelDao.findByUser(userId), null);
@@ -418,14 +418,14 @@ public class AiAccessServiceImple implements IfAiAccessService {
 		}
 	}
 
-	// The key of the call when it works: well formed, known, not cut, and its user still an active admin. Anything else is null.
+	// The key of the call when it works: well formed, known, not cut, its user active and the role still allowed Video ideas. Anything else is null.
 	private IfWealthAiKeyDao.Key key(AiCallRequestDto request) {
 		String shown = request == null || request.getKey() == null ? "" : request.getKey().trim();
 		if (!KEY.matcher(shown).matches()) {
 			return null;
 		}
 		IfWealthAiKeyDao.Key key = dao.findByHash(SmsServiceImple.hashOf(shown));
-		return key != null && !key.cut() && key.userActive() && WealthServiceConstants.ROLE_ADMIN.equals(key.userRole()) ? key : null;
+		return key != null && !key.cut() && key.userActive() && requestContextService.roleHasMenu(key.userRole(), WealthServiceConstants.MENU_VIDEO_IDEAS) ? key : null;
 	}
 
 	private static boolean allowed(IfWealthAiKeyDao.Key key, VideoChannelDto channel) {

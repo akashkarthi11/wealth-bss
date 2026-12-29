@@ -199,13 +199,13 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	@Override
 	public VideoIdeasDto view(String channelId) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		return read(mine(channelId), null);
 	}
 
 	@Override
 	public VideoIdeasDto gather(String channelId) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		Mine mine = mine(channelId);
 		if (mine.chosen() == null) {
 			return read(mine, NOTE_NO_CHANNEL);
@@ -243,7 +243,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	@Override
 	public VideoIdeasDto decide(VideoIdeaDecisionDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		if (request == null || request.getId() == null || request.getId().length() != ID_LENGTH || request.getDecision() == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -292,7 +292,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	@Override
 	public VideoIdeasDto add(VideoIdeaDto request) {
-		requestContextService.requireAdmin();
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		if (request == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}

@@ -1094,6 +1094,10 @@ public final class WealthServiceConstants {
 
 	public static final String ROLE_USER = "user";
 	public static final String ROLE_ADMIN = "admin";
+	public static final String MENU_VIDEO_IDEAS = "video-ideas";
+	public static final String MENU_BLOG = "blog";
+	// A role has these only when they are ticked for it, never by default.
+	public static final java.util.Set<String> MENUS_ONLY_WHEN_TICKED = java.util.Set.of(MENU_VIDEO_IDEAS, MENU_BLOG);
 	// One sign-in shared with many people: it can never delete itself.
 	public static final String ROLE_DEMO = "demo";
 	// The menu keys of the screens that used to be admin only. A role that has the key may use that screen and its APIs (the admin always may); the keys are rows of wealth_menus.

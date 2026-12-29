@@ -146,7 +146,7 @@ class VideoGuideServiceImpleTest {
 
 	@Test
 	void theGuidesAreForAdminsOnly() {
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.view(asked(FIRST, null, null, null)));
 		assertThrows(KarthiException.class, () -> service.save(asked(FIRST, "seo", "new", null)));
 		assertThrows(KarthiException.class, () -> service.restore(asked(FIRST, "seo", null, 1)));
