@@ -476,6 +476,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		clean.setLongTime(request.getLongTime());
 		clean.setShortTime(request.getShortTime());
 		clean.setActive(request.isActive());
+		clean.setCartoon(request.isCartoon());
 		return clean;
 	}
 

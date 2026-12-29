@@ -29,12 +29,13 @@ import com.wealth.common.utils.generic.RequestHeaderUtil;
 public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	static final String RESTRICTIONS = "restrictions";
+	static final String CARTOON = "cartoon";
 	static final String CREATOR = "creator";
 	static final String SEO = "seo";
 	static final String VIEWER_TEST = "viewer_test";
 	static final String LESSONS = "lessons";
 	// The order of the cards on the screen and of the guides an AI gets.
-	static final List<String> KINDS = List.of(CREATOR, SEO, VIEWER_TEST, LESSONS, RESTRICTIONS);
+	static final List<String> KINDS = List.of(CREATOR, SEO, VIEWER_TEST, LESSONS, RESTRICTIONS, CARTOON);
 	static final int BODY_MAX = 60000;
 	static final int LESSON_MAX = 600;
 	static final String NOTE_NO_CHANNEL = "Add a channel first.";
@@ -52,6 +53,45 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 
 	// What a channel starts with when the user has no guides to copy. Plain words, so that any AI can follow them.
 	static final Map<String, String> STARTERS = Map.of(
+			CARTOON, """
+					# Cartoon guide
+
+					For a channel with Cartoon switched on: every video is an animation. Restrictions and the other guides still apply.
+
+					## Where to work
+					- Work on your own machine or the owner's computer. Never install or render on the Wealth servers.
+					- About 4 processors and 8 GB of memory are comfortable.
+
+					## What must be there
+					Check first, and install only what is missing, from the maker's own site or the npm registry. Ask the owner before installing.
+					- Node.js 22 or newer
+					- Google Chrome, or Chromium
+					- FFmpeg with the libx264 and aac encoders
+					- three.js: npm install three@0.188.0 --ignore-scripts
+					- Fonts for the channel's languages (Tamil: Noto Sans Tamil)
+					If the network refuses a download, stop and tell the owner. Do not get it another way.
+
+					## Order of work
+					1. Story on one page: who, the problem, what happens, the one thing learned.
+					2. Script, scene by scene, with every spoken line.
+					3. Characters and places: a fixed look and name for each. At most 4 main characters in one video.
+					4. Storyboard: one still for each shot, about one shot for each 4 to 6 seconds.
+					5. Voices, then lengths of shots from the voices.
+					6. Animate and film frame by frame: a function seek(seconds) draws one moment, headless Chrome takes the picture, FFmpeg joins pictures and sound.
+					7. Check stills and then the whole film, run the viewer test, then upload as usual.
+					For a film longer than 5 minutes, show the owner the first 2 minutes before making the rest.
+
+					## Smooth movement
+					- Movements flow through poses on curves; they stop only where a hold is meant.
+					- Wind up before a big move and settle after it. Body parts do not all start together.
+					- Hair and loose clothes move on their own; a standing character still breathes and blinks.
+					- Feet do not slide on the floor.
+					- 30 pictures a second; 60 for fast action.
+					- Words on screen never cover a face.
+
+					## Honesty
+					Use only characters, music and models you have the right to use. Do not copy a character from a film or another channel.
+					""",
 			RESTRICTIONS, """
 					# Restrictions
 

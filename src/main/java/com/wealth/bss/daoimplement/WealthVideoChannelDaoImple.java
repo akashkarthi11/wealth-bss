@@ -56,7 +56,7 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	public String insert(String userId, VideoChannelDto channel) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.queryForObject(VideoChannelQueryConstants.INSERT, String.class, userId, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()),
-				array(channel.getLongDays()), array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine());
+				array(channel.getLongDays()), array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isCartoon());
 	}
 
 	@Override
@@ -64,7 +64,7 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	public boolean update(String userId, VideoChannelDto channel) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.update(VideoChannelQueryConstants.UPDATE, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()), array(channel.getLongDays()),
-				array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isActive(), channel.getId(), userId) == 1;
+				array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isActive(), channel.isCartoon(), channel.getId(), userId) == 1;
 	}
 
 	private static String json(List<String> words) {
@@ -155,6 +155,7 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		channel.setShortTime(rs.getString("SHORT_TIME"));
 		channel.setDescriptionLine(rs.getString("DESCRIPTION_LINE"));
 		channel.setActive(rs.getBoolean("ACTIVE"));
+		channel.setCartoon(rs.getBoolean("CARTOON"));
 		channel.setYoutubeSignin(rs.getString("YOUTUBE_SIGNIN_STATUS"));
 		channel.setYoutubeRights(rights(rs.getString("YOUTUBE_SIGNIN_RIGHTS")));
 		channel.setYoutubeSigninAt(rs.getString("YOUTUBE_SIGNIN_AT"));
