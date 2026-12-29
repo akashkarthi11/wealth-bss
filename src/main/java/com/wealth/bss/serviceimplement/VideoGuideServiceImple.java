@@ -98,7 +98,8 @@ public class VideoGuideServiceImple implements IfVideoGuideService {
 					All ten are ready made. Use the kit; do not write your own.
 					1. Download https://wealthapp-pro.vercel.app/cartoon-kit/get.mjs and run: node get.mjs
 					2. It puts the kit and three.js in the folder cartoon-kit. Read cartoon-kit/cartoon/README.md and follow it.
-					3. three.js comes from this site. Node.js, Chrome and FFmpeg come from their makers.
+					3. three.js comes from this site. Node.js and Chrome come from their makers.
+					4. FFmpeg: take it from its maker or npm. Only if the computer has no way to do that (Windows 64-bit): node get.mjs --ffmpeg takes our copy from this site. Never use it to get around a network or security block.
 
 					## Smooth movement
 					- Movements flow through poses on curves; they stop only where a hold is meant.
