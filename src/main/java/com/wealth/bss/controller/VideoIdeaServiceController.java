@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfVideoIdeaServiceContract;
 import com.wealth.bss.serviceinterface.IfAiAccessService;
+import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfVideoGuideService;
 import com.wealth.bss.serviceinterface.IfVideoIdeaService;
@@ -13,6 +14,7 @@ import com.wealth.common.generic.ApiResponseTemplate;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 import com.wealth.common.model.dto.videoideas.AiKeyDto;
 import com.wealth.common.model.dto.videoideas.AiKeysDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
@@ -32,11 +34,13 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfVideoIdeaService videoIdeaService;
 	private final IfVideoChannelService videoChannelService;
 	private final IfAiAccessService aiAccessService;
+	private final IfRenderService renderService;
 	private final IfVideoGuideService videoGuideService;
 	private final ApiResponseTemplate responseTemplate;
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
-			ApiResponseTemplate responseTemplate) {
+			ApiResponseTemplate responseTemplate, IfRenderService renderService) {
+		this.renderService = renderService;
 		this.videoIdeaService = videoIdeaService;
 		this.videoChannelService = videoChannelService;
 		this.aiAccessService = aiAccessService;
@@ -144,5 +148,25 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	public ResponseEntity<ApiResponse<VideoGuidesDto, Void>> restoreGuide(VideoGuideDto request) throws KarthiException {
 		LOGGER.info("Entering Video guide put back");
 		return responseTemplate.apires(videoGuideService.restore(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptops() throws KarthiException {
+		return responseTemplate.apires(renderService.view(), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopCreate(AiKeyDto request) throws KarthiException {
+		return responseTemplate.apires(renderService.create(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRevoke(AiKeyDto request) throws KarthiException {
+		return responseTemplate.apires(renderService.revoke(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRemove(AiKeyDto request) throws KarthiException {
+		return responseTemplate.apires(renderService.remove(request), BaseError.Success);
 	}
 }

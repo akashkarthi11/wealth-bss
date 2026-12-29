@@ -1030,6 +1030,13 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_GUIDE_RESTORE = "/guides/restore";
 	public static final String AI_KEY_BASE = "/wealth-service/api/v1/ai-key";
 	public static final String AI_KEY_CALL = "/call";
+	// Render laptops: the owner's screen (under video ideas) and the one call a laptop makes with its key.
+	public static final String VIDEO_IDEAS_RENDER = "/render-laptops";
+	public static final String VIDEO_IDEAS_RENDER_CREATE = "/render-laptops/create";
+	public static final String VIDEO_IDEAS_RENDER_REVOKE = "/render-laptops/revoke";
+	public static final String VIDEO_IDEAS_RENDER_REMOVE = "/render-laptops/remove";
+	// Under AI_KEY_BASE, which is already public.
+	public static final String RENDER_KEY_CALL = "/render";
 	public static final String INTERNAL_VIDEO_IDEAS_BASE = "/wealth-service/api/v1/internal/video-ideas";
 	public static final String INTERNAL_VIDEO_IDEAS_RUN_DUE = "/run-due";
 	// The Rupee Basics blog, read inside the app. The owner's laptop sends the posts. Admin only.

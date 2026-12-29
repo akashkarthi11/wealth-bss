@@ -1,0 +1,439 @@
+package com.wealth.bss.serviceimplement;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthRenderDao;
+import com.wealth.bss.common.utils.security.LoginRateLimiter;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfRenderService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
+import com.wealth.common.model.dto.videoideas.AiKeyDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+@Service
+public class RenderServiceImple implements IfRenderService {
+
+	private static final KarthiLogger LOGGER = new KarthiLogger(RenderServiceImple.class);
+	static final String KEY_PREFIX = "rk_";
+	private static final Pattern KEY = Pattern.compile("^rk_[A-Za-z0-9_-]{43}$");
+	private static final Pattern ID = Pattern.compile("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$");
+	private static final Pattern SHA = Pattern.compile("^[0-9a-f]{64}$");
+	static final int LAPTOPS_MAX = 10;
+	static final int NAME_MAX = 40;
+	static final int TITLE_MAX = 80;
+	static final int PARTS_MAX = 16;
+	static final int SCENE_MAX = 200 * 1024;
+	static final int CHUNK_MAX = 2 * 1024 * 1024;
+	// One part, and the parts of one job together: the server's disk is shared with the app.
+	static final long PART_MAX = 600L * 1024 * 1024;
+	static final long JOB_MAX = 2048L * 1024 * 1024;
+	static final long BAD_KEY_IP_LIMIT = 20;
+	static final long KEY_HOUR_LIMIT = 6000;
+	static final long WINDOW_SECONDS = 3600;
+	private static final String SCENE = "scene.html";
+
+	static final String NOTE_NAME = "Give the laptop a name of 1 to 40 letters.";
+	static final String NOTE_NAME_TAKEN = "You already have a laptop with this name.";
+	static final String NOTE_TOO_MANY = "You can have at most 10 laptops. Cut one first.";
+	static final String NOTE_CUT = "The key is cut. The laptop is refused from now on.";
+	static final String NOTE_ALREADY_CUT = "This key was already cut.";
+	static final String NOTE_REMOVED = "The laptop is removed for good.";
+	static final String NOTE_GONE = "This laptop was already removed.";
+	static final String NOTE_HANDED_BACK = " Its unfinished part goes to another laptop.";
+	static final String NOTE_KEY_INVALID = "The key is not valid or was cut.";
+	static final String NOTE_NOT_YOURS = "This laptop does not hold that part.";
+	static final String NOTE_NO_JOB = "There is no open video.";
+	static final String NOTE_JOB = "Send title, scene, parts (1 to 16), width (1920 or 3840) and blur (1 to 8).";
+	static final String NOTE_CHUNK = "The piece could not be kept: wrong offset, size or data.";
+	static final String NOTE_WHOLE = "The part did not arrive whole. Send it again.";
+	static final String NOTE_FAILED = "The app could not do this just now. Try again in a while.";
+	static final String NOTE_UNKNOWN = "There is no such call.";
+
+	private static final SecureRandom RANDOM = new SecureRandom();
+	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
+	};
+
+	private final IfWealthRenderDao dao;
+	private final IfRequestContextService requestContextService;
+	private final LoginRateLimiter rateLimiter;
+	private final Path root;
+
+	public RenderServiceImple(IfWealthRenderDao dao, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, @Value("${WEALTH_RENDER_DIR:}") String dir) {
+		this.dao = dao;
+		this.requestContextService = requestContextService;
+		this.rateLimiter = rateLimiter;
+		this.root = Path.of(dir == null || dir.isBlank() ? System.getProperty("java.io.tmpdir") + "/wealth-render" : dir);
+	}
+
+	@Override
+	public AiCallResultDto view() {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		return read(RequestHeaderUtil.getUserId(), "");
+	}
+
+	@Override
+	public AiCallResultDto create(AiKeyDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		if (request == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		String name = request.getName() == null ? "" : request.getName().replaceAll("\\s+", " ").trim();
+		if (name.isEmpty() || name.length() > NAME_MAX) {
+			return read(userId, NOTE_NAME);
+		}
+		List<IfWealthRenderDao.Laptop> working = dao.findLaptops(userId).stream().filter(one -> one.revokedAt() == null).toList();
+		if (working.stream().anyMatch(one -> name.equalsIgnoreCase(one.name()))) {
+			return read(userId, NOTE_NAME_TAKEN);
+		}
+		if (working.size() >= LAPTOPS_MAX) {
+			return read(userId, NOTE_TOO_MANY);
+		}
+		byte[] bytes = new byte[32];
+		RANDOM.nextBytes(bytes);
+		String key = KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+		dao.insertLaptop(userId, name, SmsServiceImple.hashOf(key), key.substring(key.length() - 4));
+		AiCallResultDto view = read(userId, "");
+		// The one time the key leaves the server; only its hash was stored.
+		view.getData().put("newKey", key);
+		return view;
+	}
+
+	@Override
+	public AiCallResultDto revoke(AiKeyDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		if (request == null || request.getId() == null || !ID.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		boolean cut = dao.revokeLaptop(userId, request.getId());
+		int released = dao.releaseParts(userId, request.getId());
+		return read(userId, (cut ? NOTE_CUT : NOTE_ALREADY_CUT) + (released > 0 ? NOTE_HANDED_BACK : ""));
+	}
+
+	@Override
+	public AiCallResultDto remove(AiKeyDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		if (request == null || request.getId() == null || !ID.matcher(request.getId()).matches()) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		// The key is cut first, so the laptop cannot take the part again before the row is gone.
+		dao.revokeLaptop(userId, request.getId());
+		int released = dao.releaseParts(userId, request.getId());
+		return read(userId, (dao.deleteLaptop(userId, request.getId()) ? NOTE_REMOVED : NOTE_GONE) + (released > 0 ? NOTE_HANDED_BACK : ""));
+	}
+
+	// What the screen shows: every laptop with its health and what it did, and the open video.
+	private AiCallResultDto read(String userId, String note) {
+		List<IfWealthRenderDao.Done> history = dao.findHistory(userId);
+		List<Map<String, Object>> laptops = dao.findLaptops(userId).stream().map(one -> {
+			Map<String, Object> map = new LinkedHashMap<>();
+			map.put("id", one.id());
+			map.put("name", one.name());
+			map.put("hint", one.hint());
+			map.put("createdAt", one.createdAt());
+			map.put("lastUsedAt", one.lastUsedAt());
+			map.put("revokedAt", one.revokedAt());
+			map.put("cut", one.revokedAt() != null);
+			map.put("online", one.online());
+			map.put("health", health(one.health()));
+			map.put("did", history.stream().filter(done -> one.id().equals(done.laptopId())).limit(10)
+					.map(done -> Map.<String, Object>of("title", done.title(), "part", done.part(), "parts", done.parts(), "state", done.state(), "bytes", done.bytes(), "at", done.at())).toList());
+			return map;
+		}).toList();
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put("laptops", laptops);
+		data.put("job", job(userId));
+		return result("view", "ok", note, data);
+	}
+
+	@Override
+	public AiCallResultDto call(AiCallRequestDto request) {
+		String call = request == null || request.getCall() == null ? "" : request.getCall().trim();
+		String sentKey = request == null ? null : request.getKey();
+		IfWealthRenderDao.Key key = sentKey != null && KEY.matcher(sentKey).matches() ? dao.findByHash(SmsServiceImple.hashOf(sentKey)) : null;
+		if (key == null || key.cut() || !key.userActive()) {
+			boolean allowed = rateLimiter.attempt("renderkeybad:" + (request == null ? "" : request.getIp()), BAD_KEY_IP_LIMIT, WINDOW_SECONDS);
+			return result(call, allowed ? "key_invalid" : "too_many", allowed ? NOTE_KEY_INVALID : "Too many wrong keys from this address. Try again in an hour.", new LinkedHashMap<>());
+		}
+		if (!rateLimiter.attempt("renderkey:" + key.id(), KEY_HOUR_LIMIT, WINDOW_SECONDS)) {
+			return result(call, "too_many", "This laptop made too many calls in the last hour.", new LinkedHashMap<>());
+		}
+		Map<String, Object> data = request.getData();
+		try {
+			dao.touch(key.id());
+			switch (call) {
+			case "health":
+				return health(key, data);
+			case "job-start":
+				return start(key, data);
+			case "job":
+				return result(call, "ok", "", map("job", job(key.userId())));
+			case "claim":
+				return claim(key);
+			case "beat":
+				return beat(key, data);
+			case "chunk":
+				return chunk(key, data);
+			case "part-done":
+				return partDone(key, data);
+			case "fetch":
+				return fetch(key, data);
+			case "job-done":
+				close(key.userId(), "done");
+				return result(call, "ok", "", new LinkedHashMap<>());
+			default:
+				return result(call, "unknown_call", NOTE_UNKNOWN, new LinkedHashMap<>());
+			}
+		} catch (IOException | RuntimeException e) {
+			LOGGER.error("Render call failed: " + e.getClass().getSimpleName());
+			return result(call, "refused", NOTE_FAILED, new LinkedHashMap<>());
+		}
+	}
+
+	private AiCallResultDto health(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		Map<String, Object> kept = new LinkedHashMap<>();
+		for (String name : List.of("node", "chrome", "ffmpeg", "gpu", "freeGb", "os")) {
+			Object value = data.get(name);
+			if (value != null) {
+				String text = String.valueOf(value);
+				kept.put(name, text.length() > 120 ? text.substring(0, 120) : text);
+			}
+		}
+		dao.saveHealth(key.id(), JSON.writeValueAsString(kept));
+		return result("health", "ok", "Hello " + key.name(), new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto start(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String title = String.valueOf(data.getOrDefault("title", "")).trim();
+		String scene = String.valueOf(data.getOrDefault("scene", ""));
+		int parts = number(data, "parts"), width = number(data, "width"), blur = number(data, "blur");
+		if (title.isEmpty() || title.length() > TITLE_MAX || scene.isBlank() || scene.getBytes(StandardCharsets.UTF_8).length > SCENE_MAX || parts < 1 || parts > PARTS_MAX
+				|| (width != 1920 && width != 3840) || blur < 1 || blur > 8) {
+			return result("job-start", "refused", NOTE_JOB, new LinkedHashMap<>());
+		}
+		close(key.userId(), "cancelled");
+		String id = dao.insertJob(key.userId(), title, parts, width, blur);
+		Files.createDirectories(root.resolve(id));
+		Files.writeString(root.resolve(id).resolve(SCENE), scene, StandardCharsets.UTF_8);
+		return result("job-start", "ok", "", map("jobId", id));
+	}
+
+	private AiCallResultDto claim(IfWealthRenderDao.Key key) throws IOException {
+		int part = dao.claim(key.userId(), key.id());
+		IfWealthRenderDao.Job job = part == 0 ? null : dao.findOpenJob(key.userId());
+		if (job == null) {
+			return result("claim", "ok", "Nothing is waiting.", new LinkedHashMap<>());
+		}
+		// A part taken again starts over, so an old half-sent file is dropped.
+		Files.deleteIfExists(partFile(job.id(), part));
+		Map<String, Object> data = map("jobId", job.id());
+		data.put("part", part);
+		data.put("parts", job.parts());
+		data.put("width", job.width());
+		data.put("blur", job.blur());
+		data.put("title", job.title());
+		data.put("scene", Files.readString(root.resolve(job.id()).resolve(SCENE), StandardCharsets.UTF_8));
+		return result("claim", "ok", "", data);
+	}
+
+	private AiCallResultDto beat(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String jobId = jobId(data);
+		int part = number(data, "part");
+		if (jobId == null || !dao.holds(jobId, part, key.id())) {
+			return result("beat", "refused", NOTE_NOT_YOURS, new LinkedHashMap<>());
+		}
+		Path file = partFile(jobId, part);
+		dao.beat(jobId, part, key.id(), Files.exists(file) ? Files.size(file) : 0);
+		return result("beat", "ok", "", new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto chunk(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String jobId = jobId(data);
+		int part = number(data, "part");
+		if (jobId == null || !dao.holds(jobId, part, key.id())) {
+			return result("chunk", "refused", NOTE_NOT_YOURS, new LinkedHashMap<>());
+		}
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		byte[] bytes;
+		try {
+			bytes = Base64.getDecoder().decode(String.valueOf(data.getOrDefault("bytes", "")));
+		} catch (IllegalArgumentException e) {
+			return result("chunk", "refused", NOTE_CHUNK, new LinkedHashMap<>());
+		}
+		Path file = partFile(jobId, part);
+		long have = Files.exists(file) ? Files.size(file) : 0;
+		if (bytes.length == 0 || bytes.length > CHUNK_MAX || offset < 0 || offset > have || offset + bytes.length > PART_MAX || used(jobId) - have + offset + bytes.length > JOB_MAX) {
+			return result("chunk", "refused", NOTE_CHUNK, new LinkedHashMap<>());
+		}
+		// A piece sent twice lands on the same place.
+		try (RandomAccessFile out = new RandomAccessFile(file.toFile(), "rw")) {
+			out.setLength(offset);
+			out.seek(offset);
+			out.write(bytes);
+		}
+		dao.beat(jobId, part, key.id(), offset + bytes.length);
+		return result("chunk", "ok", "", map("have", offset + bytes.length));
+	}
+
+	private AiCallResultDto partDone(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String jobId = jobId(data);
+		int part = number(data, "part");
+		String sha = String.valueOf(data.getOrDefault("sha256", ""));
+		if (jobId == null || !dao.holds(jobId, part, key.id())) {
+			return result("part-done", "refused", NOTE_NOT_YOURS, new LinkedHashMap<>());
+		}
+		Path file = partFile(jobId, part);
+		if (!SHA.matcher(sha).matches() || !Files.exists(file) || !sha.equals(sha256(file))) {
+			return result("part-done", "refused", NOTE_WHOLE, new LinkedHashMap<>());
+		}
+		dao.sent(jobId, part, key.id(), sha, Files.size(file));
+		return result("part-done", "ok", "", new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto fetch(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		IfWealthRenderDao.Job job = dao.findOpenJob(key.userId());
+		int part = number(data, "part");
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		if (job == null || !job.id().equals(jobId(data))) {
+			return result("fetch", "refused", NOTE_NO_JOB, new LinkedHashMap<>());
+		}
+		boolean sent = dao.findParts(job.id()).stream().anyMatch(one -> one.part() == part && "sent".equals(one.state()));
+		Path file = partFile(job.id(), part);
+		if (!sent || !Files.exists(file) || offset < 0 || offset >= Files.size(file)) {
+			return result("fetch", "refused", NOTE_CHUNK, new LinkedHashMap<>());
+		}
+		byte[] bytes = new byte[CHUNK_MAX];
+		int read;
+		try (RandomAccessFile in = new RandomAccessFile(file.toFile(), "r")) {
+			in.seek(offset);
+			read = in.read(bytes);
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, Math.max(0, read))));
+		answer.put("size", Files.size(file));
+		return result("fetch", "ok", "", answer);
+	}
+
+	private Map<String, Object> job(String userId) {
+		IfWealthRenderDao.Job job = dao.findOpenJob(userId);
+		if (job == null) {
+			return null;
+		}
+		Map<String, Object> data = map("id", job.id());
+		data.put("title", job.title());
+		data.put("parts", job.parts());
+		data.put("width", job.width());
+		data.put("blur", job.blur());
+		data.put("list", dao.findParts(job.id()).stream()
+				.map(one -> Map.<String, Object>of("part", one.part(), "laptop", one.laptop(), "state", one.state(), "bytes", one.bytes(), "sha256", one.sha256())).toList());
+		return data;
+	}
+
+	// Closes the open job and removes its files.
+	private void close(String userId, String status) throws IOException {
+		for (String id : dao.closeOpenJobs(userId, status)) {
+			Path folder = root.resolve(id);
+			if (Files.isDirectory(folder)) {
+				try (Stream<Path> files = Files.list(folder)) {
+					for (Path file : files.toList()) {
+						Files.delete(file);
+					}
+				}
+				Files.delete(folder);
+			}
+		}
+	}
+
+	private long used(String jobId) throws IOException {
+		Path folder = root.resolve(jobId);
+		if (!Files.isDirectory(folder)) {
+			return 0;
+		}
+		try (Stream<Path> files = Files.list(folder)) {
+			long total = 0;
+			for (Path file : files.toList()) {
+				total += Files.size(file);
+			}
+			return total;
+		}
+	}
+
+	private Path partFile(String jobId, int part) throws IOException {
+		Files.createDirectories(root.resolve(jobId));
+		return root.resolve(jobId).resolve("part-" + part + ".mp4");
+	}
+
+	private static String sha256(Path file) throws IOException {
+		try {
+			MessageDigest digest = MessageDigest.getInstance("SHA-256");
+			try (InputStream in = new DigestInputStream(Files.newInputStream(file), digest)) {
+				in.transferTo(java.io.OutputStream.nullOutputStream());
+			}
+			return HexFormat.of().formatHex(digest.digest());
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private static String jobId(Map<String, Object> data) {
+		String id = String.valueOf(data.getOrDefault("jobId", ""));
+		return ID.matcher(id).matches() ? id : null;
+	}
+
+	private static int number(Map<String, Object> data, String name) {
+		return data.get(name) instanceof Number n ? n.intValue() : 0;
+	}
+
+	private static Map<String, Object> health(String json) {
+		try {
+			return json == null || json.isBlank() ? Map.of() : JSON.readValue(json, MAP);
+		} catch (IOException e) {
+			return Map.of();
+		}
+	}
+
+	private static Map<String, Object> map(String name, Object value) {
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put(name, value);
+		return data;
+	}
+
+	private static AiCallResultDto result(String call, String code, String note, Map<String, Object> data) {
+		AiCallResultDto result = new AiCallResultDto();
+		result.setCall(call);
+		result.setOk("ok".equals(code));
+		result.setCode(code);
+		result.setNote(note);
+		result.setData(data);
+		return result;
+	}
+}

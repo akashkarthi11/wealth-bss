@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.common.generic.ApiResponse;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 import com.wealth.common.model.dto.videoideas.AiKeyDto;
 import com.wealth.common.model.dto.videoideas.AiKeysDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelConnectDto;
@@ -59,6 +60,18 @@ public interface IfVideoIdeaServiceContract {
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelYoutubeConnectFinish(@RequestBody VideoChannelConnectDto request) throws KarthiException;
 
 	// The AI keys of the signed-in user. The key itself is in the answer to a create only, the one time it is shown.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptops() throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_CREATE)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopCreate(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_REVOKE)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRevoke(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_REMOVE)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRemove(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEYS)
 	ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeys() throws KarthiException;
 
