@@ -77,6 +77,12 @@ public final class BankAlertParser {
 	private static final Pattern NOT_A_POSTING = Pattern.compile("\\b(?:(?:your|the|use|enter)\\s+(?:otp|one[- ]time)|otp\\s+(?:is|for|to)|is\\s+(?:your\\s+)?otp|failed|declined|unsuccessful|insufficient|will be debited|to be debited|mandate|due date|minimum due|reward points)\\b", FLAGS);
 	private static final Pattern DIGITS = Pattern.compile("(?:a/c|acct|account|card|ac)\\W{0,12}(?:no\\.?|number|ending(?: with| in)?)?\\W{0,6}[xX*]*\\s?(\\d{4})\\b|ending (?:with |in )?[xX*]*(\\d{4})\\b", FLAGS);
 	private static final Pattern PARTY = Pattern.compile("\\b(?:towards|trf to|to|at|from|by)\\s+(?:VPA\\s+)?(.+?)(?=\\s+(?:on|via|ref|upi|rrn|info|avl|bal|using|through|dated)\\b|[.;(]|\\s\\d{1,2}[-/ ]|$)", FLAGS);
+	// The bank's own transaction line, "Transaction Info: UPI/P2A/204701532317/NAME" (Axis), up to the help text or the end of the sentence.
+	private static final Pattern INFO = Pattern.compile("\\binfo\\s*:\\s*(.+?)(?=\\s+(?:if (?:this|the|you|not)|feel free|for any|always open|please|to block|not you|call us|regards|avl|available)\\b|(?<!\\b(?:mr|mrs|ms|dr))\\.(?:\\s|$)|$)", FLAGS);
+	// Parts of that line which are not a name: the kind of payment and its reference number.
+	private static final Pattern INFO_CODE = Pattern.compile("(?:UPI|P2A|P2M|P2P|IMPS|NEFT|RTGS|ACH|POS|ECOM|\\S*\\d{5,}\\S*)", FLAGS);
+	// Where the help text of an alert starts; a name is never taken from it ("initiated by you: To block UPI").
+	private static final Pattern HELP_TEXT = Pattern.compile("\\b(?:if (?:this|the) transaction|if not (?:done|initiated)|if you (?:have|did) not|not (?:done|initiated) by you|feel free to|to block|to report|call us)\\b", FLAGS);
 	private static final Pattern BALANCE_AFTER = Pattern.compile("(?:avl\\.?|available)\\s*bal(?:ance)?\\W{0,12}(?:rs\\.?|inr|₹)\\s?" + AMOUNT, FLAGS);
 	private static final String[][] DATE_FORMATS = { { "\\b(\\d{2}-\\d{2}-\\d{4})\\b", "dd-MM-yyyy" }, { "\\b(\\d{2}/\\d{2}/\\d{4})\\b", "dd/MM/yyyy" },
 			{ "\\b(\\d{2}-[A-Za-z]{3}-\\d{4})\\b", "dd-MMM-yyyy" }, { "\\b(\\d{2}-[A-Za-z]{3}-\\d{2})\\b", "dd-MMM-yy" }, { "\\b(\\d{1,2} [A-Za-z]{3},? \\d{4})\\b", "d MMM yyyy" },
@@ -151,11 +157,25 @@ public final class BankAlertParser {
 		if (date == null) {
 			date = fallbackDay;
 		}
-		Matcher who = PARTY.matcher(body.substring(Math.min(body.length(), at)));
-		String party = who.find() ? who.group(1).trim() : "";
+		String party = partyIn(body.substring(Math.min(body.length(), at)));
 		Matcher bal = BALANCE_AFTER.matcher(body);
 		BigDecimal balance = bal.find() ? money(bal.group(1)) : null;
 		return build(bank, kind, amount.toPlainString(), last, date, party.isBlank() ? bank + " alert" : party, balance);
+	}
+
+	// The other side of the payment: the name in the bank's transaction line when there is one, else the words before the help text. Empty when neither gives a name.
+	private static String partyIn(String text) {
+		Matcher info = INFO.matcher(text);
+		if (info.find()) {
+			for (String part : info.group(1).split("/")) {
+				if (!part.isBlank() && !INFO_CODE.matcher(part.trim()).matches()) {
+					return part.trim();
+				}
+			}
+		}
+		Matcher help = HELP_TEXT.matcher(text);
+		Matcher who = PARTY.matcher(help.find() ? text.substring(0, help.start()) : text);
+		return who.find() ? who.group(1).trim() : "";
 	}
 
 	private static int nearest(Matcher words, int at) {

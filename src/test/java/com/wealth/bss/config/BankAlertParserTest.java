@@ -124,6 +124,31 @@ class BankAlertParserTest {
 		assertNull(BankAlertParser.parse("alerts@notbank.in", "Rs. 300.00 debited from A/c XX2468 on 09-12-2026", "2026-12-09"));
 	}
 
+	private static String axisMail(String side, String info, String help) {
+		return "29-12-2026 Dear Test User, Here's the summary of your transaction: Amount " + side + ": INR 5000.00 Account Number: XX1234 Date & Time: 29-12-26, 21:50:40 IST Transaction Info: " + info + " " + help
+				+ " Always open to help you. Regards, Axis Bank Ltd.";
+	}
+
+	@Test
+	void theAxisSummaryMailGivesTheNameInItsTransactionLineAndNeverTheHelpText() {
+		String help = "If this transaction was not initiated by you: To block UPI: SMS BLOCKUPI <Customer ID> to +919900000000 from your registered mobile number. Call us at: 18000000000 (Toll Free)";
+		Alert person = BankAlertParser.parse("alerts@axis.bank.in", axisMail("Debited", "UPI/P2A/204700000000/Mrs Asha RAO", help), null);
+		assertEquals("Mrs Asha RAO", person.party());
+		assertEquals("expense", person.kind());
+		assertEquals(new BigDecimal("5000.00"), person.amount());
+		assertEquals("1234", person.lastDigits());
+		assertEquals("2026-12-29", person.date());
+		assertEquals("Mr. Ravi K", BankAlertParser.parse("alerts@axis.bank.in", axisMail("Debited", "UPI/P2A/204700000000/Mr. Ravi K", help), null).party());
+		assertEquals("CORNER SHOP", BankAlertParser.parse("alerts@axis.bank.in", axisMail("Debited", "UPI/P2M/204700000000/CORNER SHOP/AXIS BANK", help), null).party());
+		assertEquals("Axis alert", BankAlertParser.parse("alerts@axis.bank.in", axisMail("Debited", "UPI/P2A/204700000000/", help), null).party(), "no name is better than words of the help text");
+
+		Alert credit = BankAlertParser.parse("alerts@axis.bank.in", axisMail("Credited", "UPI/P2A/204700000001/ASHA RAO", "Feel free to connect with us for any clarification."), null);
+		assertEquals("income", credit.kind());
+		assertEquals("ASHA RAO", credit.party());
+		assertTrue(!BankAlertParser.parse("alerts@axis.bank.in", "INR 700.00 has been credited to A/c no. XX1234 on 29-12-26. Feel free to connect with us for any clarification.", null).party().contains("connect"));
+		assertEquals("SWIGGY LIMITED", BankAlertParser.parse("alerts@axis.bank.in", "INR 1,250.00 was debited from your A/c no. XX1234 on 05-12-2026 Info: UPI/P2M/123456789012/SWIGGY LIMITED. Avl Bal INR 9,999.00", null).party());
+	}
+
 	@Test
 	void theGeneralReaderSkipsOtpFailedAndBalanceOnlyMails() {
 		assertNull(BankAlertParser.parse("alerts@axisbank.com", "Your OTP for the transaction of Rs.500.00 is 123456. Do not share.", "2026-12-01"));

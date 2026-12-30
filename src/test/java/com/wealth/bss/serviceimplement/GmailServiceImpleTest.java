@@ -818,6 +818,25 @@ class GmailServiceImpleTest {
 	}
 
 	@Test
+	void anOldRowNamedAfterTheHelpTextGetsTheRealNameFromItsOwnMailAndNothingElseChanges() {
+		connected();
+		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+		when(transactions.findHelpTextReferences(eq("user-1"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("gmail:gone", "gmail:old1", "gmail:2:old2"));
+		when(client.message(API, "fresh-access", "gone")).thenThrow(new IllegalStateException("not found"));
+		when(client.message(API, "fresh-access", "old1")).thenReturn(new GmailClient.Message("alerts@axis.bank.in",
+				"Amount Debited: INR 50.00 Account Number: XX1234 Date & Time: 29-12-26, 21:50:40 IST Transaction Info: UPI/P2A/204700000000/ASHA RAO If this transaction was not initiated by you: To block UPI: SMS"));
+		when(transactions.replaceHelpTextName("user-1", "gmail:old1", "ASHA RAO")).thenReturn(true);
+
+		service.fetch();
+
+		verify(transactions).replaceHelpTextName("user-1", "gmail:old1", "ASHA RAO");
+		verify(transactions, org.mockito.Mockito.times(1)).replaceHelpTextName(anyString(), anyString(), anyString());
+		verify(client, never()).message(API, "fresh-access", "old2");
+		verify(transactions, never()).insert(any());
+		assertEquals("ok", primary().getLastStatus(), "a mail that is gone does not fail the read");
+	}
+
+	@Test
 	void readingAlertsSavesEachTransactionOnceForReviewAndShowsAStatedBalanceWithoutSavingIt() {
 		connected();
 		when(client.messageIds(eq(API), eq("fresh-access"), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of("m1", "m2", "m3", "m4"));

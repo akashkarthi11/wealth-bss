@@ -39,6 +39,12 @@ public interface IfWealthTransactionDao {
 	// Those of the given references the user already has a transaction for (one query for a whole import).
 	List<String> findReferences(String userId, List<String> references);
 
+	// References of the user's mail alerts whose stored name is the bank's help text, at most that many.
+	List<String> findHelpTextReferences(String userId, int limit);
+
+	// Puts the real name on such a row; a name that is already right is never changed. True when one was changed.
+	boolean replaceHelpTextName(String userId, String reference, String name);
+
 	// Whether the account is the user's own.
 	boolean accountBelongsTo(String userId, String accountId);
 

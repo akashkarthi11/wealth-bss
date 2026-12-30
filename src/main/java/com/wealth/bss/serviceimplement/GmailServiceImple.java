@@ -113,6 +113,7 @@ public class GmailServiceImple implements IfGmailService {
 	private static final String KEY_AUTO = "autoFetch";
 	private static final String KEY_INTERVAL = "intervalMinutes";
 	private static final String KEY_STATEMENT_INTERVAL = "statementIntervalMinutes";
+	private static final int HELP_TEXT_REPAIR_MAX = 40;
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
 	// The Google client as saved: both values, the API address from the main row, and how far back and how many mails a read looks at.
@@ -983,6 +984,7 @@ public class GmailServiceImple implements IfGmailService {
 					}
 					noteUnread(unread, client.subject(app.baseUrl(), access, id));
 				}
+				repairHelpTextNames(userId, box.slot(), app.baseUrl(), access);
 				userDao.saveCheck(userId, box.provider(), OK);
 			} catch (IllegalStateException e) {
 				LOGGER.warn("Gmail read failed: " + e.getMessage());
@@ -1052,6 +1054,31 @@ public class GmailServiceImple implements IfGmailService {
 			return;
 		}
 		unread.add(line.length() > WealthServiceConstants.GMAIL_UNREAD_LENGTH ? line.substring(0, WealthServiceConstants.GMAIL_UNREAD_LENGTH) : line);
+	}
+
+	// Reads the mails of old rows named after the bank's help text again and stores the real name; nothing else on the row changes. A mail that cannot be read is left for a later run.
+	private void repairHelpTextNames(String userId, int slot, String baseUrl, String access) {
+		int repaired = 0;
+		for (String reference : transactionDao.findHelpTextReferences(userId, HELP_TEXT_REPAIR_MAX)) {
+			String kept = reference.substring(WealthServiceConstants.GMAIL_REF_PREFIX.length());
+			String id = kept.substring(kept.indexOf(':') + 1);
+			if (!refOf(slot, id).equals(kept)) {
+				continue;
+			}
+			try {
+				GmailClient.Message mail = client.message(baseUrl, access, id);
+				BankAlertParser.Alert alert = BankAlertParser.parse(mail.from(), mail.text(), java.time.LocalDate.now().toString());
+				if (alert != null && transactionDao.replaceHelpTextName(userId, reference, alert.party())) {
+					repaired++;
+				}
+			} catch (IllegalStateException e) {
+				LOGGER.warn("An old alert mail could not be read again: " + e.getMessage());
+			}
+		}
+		if (repaired > 0) {
+			nexusReadService.evict(WealthServiceConstants.NEXUS_READ_TRANSACTIONS, userId);
+			LOGGER.info("Names repaired from the alert mails: " + repaired);
+		}
 	}
 
 	// One alert as a bank line for the import: the mail id is its reference. An alert dated more than a day ahead looks fake, and one without the last digits cannot be trusted; the import decides

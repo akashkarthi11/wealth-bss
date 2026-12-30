@@ -171,6 +171,16 @@ public class WealthTransactionDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public List<String> findHelpTextReferences(String userId, int limit) {
+		return jdbcTemplate.queryForList(QueryConstants.FIND_HELP_TEXT_REFERENCES, String.class, userId, limit);
+	}
+
+	@Override
+	public boolean replaceHelpTextName(String userId, String reference, String name) {
+		return jdbcTemplate.update(QueryConstants.REPLACE_HELP_TEXT_NAME, name, userId, reference) > 0;
+	}
+
+	@Override
 	public boolean accountBelongsTo(String userId, String accountId) {
 		Integer count = jdbcTemplate.queryForObject(QueryConstants.COUNT_USER_ACCOUNT, Integer.class, userId, accountId);
 		return count != null && count > 0;

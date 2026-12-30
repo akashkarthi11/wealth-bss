@@ -668,6 +668,11 @@ public final class QueryConstants {
 
 	public static final String ASSIGN_TRANSACTION_ACCOUNT = "UPDATE WEALTH_TRANSACTIONS SET ACCOUNT_ID = CAST(? AS UUID) WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND ACCOUNT_ID IS NULL";
 
+	// Mail alerts stored before 2026-12-30 with words of the bank's help text as the name; read again from their own mail. In random order, so mails that are gone do not hold up the others.
+	private static final String HELP_TEXT_NAME = "DESCRIPTION IN ('you: To block', 'connect with us for any clarification')";
+	public static final String FIND_HELP_TEXT_REFERENCES = "SELECT EXTERNAL_REF FROM WEALTH_TRANSACTIONS WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF LIKE 'gmail:%' AND " + HELP_TEXT_NAME + " ORDER BY RANDOM() LIMIT ?";
+	public static final String REPLACE_HELP_TEXT_NAME = "UPDATE WEALTH_TRANSACTIONS SET DESCRIPTION = ? WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND " + HELP_TEXT_NAME;
+
 	// Gives an old row the exact time its source states, only when it has none yet (rows imported before the time column existed).
 	public static final String SET_TRANSACTION_TIME = "UPDATE WEALTH_TRANSACTIONS SET OCCURRED_AT = ? WHERE USER_ID = CAST(? AS UUID) AND EXTERNAL_REF = ? AND OCCURRED_AT IS NULL";
 
