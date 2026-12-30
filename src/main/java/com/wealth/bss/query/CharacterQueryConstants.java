@@ -22,6 +22,15 @@ public final class CharacterQueryConstants {
 	public static final String FIND_FILES = "SELECT f.character_id::text AS CHARACTER_ID, f.version AS VERSION, f.kind AS KIND, f.mime AS MIME, octet_length(f.bytes) AS SIZE "
 			+ "FROM wealth_character_files f JOIN wealth_characters c ON c.id = f.character_id WHERE c.user_id = ?::uuid ORDER BY f.kind";
 
+	// Channel links (migration 0168).
+	public static final String FIND_CHANNELS = "SELECT cc.character_id::text AS CHARACTER_ID, cc.channel_id::text AS CHANNEL_ID FROM wealth_character_channels cc "
+			+ "JOIN wealth_characters c ON c.id = cc.character_id WHERE c.user_id = ?::uuid";
+
+	public static final String ADD_CHANNEL = "INSERT INTO wealth_character_channels (character_id, channel_id) SELECT c.id, ch.id FROM wealth_characters c, wealth_video_channels ch "
+			+ "WHERE c.id = ?::uuid AND c.user_id = ?::uuid AND ch.id = ?::uuid AND ch.user_id = ?::uuid ON CONFLICT DO NOTHING";
+
+	public static final String REMOVE_CHANNEL = "DELETE FROM wealth_character_channels WHERE character_id = ?::uuid AND channel_id = ?::uuid AND " + MINE;
+
 	public static final String INSERT_CHARACTER = "INSERT INTO wealth_characters (user_id, name, details, laptop_id) VALUES (?::uuid, ?, ?, ?::uuid) RETURNING id::text";
 
 	public static final String INSERT_VERSION = "INSERT INTO wealth_character_versions (character_id, version, state, changes) VALUES (?::uuid, ?, ?, ?) ON CONFLICT DO NOTHING";

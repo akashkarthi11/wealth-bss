@@ -84,6 +84,16 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void aTickedChannelIsSavedAndListed() {
+		version("approved");
+		when(dao.findChannels(any())).thenReturn(List.of(new IfWealthCharacterDao.Link(ID, "channel-a")));
+		var answer = service.owner(ask("channel", Map.of("id", ID, "channelId", ID, "on", true)));
+		verify(dao).setChannel(any(), eq(ID), eq(ID), eq(true));
+		var first = (Map<?, ?>) ((List<?>) answer.getData().get("characters")).get(0);
+		assertEquals(List.of("channel-a"), first.get("channels"));
+	}
+
+	@Test
 	void aLaptopNotTickedToDesignGetsNothing() {
 		assertEquals("refused", service.laptop("user", "other", "design-next", Map.of()).getCode());
 		verify(dao, never()).claim(anyString(), anyString());

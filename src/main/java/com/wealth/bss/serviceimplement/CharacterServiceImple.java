@@ -83,6 +83,9 @@ public class CharacterServiceImple implements IfCharacterService {
 		case "jobs":
 			boolean saved = dao.setJobs(userId, id(data, "laptopId"), Boolean.TRUE.equals(data.get("render")), Boolean.TRUE.equals(data.get("design")));
 			return result(call, saved ? "ok" : "refused", saved ? NOTE_JOBS : NOTE_NOT_NOW, new LinkedHashMap<>());
+		case "channel":
+			dao.setChannel(userId, id(data, "id"), id(data, "channelId"), Boolean.TRUE.equals(data.get("on")));
+			return list(userId, NOTE_JOBS);
 		case "file":
 			return picture(userId, data);
 		default:
@@ -93,11 +96,13 @@ public class CharacterServiceImple implements IfCharacterService {
 	private AiCallResultDto list(String userId, String note) {
 		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
 		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
+		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
 		List<Map<String, Object>> characters = dao.findCharacters(userId).stream().map(one -> {
 			Map<String, Object> map = new LinkedHashMap<>();
 			map.put("id", one.id());
 			map.put("name", one.name());
 			map.put("details", read(one.details()));
+			map.put("channels", links.stream().filter(l -> one.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList());
 			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
 				Map<String, Object> version = new LinkedHashMap<>();
 				version.put("version", v.version());

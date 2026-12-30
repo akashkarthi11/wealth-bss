@@ -28,6 +28,20 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public List<Link> findChannels(String userId) {
+		return jdbcTemplate.query(CharacterQueryConstants.FIND_CHANNELS, (rs, n) -> new Link(rs.getString("CHARACTER_ID"), rs.getString("CHANNEL_ID")), userId);
+	}
+
+	@Override
+	public void setChannel(String userId, String characterId, String channelId, boolean on) {
+		if (on) {
+			jdbcTemplate.update(CharacterQueryConstants.ADD_CHANNEL, characterId, userId, channelId, userId);
+		} else {
+			jdbcTemplate.update(CharacterQueryConstants.REMOVE_CHANNEL, characterId, channelId, userId);
+		}
+	}
+
+	@Override
 	public List<Character> findCharacters(String userId) {
 		return jdbcTemplate.query(CharacterQueryConstants.FIND_CHARACTERS, (rs, n) -> new Character(rs.getString("ID"), rs.getString("NAME"), rs.getString("DETAILS")), userId);
 	}

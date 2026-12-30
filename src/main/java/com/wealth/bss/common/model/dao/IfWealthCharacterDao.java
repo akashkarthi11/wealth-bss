@@ -20,7 +20,16 @@ public interface IfWealthCharacterDao {
 	record Piece(String mime, int size, byte[] bytes) {
 	}
 
+	record Link(String characterId, String channelId) {
+	}
+
 	List<Jobs> findJobs(String userId);
+
+	// Which channels use which character.
+	List<Link> findChannels(String userId);
+
+	// Only the user's own character and channel are ever linked or unlinked.
+	void setChannel(String userId, String characterId, String channelId, boolean on);
 
 	boolean setJobs(String userId, String laptopId, boolean render, boolean design);
 
