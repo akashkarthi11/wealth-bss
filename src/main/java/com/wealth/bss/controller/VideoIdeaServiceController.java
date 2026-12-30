@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfVideoIdeaServiceContract;
 import com.wealth.bss.serviceinterface.IfAiAccessService;
+import com.wealth.bss.serviceinterface.IfCharacterService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfVideoGuideService;
@@ -35,11 +36,13 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfVideoChannelService videoChannelService;
 	private final IfAiAccessService aiAccessService;
 	private final IfRenderService renderService;
+	private final IfCharacterService characterService;
 	private final IfVideoGuideService videoGuideService;
 	private final ApiResponseTemplate responseTemplate;
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
-			ApiResponseTemplate responseTemplate, IfRenderService renderService) {
+			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService) {
+		this.characterService = characterService;
 		this.renderService = renderService;
 		this.videoIdeaService = videoIdeaService;
 		this.videoChannelService = videoChannelService;
@@ -163,6 +166,11 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	@Override
 	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRevoke(AiKeyDto request) throws KarthiException {
 		return responseTemplate.apires(renderService.revoke(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> characters(com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException {
+		return responseTemplate.apires(characterService.owner(request), BaseError.Success);
 	}
 
 	@Override

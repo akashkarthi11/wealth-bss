@@ -24,9 +24,11 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthCharacterDao;
 import com.wealth.bss.common.model.dao.IfWealthRenderDao;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfCharacterService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
@@ -85,8 +87,13 @@ public class RenderServiceImple implements IfRenderService {
 	private final IfRequestContextService requestContextService;
 	private final LoginRateLimiter rateLimiter;
 	private final Path root;
+	private final IfCharacterService characters;
+	private final IfWealthCharacterDao characterDao;
 
-	public RenderServiceImple(IfWealthRenderDao dao, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, @Value("${WEALTH_RENDER_DIR:}") String dir) {
+	public RenderServiceImple(IfWealthRenderDao dao, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, IfCharacterService characters, IfWealthCharacterDao characterDao,
+			@Value("${WEALTH_RENDER_DIR:}") String dir) {
+		this.characters = characters;
+		this.characterDao = characterDao;
 		this.dao = dao;
 		this.requestContextService = requestContextService;
 		this.rateLimiter = rateLimiter;
@@ -136,6 +143,7 @@ public class RenderServiceImple implements IfRenderService {
 		String userId = RequestHeaderUtil.getUserId();
 		boolean cut = dao.revokeLaptop(userId, request.getId());
 		int released = dao.releaseParts(userId, request.getId());
+		characterDao.release(userId, request.getId());
 		return read(userId, (cut ? NOTE_CUT : NOTE_ALREADY_CUT) + (released > 0 ? NOTE_HANDED_BACK : ""));
 	}
 
@@ -149,6 +157,7 @@ public class RenderServiceImple implements IfRenderService {
 		// The key is cut first, so the laptop cannot take the part again before the row is gone.
 		dao.revokeLaptop(userId, request.getId());
 		int released = dao.releaseParts(userId, request.getId());
+		characterDao.release(userId, request.getId());
 		return read(userId, (dao.deleteLaptop(userId, request.getId()) ? NOTE_REMOVED : NOTE_GONE) + (released > 0 ? NOTE_HANDED_BACK : ""));
 	}
 
@@ -191,6 +200,9 @@ public class RenderServiceImple implements IfRenderService {
 		Map<String, Object> data = request.getData();
 		try {
 			dao.touch(key.id());
+			if (call.startsWith("design-") || call.startsWith("character-")) {
+				return characters.laptop(key.userId(), key.id(), call, data);
+			}
 			switch (call) {
 			case "health":
 				return health(key, data);
@@ -249,6 +261,9 @@ public class RenderServiceImple implements IfRenderService {
 	}
 
 	private AiCallResultDto claim(IfWealthRenderDao.Key key) throws IOException {
+		if (characterDao.findJobs(key.userId()).stream().anyMatch(j -> j.laptopId().equals(key.id()) && !j.render())) {
+			return result("claim", "ok", "This laptop is not ticked to render videos.", new LinkedHashMap<>());
+		}
 		int part = dao.claim(key.userId(), key.id());
 		IfWealthRenderDao.Job job = part == 0 ? null : dao.findOpenJob(key.userId());
 		if (job == null) {

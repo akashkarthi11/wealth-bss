@@ -69,6 +69,9 @@ public interface IfVideoIdeaServiceContract {
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_REVOKE)
 	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRevoke(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHARACTERS)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> characters(@RequestBody(required = false) com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_REMOVE)
 	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRemove(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
 

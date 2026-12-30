@@ -1,0 +1,92 @@
+package com.wealth.bss.serviceimplement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.wealth.bss.common.model.dao.IfWealthCharacterDao;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+
+class CharacterServiceImpleTest {
+
+	private static final String ID = "11111111-2222-3333-4444-555555555555";
+
+	private final IfWealthCharacterDao dao = mock(IfWealthCharacterDao.class);
+	private final CharacterServiceImple service = new CharacterServiceImple(dao, mock(IfRequestContextService.class));
+
+	@BeforeEach
+	void setUp() {
+		when(dao.findJobs(any())).thenReturn(List.of(new IfWealthCharacterDao.Jobs("laptop", true, true)));
+		when(dao.findCharacters(any())).thenReturn(List.of(new IfWealthCharacterDao.Character(ID, "Meera", "{\"kind\":\"Girl\",\"looks\":\"tall\"}")));
+		when(dao.holds(ID, 1, "laptop")).thenReturn(true);
+	}
+
+	private AiCallRequestDto ask(String call, Map<String, Object> data) {
+		AiCallRequestDto request = new AiCallRequestDto();
+		request.setCall(call);
+		request.setData(data);
+		return request;
+	}
+
+	private String version(String state) {
+		when(dao.findVersions(any())).thenReturn(List.of(new IfWealthCharacterDao.Version(ID, 1, state, "", "", "", "", "")));
+		return state;
+	}
+
+	private Map<String, Object> piece(String kind, int offset, byte[] bytes) {
+		return Map.of("id", ID, "version", 1, "kind", kind, "offset", offset, "bytes", Base64.getEncoder().encodeToString(bytes));
+	}
+
+	@Test
+	void aNewCharacterNeedsTheRightAndTheNeededFields() {
+		assertEquals(CharacterServiceImple.NOTE_RIGHT, service.owner(ask("create", Map.of("name", "Meera"))).getNote());
+		assertEquals(CharacterServiceImple.NOTE_DETAILS, service.owner(ask("create", Map.of("name", "Meera", "confirmed", true, "details", Map.of("kind", "Girl")))).getNote());
+		verify(dao, never()).insertCharacter(any(), anyString(), anyString(), any());
+		when(dao.insertCharacter(any(), eq("Meera"), anyString(), any())).thenReturn(ID);
+		assertEquals("ok", service.owner(ask("create", Map.of("name", "Meera", "confirmed", true, "details", Map.of("kind", "Girl", "age", "10", "odd", "x")))).getCode());
+		verify(dao).insertVersion(ID, 1, "new", "");
+	}
+
+	@Test
+	void changesMakeANewVersionAndAnApprovedOneStays() {
+		version("check");
+		service.owner(ask("changes", Map.of("id", ID, "text", "longer hair")));
+		verify(dao).move(any(), eq(ID), eq(1), eq("check"), eq("replaced"));
+		verify(dao).insertVersion(ID, 2, "pending", "longer hair");
+		version("pending");
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("changes", Map.of("id", ID, "text", "x"))).getNote());
+	}
+
+	@Test
+	void onlyPicturesAndAModelAreTakenFromALaptop() {
+		byte[] jpeg = { (byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 0, 0, 0, 0, 0, 0 };
+		byte[] glb = "glTF123456789".getBytes();
+		assertEquals("ok", service.laptop("user", "laptop", "design-chunk", piece("front", 0, jpeg)).getCode());
+		assertEquals("ok", service.laptop("user", "laptop", "design-chunk", piece("model", 0, glb)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("front", 0, "<script>alert(1)</script>".getBytes())).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("model", 0, jpeg)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("scene.js", 0, glb)).getCode());
+		verify(dao, never()).saveFile(anyString(), anyInt(), eq("scene.js"), anyString(), any());
+	}
+
+	@Test
+	void aLaptopNotTickedToDesignGetsNothing() {
+		assertEquals("refused", service.laptop("user", "other", "design-next", Map.of()).getCode());
+		verify(dao, never()).claim(anyString(), anyString());
+		assertEquals("refused", service.laptop("user", "laptop", "design-done", Map.of("id", ID, "version", 1)).getCode());
+	}
+}

@@ -1,0 +1,386 @@
+package com.wealth.bss.serviceimplement;
+
+import java.io.IOException;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wealth.bss.common.model.dao.IfWealthCharacterDao;
+import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfCharacterService;
+import com.wealth.bss.serviceinterface.IfRequestContextService;
+import com.wealth.common.generic.BaseError;
+import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
+import com.wealth.common.utils.generic.RequestHeaderUtil;
+
+@Service
+public class CharacterServiceImple implements IfCharacterService {
+
+	static final int CHARACTERS_MAX = 50;
+	static final int VERSIONS_MAX = 50;
+	static final int CHUNK_MAX = 2 * 1024 * 1024;
+	static final long PICTURE_MAX = 2L * 1024 * 1024;
+	static final long MODEL_MAX = 16L * 1024 * 1024;
+	static final List<String> REFERENCES = List.of("ref1", "ref2", "ref3");
+	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model");
+	static final Set<String> FIELDS = Set.of("kind", "age", "looks", "clothes", "colours", "carries", "role", "power", "famousFor", "personality", "line", "family", "speaks", "voice", "style", "never");
+	private static final Pattern ID = Pattern.compile("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$");
+
+	static final String NOTE_DETAILS = "Give a name, the kind, the age it looks and how it looks or a reference image.";
+	static final String NOTE_RIGHT = "Tick that this is your own character or that you have the right to use the images.";
+	static final String NOTE_TOO_MANY = "You can keep at most 50 characters. Delete one first.";
+	static final String NOTE_FILE = "The file was not accepted: wrong type, size or place.";
+	static final String NOTE_NOT_NOW = "That cannot be done in the character's present state.";
+	static final String NOTE_CHANGES = "Say what should change.";
+	static final String NOTE_SENT = "Sent. A designer laptop will pick it up.";
+	static final String NOTE_AGAIN = "Sent back for a new version.";
+	static final String NOTE_APPROVED = "Approved. Videos can use it now.";
+	static final String NOTE_DELETED = "The character is deleted.";
+	static final String NOTE_TAKEN_BACK = "Back to waiting.";
+	static final String NOTE_JOBS = "Saved.";
+	static final String NOTE_NOT_DESIGNER = "This laptop is not ticked to design characters.";
+	static final String NOTE_NOTHING = "No character is waiting.";
+	static final String NOTE_NOT_YOURS = "This laptop does not hold that design.";
+	static final String NOTE_INCOMPLETE = "Send at least the front picture and model.glb.";
+
+	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
+	};
+
+	private final IfWealthCharacterDao dao;
+	private final IfRequestContextService requestContextService;
+
+	public CharacterServiceImple(IfWealthCharacterDao dao, IfRequestContextService requestContextService) {
+		this.dao = dao;
+		this.requestContextService = requestContextService;
+	}
+
+	@Override
+	public AiCallResultDto owner(AiCallRequestDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		if (request == null || request.getCall() == null) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		String userId = RequestHeaderUtil.getUserId();
+		String call = request.getCall();
+		Map<String, Object> data = request.getData();
+		switch (call) {
+		case "list":
+			return list(userId, "");
+		case "create":
+			return create(userId, data);
+		case "ref":
+			return reference(userId, data);
+		case "jobs":
+			boolean saved = dao.setJobs(userId, id(data, "laptopId"), Boolean.TRUE.equals(data.get("render")), Boolean.TRUE.equals(data.get("design")));
+			return result(call, saved ? "ok" : "refused", saved ? NOTE_JOBS : NOTE_NOT_NOW, new LinkedHashMap<>());
+		case "file":
+			return picture(userId, data);
+		default:
+			return decide(userId, call, data);
+		}
+	}
+
+	private AiCallResultDto list(String userId, String note) {
+		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
+		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
+		List<Map<String, Object>> characters = dao.findCharacters(userId).stream().map(one -> {
+			Map<String, Object> map = new LinkedHashMap<>();
+			map.put("id", one.id());
+			map.put("name", one.name());
+			map.put("details", read(one.details()));
+			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
+				Map<String, Object> version = new LinkedHashMap<>();
+				version.put("version", v.version());
+				version.put("state", v.state());
+				version.put("changes", v.changes());
+				version.put("note", v.note());
+				version.put("progress", v.progress());
+				version.put("laptop", v.laptop());
+				version.put("at", v.at());
+				version.put("files", files.stream().filter(f -> one.id().equals(f.characterId()) && f.version() == v.version()).map(IfWealthCharacterDao.FileInfo::kind).toList());
+				return version;
+			}).toList());
+			return map;
+		}).toList();
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put("characters", characters);
+		data.put("laptops", dao.findJobs(userId).stream().map(j -> Map.<String, Object>of("id", j.laptopId(), "render", j.render(), "design", j.design())).toList());
+		return result("list", "ok", note, data);
+	}
+
+	// Kept as 'new' until "send", so a laptop cannot take it before its reference images arrived.
+	private AiCallResultDto create(String userId, Map<String, Object> data) {
+		String name = text(data, "name").replaceAll("\\s+", " ").trim();
+		Map<String, Object> details = new LinkedHashMap<>();
+		if (data.get("details") instanceof Map<?, ?> sent) {
+			sent.forEach((key, value) -> {
+				String kept = String.valueOf(value).trim();
+				if (FIELDS.contains(String.valueOf(key)) && !kept.isEmpty()) {
+					details.put(String.valueOf(key), kept.length() > 400 ? kept.substring(0, 400) : kept);
+				}
+			});
+		}
+		if (!Boolean.TRUE.equals(data.get("confirmed"))) {
+			return result("create", "refused", NOTE_RIGHT, new LinkedHashMap<>());
+		}
+		if (name.isEmpty() || name.length() > 40 || !details.containsKey("kind") || !details.containsKey("age")) {
+			return result("create", "refused", NOTE_DETAILS, new LinkedHashMap<>());
+		}
+		if (dao.findCharacters(userId).size() >= CHARACTERS_MAX) {
+			return result("create", "refused", NOTE_TOO_MANY, new LinkedHashMap<>());
+		}
+		String laptop = text(data, "laptopId");
+		String id = dao.insertCharacter(userId, name, write(details), ID.matcher(laptop).matches() && dao.findJobs(userId).stream().anyMatch(j -> j.laptopId().equals(laptop)) ? laptop : null);
+		dao.insertVersion(id, 1, "new", "");
+		return result("create", "ok", "", map("id", id));
+	}
+
+	private AiCallResultDto reference(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		String kind = "ref" + number(data, "n");
+		byte[] bytes = bytes(data);
+		String mime = bytes == null ? null : mime(bytes);
+		boolean fresh = dao.findVersions(userId).stream().anyMatch(v -> v.characterId().equals(id) && "new".equals(v.state()));
+		if (!fresh || !REFERENCES.contains(kind) || mime == null || !mime.startsWith("image/") || bytes.length > PICTURE_MAX) {
+			return result("ref", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		dao.saveFile(id, 0, kind, mime, bytes);
+		return result("ref", "ok", "", new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto picture(String userId, Map<String, Object> data) {
+		String kind = text(data, "kind");
+		IfWealthCharacterDao.Piece piece = "model".equals(kind) ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), kind, 0, (int) PICTURE_MAX);
+		if (piece == null) {
+			return result("file", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		Map<String, Object> answer = map("mime", piece.mime());
+		answer.put("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
+		return result("file", "ok", "", answer);
+	}
+
+	private AiCallResultDto decide(String userId, String call, Map<String, Object> data) {
+		String id = id(data, "id");
+		if ("delete".equals(call)) {
+			return list(userId, dao.delete(userId, id) ? NOTE_DELETED : NOTE_NOT_NOW);
+		}
+		if ("takeback".equals(call)) {
+			return list(userId, dao.takeBack(userId, id) ? NOTE_TAKEN_BACK : NOTE_NOT_NOW);
+		}
+		IfWealthCharacterDao.Version latest = dao.findVersions(userId).stream().filter(v -> v.characterId().equals(id)).reduce((first, second) -> second).orElse(null);
+		if (latest == null) {
+			return list(userId, NOTE_NOT_NOW);
+		}
+		if ("send".equals(call)) {
+			boolean described = read(dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).map(IfWealthCharacterDao.Character::details).findFirst().orElse("{}")).containsKey("looks")
+					|| dao.findFiles(userId).stream().anyMatch(f -> f.characterId().equals(id) && f.version() == 0);
+			if (!described) {
+				return list(userId, NOTE_DETAILS);
+			}
+			return list(userId, dao.move(userId, id, latest.version(), "new", "pending") ? NOTE_SENT : NOTE_NOT_NOW);
+		}
+		if ("approve".equals(call)) {
+			return list(userId, dao.move(userId, id, latest.version(), "check", "approved") ? NOTE_APPROVED : NOTE_NOT_NOW);
+		}
+		if ("changes".equals(call)) {
+			String changes = text(data, "text").trim();
+			if (changes.isEmpty()) {
+				return list(userId, NOTE_CHANGES);
+			}
+			boolean open = "check".equals(latest.state()) || "approved".equals(latest.state());
+			if (!open || latest.version() >= VERSIONS_MAX) {
+				return list(userId, NOTE_NOT_NOW);
+			}
+			// An approved version stays approved, so videos keep using it until the new one is approved.
+			dao.move(userId, id, latest.version(), "check", "replaced");
+			dao.insertVersion(id, latest.version() + 1, "pending", changes.length() > 2000 ? changes.substring(0, 2000) : changes);
+			return list(userId, NOTE_AGAIN);
+		}
+		throw new KarthiException(BaseError.INVALID_REQUEST);
+	}
+
+	@Override
+	public AiCallResultDto laptop(String userId, String laptopId, String call, Map<String, Object> data) {
+		if ("character-list".equals(call)) {
+			return approved(userId);
+		}
+		if ("character-fetch".equals(call)) {
+			return fetch(userId, data);
+		}
+		if (dao.findJobs(userId).stream().noneMatch(j -> j.laptopId().equals(laptopId) && j.design())) {
+			return result(call, "refused", NOTE_NOT_DESIGNER, new LinkedHashMap<>());
+		}
+		if ("design-next".equals(call)) {
+			return next(userId, laptopId);
+		}
+		String id = id(data, "id");
+		int version = number(data, "version");
+		if (!dao.holds(id, version, laptopId) || dao.findCharacters(userId).stream().noneMatch(c -> c.id().equals(id))) {
+			return result(call, "refused", NOTE_NOT_YOURS, new LinkedHashMap<>());
+		}
+		switch (call) {
+		case "design-progress":
+			String progress = text(data, "text");
+			dao.progress(id, version, laptopId, progress.length() > 200 ? progress.substring(0, 200) : progress);
+			return result(call, "ok", "", new LinkedHashMap<>());
+		case "design-chunk":
+			return chunk(id, version, data);
+		case "design-done":
+			if (dao.fileSize(id, version, "front") == 0 || dao.fileSize(id, version, "model") == 0) {
+				return result(call, "refused", NOTE_INCOMPLETE, new LinkedHashMap<>());
+			}
+			String note = text(data, "note");
+			dao.finish(id, version, laptopId, note.length() > 1000 ? note.substring(0, 1000) : note);
+			return result(call, "ok", "", new LinkedHashMap<>());
+		default:
+			return result(call, "unknown_call", RenderServiceImple.NOTE_UNKNOWN, new LinkedHashMap<>());
+		}
+	}
+
+	private AiCallResultDto next(String userId, String laptopId) {
+		String taken = dao.claim(userId, laptopId);
+		if (taken == null) {
+			return result("design-next", "ok", NOTE_NOTHING, new LinkedHashMap<>());
+		}
+		String id = taken.substring(0, taken.indexOf(':'));
+		int version = Integer.parseInt(taken.substring(taken.indexOf(':') + 1));
+		IfWealthCharacterDao.Character character = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElseThrow();
+		Map<String, Object> answer = map("id", id);
+		answer.put("version", version);
+		answer.put("name", character.name());
+		answer.put("details", read(character.details()));
+		answer.put("changes", dao.findVersions(userId).stream().filter(v -> v.characterId().equals(id) && v.version() == version).map(IfWealthCharacterDao.Version::changes).findFirst().orElse(""));
+		// The owner's images, and what the version before looked like.
+		answer.put("files", dao.findFiles(userId).stream().filter(f -> f.characterId().equals(id) && (f.version() == 0 || f.version() == version - 1))
+				.map(f -> Map.<String, Object>of("version", f.version(), "kind", f.kind(), "mime", f.mime(), "size", f.size())).toList());
+		return result("design-next", "ok", "", answer);
+	}
+
+	private AiCallResultDto chunk(String id, int version, Map<String, Object> data) {
+		String kind = text(data, "kind");
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		byte[] bytes = bytes(data);
+		long max = "model".equals(kind) ? MODEL_MAX : PICTURE_MAX;
+		if (!RESULTS.contains(kind) || bytes == null || bytes.length == 0 || offset < 0 || offset + bytes.length > max) {
+			return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		if (offset == 0) {
+			// The first piece says what the file is: a picture, or a glTF model. Nothing that can run is taken.
+			String mime = mime(bytes);
+			if (mime == null || ("model".equals(kind) != "model/gltf-binary".equals(mime))) {
+				return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+			}
+			dao.saveFile(id, version, kind, mime, bytes);
+		} else if (!dao.appendFile(id, version, kind, offset, bytes) && dao.fileSize(id, version, kind) != offset + bytes.length) {
+			return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		return result("design-chunk", "ok", "", map("have", offset + bytes.length));
+	}
+
+	private AiCallResultDto approved(String userId) {
+		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
+		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
+		List<Map<String, Object>> list = dao.findCharacters(userId).stream().map(c -> {
+			int version = versions.stream().filter(v -> v.characterId().equals(c.id()) && "approved".equals(v.state())).mapToInt(IfWealthCharacterDao.Version::version).max().orElse(0);
+			int size = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version && "model".equals(f.kind())).mapToInt(IfWealthCharacterDao.FileInfo::size).findFirst().orElse(0);
+			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size);
+		}).filter(m -> (int) m.get("version") > 0).toList();
+		return result("character-list", "ok", "", map("characters", list));
+	}
+
+	private AiCallResultDto fetch(String userId, Map<String, Object> data) {
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), text(data, "kind"), offset, CHUNK_MAX);
+		if (piece == null || offset >= piece.size()) {
+			return result("character-fetch", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
+		answer.put("size", piece.size());
+		return result("character-fetch", "ok", "", answer);
+	}
+
+	// What the first bytes say the file is, or null.
+	static String mime(byte[] b) {
+		if (b.length > 8 && (b[0] & 0xff) == 0xff && (b[1] & 0xff) == 0xd8 && (b[2] & 0xff) == 0xff) {
+			return "image/jpeg";
+		}
+		if (b.length > 8 && (b[0] & 0xff) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+			return "image/png";
+		}
+		if (b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+			return "image/webp";
+		}
+		if (b.length > 12 && b[0] == 'g' && b[1] == 'l' && b[2] == 'T' && b[3] == 'F') {
+			return "model/gltf-binary";
+		}
+		return null;
+	}
+
+	private static byte[] bytes(Map<String, Object> data) {
+		String sent = text(data, "bytes");
+		if (sent.length() > CHUNK_MAX / 3 * 4 + 8) {
+			return null;
+		}
+		try {
+			return Base64.getDecoder().decode(sent);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	private static String text(Map<String, Object> data, String name) {
+		return data.get(name) instanceof String s ? s : "";
+	}
+
+	// An id that is not one becomes one that matches nothing, so no query is ever given free text for it.
+	private static String id(Map<String, Object> data, String name) {
+		String id = text(data, name);
+		return ID.matcher(id).matches() ? id : "00000000-0000-0000-0000-000000000000";
+	}
+
+	private static int number(Map<String, Object> data, String name) {
+		return data.get(name) instanceof Number n ? n.intValue() : 0;
+	}
+
+	private static Map<String, Object> read(String json) {
+		try {
+			return JSON.readValue(json, MAP);
+		} catch (IOException e) {
+			return Map.of();
+		}
+	}
+
+	private static String write(Map<String, Object> details) {
+		try {
+			return JSON.writeValueAsString(details);
+		} catch (IOException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	private static Map<String, Object> map(String name, Object value) {
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put(name, value);
+		return data;
+	}
+
+	private static AiCallResultDto result(String call, String code, String note, Map<String, Object> data) {
+		AiCallResultDto result = new AiCallResultDto();
+		result.setCall(call);
+		result.setOk("ok".equals(code));
+		result.setCode(code);
+		result.setNote(note);
+		result.setData(data);
+		return result;
+	}
+}

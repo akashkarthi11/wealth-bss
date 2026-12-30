@@ -1,0 +1,62 @@
+package com.wealth.bss.common.model.dao;
+
+import java.util.List;
+
+// The characters a designer laptop builds: what was asked, each version and its files.
+public interface IfWealthCharacterDao {
+
+	record Jobs(String laptopId, boolean render, boolean design) {
+	}
+
+	record Character(String id, String name, String details) {
+	}
+
+	record Version(String characterId, int version, String state, String changes, String note, String progress, String laptop, String at) {
+	}
+
+	record FileInfo(String characterId, int version, String kind, String mime, int size) {
+	}
+
+	record Piece(String mime, int size, byte[] bytes) {
+	}
+
+	List<Jobs> findJobs(String userId);
+
+	boolean setJobs(String userId, String laptopId, boolean render, boolean design);
+
+	List<Character> findCharacters(String userId);
+
+	List<Version> findVersions(String userId);
+
+	List<FileInfo> findFiles(String userId);
+
+	String insertCharacter(String userId, String name, String details, String laptopId);
+
+	void insertVersion(String characterId, int version, String state, String changes);
+
+	boolean move(String userId, String characterId, int version, String from, String to);
+
+	boolean takeBack(String userId, String characterId);
+
+	int release(String userId, String laptopId);
+
+	boolean delete(String userId, String characterId);
+
+	// "characterId:version" now held by the laptop, or null when nothing is waiting.
+	String claim(String userId, String laptopId);
+
+	boolean holds(String characterId, int version, String laptopId);
+
+	void progress(String characterId, int version, String laptopId, String text);
+
+	boolean finish(String characterId, int version, String laptopId, String note);
+
+	void saveFile(String characterId, int version, String kind, String mime, byte[] bytes);
+
+	boolean appendFile(String characterId, int version, String kind, long at, byte[] bytes);
+
+	long fileSize(String characterId, int version, String kind);
+
+	// A piece of one file of this user's character, or null.
+	Piece readFile(String userId, String characterId, int version, String kind, long from, int length);
+}

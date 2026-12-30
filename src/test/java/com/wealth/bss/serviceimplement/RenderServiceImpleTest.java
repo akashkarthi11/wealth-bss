@@ -49,7 +49,8 @@ class RenderServiceImpleTest {
 		when(limiter.attempt(anyString(), anyLong(), anyLong())).thenReturn(true);
 		when(dao.findByHash(anyString())).thenReturn(new IfWealthRenderDao.Key("laptop", "user", "Laptop B", false, true, "admin"));
 		when(dao.holds(JOB, 1, "laptop")).thenReturn(true);
-		service = new RenderServiceImple(dao, mock(IfRequestContextService.class), limiter, dir.toString());
+		service = new RenderServiceImple(dao, mock(IfRequestContextService.class), limiter, mock(com.wealth.bss.serviceinterface.IfCharacterService.class),
+				mock(com.wealth.bss.common.model.dao.IfWealthCharacterDao.class), dir.toString());
 	}
 
 	private AiCallResultDto call(String name, Map<String, Object> data) {
