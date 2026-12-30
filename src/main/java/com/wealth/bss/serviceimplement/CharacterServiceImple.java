@@ -30,8 +30,9 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final int CHUNK_MAX = 2 * 1024 * 1024;
 	static final long PICTURE_MAX = 2L * 1024 * 1024;
 	static final long MODEL_MAX = 16L * 1024 * 1024;
+	static final long CLIP_MAX = 32L * 1024 * 1024;
 	static final List<String> REFERENCES = List.of("ref1", "ref2", "ref3");
-	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model");
+	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model", "clip");
 	static final Set<String> FIELDS = Set.of("kind", "age", "looks", "clothes", "colours", "carries", "role", "power", "famousFor", "personality", "line", "family", "speaks", "voice", "style", "never");
 	private static final Pattern ID = Pattern.compile("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$");
 
@@ -88,6 +89,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			return list(userId, NOTE_JOBS);
 		case "file":
 			return picture(userId, data);
+		case "clip":
+			return clip(userId, data);
 		default:
 			return decide(userId, call, data);
 		}
@@ -172,6 +175,19 @@ public class CharacterServiceImple implements IfCharacterService {
 		Map<String, Object> answer = map("mime", piece.mime());
 		answer.put("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
 		return result("file", "ok", "", answer);
+	}
+
+	// The test clip is too large for one answer, so the screen asks for it a piece at a time.
+	private AiCallResultDto clip(String userId, Map<String, Object> data) {
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), "clip", offset, CHUNK_MAX);
+		if (piece == null || offset >= piece.size()) {
+			return result("clip", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
+		answer.put("size", piece.size());
+		answer.put("mime", piece.mime());
+		return result("clip", "ok", "", answer);
 	}
 
 	private AiCallResultDto decide(String userId, String call, Map<String, Object> data) {
@@ -275,14 +291,19 @@ public class CharacterServiceImple implements IfCharacterService {
 		String kind = text(data, "kind");
 		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
 		byte[] bytes = bytes(data);
-		long max = "model".equals(kind) ? MODEL_MAX : PICTURE_MAX;
+		long max = "model".equals(kind) ? MODEL_MAX : "clip".equals(kind) ? CLIP_MAX : PICTURE_MAX;
 		if (!RESULTS.contains(kind) || bytes == null || bytes.length == 0 || offset < 0 || offset + bytes.length > max) {
 			return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
 		if (offset == 0) {
-			// The first piece says what the file is: a picture, or a glTF model. Nothing that can run is taken.
+			// The first piece says what the file is: a picture, a glTF model or an MP4 clip. Nothing that can run is taken.
 			String mime = mime(bytes);
-			if (mime == null || ("model".equals(kind) != "model/gltf-binary".equals(mime))) {
+			boolean right = mime != null && switch (kind) {
+			case "model" -> "model/gltf-binary".equals(mime);
+			case "clip" -> "video/mp4".equals(mime);
+			default -> mime.startsWith("image/");
+			};
+			if (!right) {
 				return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
 			}
 			dao.saveFile(id, version, kind, mime, bytes);
@@ -327,6 +348,9 @@ public class CharacterServiceImple implements IfCharacterService {
 		}
 		if (b.length > 12 && b[0] == 'g' && b[1] == 'l' && b[2] == 'T' && b[3] == 'F') {
 			return "model/gltf-binary";
+		}
+		if (b.length > 12 && b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p') {
+			return "video/mp4";
 		}
 		return null;
 	}

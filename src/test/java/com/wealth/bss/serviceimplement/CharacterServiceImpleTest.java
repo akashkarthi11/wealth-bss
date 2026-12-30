@@ -94,6 +94,17 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void aClipMustBeAnMp4AndAPictureMustNot() {
+		byte[] mp4 = "\0\0\0 ftypisom0000".getBytes();
+		assertEquals("ok", service.laptop("user", "laptop", "design-chunk", piece("clip", 0, mp4)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("front", 0, mp4)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("clip", 0, "glTF123456789".getBytes())).getCode());
+		when(dao.readFile(any(), eq(ID), eq(1), eq("clip"), eq(0L), anyInt())).thenReturn(new IfWealthCharacterDao.Piece("video/mp4", mp4.length, mp4));
+		assertEquals(mp4.length, service.owner(ask("clip", Map.of("id", ID, "version", 1, "offset", 0))).getData().get("size"));
+		assertEquals("refused", service.owner(ask("clip", Map.of("id", ID, "version", 1, "offset", 999))).getCode());
+	}
+
+	@Test
 	void aLaptopNotTickedToDesignGetsNothing() {
 		assertEquals("refused", service.laptop("user", "other", "design-next", Map.of()).getCode());
 		verify(dao, never()).claim(anyString(), anyString());
