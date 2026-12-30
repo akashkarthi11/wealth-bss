@@ -260,7 +260,7 @@ class VideoIdeaServiceImpleTest {
 
 		ArgumentCaptor<ObjectNode> sent = ArgumentCaptor.forClass(ObjectNode.class);
 		verify(agent).ideas(anyString(), anyString(), sent.capture());
-		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[\"Power of compounding\"],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[]}}", sent.getValue().toString());
+		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[\"Power of compounding\"],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[],\"countries\":[]}}", sent.getValue().toString());
 		ArgumentCaptor<VideoIdeaDto> saved = ArgumentCaptor.forClass(VideoIdeaDto.class);
 		verify(dao, times(2)).insertIdea(eq(CH), saved.capture(), eq(TODAY));
 		VideoIdeaDto first = saved.getAllValues().get(0);
@@ -540,7 +540,7 @@ class VideoIdeaServiceImpleTest {
 		// the typed search, the word it began with, then the agent's own news phrase
 		String signals = "\"keywords\":[\"itr deadline extended\",\"itr\",\"belated return\"],\"signals\":{\"deadlineDays\":6,\"stories\":12,\"storyDays\":2,\"topStories\":0,\"trending\":[]}";
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", sources, signals) + "]"));
-		when(youtube.search(TUBE, TUBE_KEY, "itr deadline extended", MONTH_AGO, 25)).thenReturn(List.of("ccccccccc01", "ccccccccc02", "ccccccccc03", "ccccccccc04"));
+		when(youtube.search(TUBE, TUBE_KEY, "itr deadline extended", MONTH_AGO, 25, "IN")).thenReturn(List.of("ccccccccc01", "ccccccccc02", "ccccccccc03", "ccccccccc04"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("ccccccccc01", "ccccccccc02", "ccccccccc03", "ccccccccc04"))).thenReturn(List.of(
 				video("ccccccccc01", "ITR deadline extended? What to do", "big", NOW.minus(2, ChronoUnit.DAYS), 600_000), video("ccccccccc02", "Belated return explained", "small", NOW.minus(20, ChronoUnit.DAYS), 2_000_000),
 				video("ccccccccc03", "Cricket highlights", "other", NOW.minus(1, ChronoUnit.DAYS), 9_000_000), video("ccccccccc04", "Last day for ITR filing", "big", NOW.minus(6, ChronoUnit.DAYS), 150_000)));
@@ -550,8 +550,8 @@ class VideoIdeaServiceImpleTest {
 
 		ArgumentCaptor<ObjectNode> sent = ArgumentCaptor.forClass(ObjectNode.class);
 		verify(agent).ideas(anyString(), anyString(), sent.capture());
-		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[]}}", sent.getValue().toString());
-		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		assertEquals("{\"today\":\"2026-12-25\",\"max\":10,\"covered\":[],\"channel\":{\"title\":\"Rupee Basics\",\"topic\":\"Personal finance for India\",\"languages\":[\"ta\",\"en\"],\"searchWords\":[],\"countries\":[]}}", sent.getValue().toString());
+		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 
 		VideoIdeaDto idea = savedIdeas(1).get(0);
 		assertEquals(2, idea.getSources().size());
@@ -587,7 +587,7 @@ class VideoIdeaServiceImpleTest {
 		for (int i = 0; i < views.length; i++) {
 			String id = "vvvvvvvvvv" + i;
 			ideas.append(idea("Idea " + i, NEWS, signals("topic " + i, 0, 0, null))).append(",");
-			when(youtube.search(TUBE, TUBE_KEY, "topic " + i, MONTH_AGO, 25)).thenReturn(List.of(id));
+			when(youtube.search(TUBE, TUBE_KEY, "topic " + i, MONTH_AGO, 25, "IN")).thenReturn(List.of(id));
 			when(youtube.videos(TUBE, TUBE_KEY, List.of(id))).thenReturn(List.of(video(id, "Topic " + i + " explained", "c" + i, NOW.minus(1, ChronoUnit.DAYS), views[i])));
 		}
 		// An eleventh idea, strong on the news: more than was asked for, so it is neither measured nor saved.
@@ -595,7 +595,7 @@ class VideoIdeaServiceImpleTest {
 
 		service.gather(null);
 
-		verify(youtube, times(10)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, times(10)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		// 4 points: 9 lakh before 6 lakh; 2 points: 1.5 lakh before 1.2 lakh; 1 point with the same views: the agent's order
 		assertEquals(List.of("Idea 5", "Idea 1", "Idea 3", "Idea 6", "Idea 2", "Idea 8"), savedIdeas(6).stream().map(VideoIdeaDto::getTitle).toList());
 		verify(dao).finishRun("run-1", "done", 40, 6, "");
@@ -610,7 +610,7 @@ class VideoIdeaServiceImpleTest {
 
 		service.gather(null);
 
-		verify(youtube).search(TUBE, TUBE_KEY, sixty, MONTH_AGO, 25);
+		verify(youtube).search(TUBE, TUBE_KEY, sixty, MONTH_AGO, 25, "IN");
 		assertEquals(List.of(sixty), savedIdeas(1).get(0).getTrend().getKeywords());
 	}
 
@@ -670,17 +670,17 @@ class VideoIdeaServiceImpleTest {
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 0, 0, null)) + "," + idea("Fixed deposits now", NEWS, signals("fd rate", 100, 1, null))
 				+ "," + idea("ITR deadline: what to do now", NEWS, signals("itr deadline", 30, 0, null)) + "," + idea("Your emergency fund", NEWS, signals("emergency fund", 0, 0, null))
 				+ "," + idea("Sukanya account basics", NEWS, signals("sukanya account", 0, 0, null)) + "," + idea("A topic nobody films", NEWS, signals("quiet topic", 0, 0, null)) + "]"));
-		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 25)).thenReturn(List.of("ggggggggg01"));
+		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 25, "IN")).thenReturn(List.of("ggggggggg01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("ggggggggg01"))).thenReturn(List.of(video("ggggggggg01", "Gold prices crash", "g", NOW.minus(1, ChronoUnit.DAYS), 500_000)));
 		// On the topic but without a view: the news alone gives 3, which is not high once YouTube is counted.
-		when(youtube.search(TUBE, TUBE_KEY, "fd rate", MONTH_AGO, 25)).thenReturn(List.of("fffffffff01"));
+		when(youtube.search(TUBE, TUBE_KEY, "fd rate", MONTH_AGO, 25, "IN")).thenReturn(List.of("fffffffff01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("fffffffff01"))).thenReturn(List.of(video("fffffffff01", "Banks cut FD rates again", "f", NOW.minus(1, ChronoUnit.DAYS), 0)));
-		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 25)).thenReturn(List.of("iiiiiiiii01"));
+		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 25, "IN")).thenReturn(List.of("iiiiiiiii01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("iiiiiiiii01"))).thenReturn(List.of(video("iiiiiiiii01", "ITR deadline: last call", "i", NOW.minus(3, ChronoUnit.DAYS), 100_000)));
 		// Eight days old: not a video of the week, but as the month's most watched one its views still count.
-		when(youtube.search(TUBE, TUBE_KEY, "emergency fund", MONTH_AGO, 25)).thenReturn(List.of("eeeeeeeee01"));
+		when(youtube.search(TUBE, TUBE_KEY, "emergency fund", MONTH_AGO, 25, "IN")).thenReturn(List.of("eeeeeeeee01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("eeeeeeeee01"))).thenReturn(List.of(video("eeeeeeeee01", "Emergency fund basics", "e", NOW.minus(8, ChronoUnit.DAYS), 120_000)));
-		when(youtube.search(TUBE, TUBE_KEY, "sukanya account", MONTH_AGO, 25)).thenReturn(List.of("sssssssss01"));
+		when(youtube.search(TUBE, TUBE_KEY, "sukanya account", MONTH_AGO, 25, "IN")).thenReturn(List.of("sssssssss01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("sssssssss01"))).thenReturn(List.of(video("sssssssss01", "Sukanya account in 5 minutes", "s", NOW.minus(1, ChronoUnit.DAYS), 10_000)));
 
 		service.gather(null);
@@ -711,12 +711,12 @@ class VideoIdeaServiceImpleTest {
 	void aRefusedKeyStopsTheYoutubeCheckAtOnceAndTheRunStillEndsWellWithTheReason() throws Exception {
 		withYoutube();
 		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
-		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "YouTube refused the key"));
+		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt(), anyString())).thenThrow(new ExternalApiException(Code.AUTH_REFUSED, 400, "YouTube refused the key"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "]"));
 
 		service.gather(null);
 
-		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		verify(youtube, never()).videos(anyString(), anyString(), anyList());
 		VideoIdeaTrendDto trend = savedIdeas(1).get(0).getTrend();
 		assertFalse(trend.isVideoData());
@@ -733,9 +733,9 @@ class VideoIdeaServiceImpleTest {
 		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "," + idea("Gold in plain words", NEWS, signals("gold price", 40, 0, null)) + ","
 				+ idea("Fixed deposits now", NEWS, signals("fd rate", 1, 0, null)) + "]"));
-		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 25)).thenReturn(List.of("ccccccccc01"));
+		when(youtube.search(TUBE, TUBE_KEY, "itr deadline", MONTH_AGO, 25, "IN")).thenReturn(List.of("ccccccccc01"));
 		when(youtube.videos(TUBE, TUBE_KEY, List.of("ccccccccc01"))).thenReturn(List.of(video("ccccccccc01", "ITR deadline extended", "big", NOW.minus(2, ChronoUnit.DAYS), 30_000)));
-		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 25)).thenThrow(new ExternalApiException(Code.SLOW_DOWN, 403, "YouTube's free daily limit is used up"));
+		when(youtube.search(TUBE, TUBE_KEY, "gold price", MONTH_AGO, 25, "IN")).thenThrow(new ExternalApiException(Code.SLOW_DOWN, 403, "YouTube's free daily limit is used up"));
 
 		service.gather(null);
 
@@ -746,7 +746,7 @@ class VideoIdeaServiceImpleTest {
 		assertEquals("medium", saved.get(1).getTrend().getLevel());
 		assertFalse(saved.get(2).getTrend().isVideoData());
 		// the first idea, the refused second idea; the third is not asked
-		verify(youtube, times(2)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, times(2)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		verify(dao).finishRun("run-1", "done", 40, 3, "YouTube check: YouTube's free daily limit is used up.");
 	}
 
@@ -754,14 +754,14 @@ class VideoIdeaServiceImpleTest {
 	void youtubeThatDoesNotAnswerIsGivenUpAfterThreeTriesAndTheIdeasAreStillSaved() throws Exception {
 		withYoutube();
 		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
-		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new ExternalApiException(Code.TIMEOUT, "YouTube did not answer in time"));
+		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt(), anyString())).thenThrow(new ExternalApiException(Code.TIMEOUT, "YouTube did not answer in time"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("Gold in plain words", NEWS, signals("gold price", 1, 0, null)) + "," + idea("Fixed deposits now", NEWS, signals("fd rate", 1, 0, null)) + ","
 				+ idea("Your emergency fund", NEWS, signals("emergency fund", 1, 0, null)) + "," + idea("Sukanya account basics", NEWS, signals("sukanya account", 1, 0, null)) + "]"));
 
 		service.gather(null);
 
 		// the fourth idea is not asked
-		verify(youtube, times(3)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, times(3)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		assertTrue(savedIdeas(4).stream().noneMatch(idea -> idea.getTrend().isVideoData()));
 		verify(dao).finishRun("run-1", "done", 40, 4, "YouTube check: YouTube did not answer in time.");
 	}
@@ -784,12 +784,12 @@ class VideoIdeaServiceImpleTest {
 	void aYoutubeFaultOfAnyOtherKindStopsTheCheckAndNeverFailsTheRun() throws Exception {
 		withYoutube();
 		when(dao.startRun(CH, TODAY)).thenReturn("run-1");
-		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt())).thenThrow(new NullPointerException("odd"));
+		when(youtube.search(anyString(), anyString(), anyString(), any(), anyInt(), anyString())).thenThrow(new NullPointerException("odd"));
 		when(agent.ideas(anyString(), anyString(), any())).thenReturn(answer("[" + idea("ITR deadline: what to do now", NEWS, ITR_SIGNALS) + "]"));
 
 		service.gather(null);
 
-		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		assertFalse(savedIdeas(1).get(0).getTrend().isVideoData());
 		verify(dao).finishRun("run-1", "done", 40, 1, "YouTube check: it stopped (NullPointerException).");
 	}
@@ -813,7 +813,7 @@ class VideoIdeaServiceImpleTest {
 		assertFalse(trend.isVideoData());
 		assertEquals(List.of(), trend.getKeywords());
 		// without search words YouTube is not asked
-		verify(youtube, never()).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube, never()).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		verify(dao).finishRun("run-1", "done", 40, 1, "");
 	}
 
@@ -838,8 +838,8 @@ class VideoIdeaServiceImpleTest {
 		service.gather(null);
 
 		// the first search phrase that is plain lowercase words
-		verify(youtube).search(TUBE, TUBE_KEY, "itr filing", MONTH_AGO, 25);
-		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt());
+		verify(youtube).search(TUBE, TUBE_KEY, "itr filing", MONTH_AGO, 25, "IN");
+		verify(youtube, times(1)).search(anyString(), anyString(), anyString(), any(), anyInt(), anyString());
 		List<VideoIdeaDto> saved = savedIdeas(2);
 		VideoIdeaDto first = saved.get(0);
 		assertEquals(List.of("Odd views", "A headline"), first.getSources().stream().map(VideoIdeaSourceDto::getTitle).toList());
@@ -991,5 +991,13 @@ class VideoIdeaServiceImpleTest {
 		verify(dao).decide(ID, "proposed", "approved", LocalDate.of(2026, 12, 27));
 		// its shorts have no days of their own: the usual Wednesday and Saturday
 		assertEquals(LocalDate.of(2026, 12, 26), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(sundays, "short"), TODAY, Set.of()));
+	}
+
+	@Test
+	void theCountryMeasuredIsTheMainFocusCountry() {
+		VideoChannelDto channel = new VideoChannelDto();
+		assertEquals("IN", VideoIdeaServiceImple.country(channel));
+		channel.setCountries(List.of("US", "GB"));
+		assertEquals("US", VideoIdeaServiceImple.country(channel));
 	}
 }

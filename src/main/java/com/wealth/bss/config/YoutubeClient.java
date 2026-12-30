@@ -211,9 +211,9 @@ public class YoutubeClient {
 	public record Totals(int videos, long views, long likes, long comments, String channelId) {
 	}
 
-	// The ids of the videos YouTube finds most fitting for the words, published after the time given: India, 4 to 20 minutes long (so no Shorts), at most max (50 at most).
-	public List<String> search(String baseUrl, String key, String query, Instant publishedAfter, int max) {
-		String url = root(baseUrl, key) + API + "/search?part=id&type=video&videoDuration=medium&order=relevance&regionCode=IN&maxResults=" + Math.max(1, Math.min(PAGE, max))
+	// The ids of the videos YouTube finds most fitting for the words, published after the time given: in the country (two letters, such as IN), 4 to 20 minutes long (so no Shorts), at most max (50 at most).
+	public List<String> search(String baseUrl, String key, String query, Instant publishedAfter, int max, String country) {
+		String url = root(baseUrl, key) + API + "/search?part=id&type=video&videoDuration=medium&order=relevance&regionCode=" + encode(country) + "&maxResults=" + Math.max(1, Math.min(PAGE, max))
 				+ "&publishedAfter=" + encode(publishedAfter.truncatedTo(ChronoUnit.SECONDS).toString()) + "&q=" + encode(query == null ? "" : query);
 		List<String> ids = new ArrayList<>();
 		for (JsonNode item : read("search", url, key)) {

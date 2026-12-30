@@ -56,7 +56,7 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	public String insert(String userId, VideoChannelDto channel) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.queryForObject(VideoChannelQueryConstants.INSERT, String.class, userId, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()),
-				array(channel.getLongDays()), array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isCartoon());
+				array(channel.getLongDays()), array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isCartoon(), countries(channel));
 	}
 
 	@Override
@@ -64,7 +64,12 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	public boolean update(String userId, VideoChannelDto channel) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.update(VideoChannelQueryConstants.UPDATE, channel.getTitle(), json(channel.getLanguages()), channel.getTopic(), json(channel.getSearchWords()), array(channel.getLongDays()),
-				array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isActive(), channel.isCartoon(), channel.getId(), userId) == 1;
+				array(channel.getShortDays()), channel.getLongTime(), channel.getShortTime(), channel.getDescriptionLine(), channel.isActive(), channel.isCartoon(), countries(channel), channel.getId(), userId) == 1;
+	}
+
+	// Null when none are given.
+	private static String countries(VideoChannelDto channel) {
+		return channel.getCountries().isEmpty() ? null : json(channel.getCountries());
 	}
 
 	private static String json(List<String> words) {
@@ -163,6 +168,7 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		channel.setLanguages(words(rs.getString("LANGUAGES")));
 		channel.setTopic(rs.getString("TOPIC"));
 		channel.setSearchWords(words(rs.getString("SEARCH_WORDS")));
+		channel.setCountries(words(rs.getString("COUNTRIES")));
 		channel.setLongDays(days(rs.getString("LONG_DAYS")));
 		channel.setShortDays(days(rs.getString("SHORT_DAYS")));
 		channel.setLongTime(rs.getString("LONG_TIME"));

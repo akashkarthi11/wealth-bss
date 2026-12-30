@@ -429,7 +429,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		try {
 			dao.expireIdeas(channelId, today.minusDays(PROPOSED_DAYS));
 			List<String> covered = dao.findCoveredTitles(channelId, today.minusDays(COVERED_DAYS), COVERED_MAX);
-			VideoCheck check = videoCheck();
+			VideoCheck check = videoCheck(country(channel));
 			ObjectNode request = mapper.createObjectNode();
 			request.put("today", today.toString());
 			request.put("max", CANDIDATES);
@@ -441,6 +441,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 			about.put("topic", channel.getTopic());
 			channel.getLanguages().forEach(about.putArray("languages")::add);
 			channel.getSearchWords().forEach(about.putArray("searchWords")::add);
+			channel.getCountries().forEach(about.putArray("countries")::add);
 			JsonNode answer = agent.ideas(baseUrl, secret, request);
 			headlines = Math.max(0, answer.path("headlines").asInt(0));
 			Set<String> known = new HashSet<>();
@@ -473,13 +474,15 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 		private final String baseUrl;
 		private final String key;
+		private final String country;
 		private boolean stopped;
 		private int failures;
 		private String note = "";
 
-		private VideoCheck(String baseUrl, String key) {
+		private VideoCheck(String baseUrl, String key, String country) {
 			this.baseUrl = baseUrl;
 			this.key = key;
+			this.country = country;
 		}
 
 		private void failed(RuntimeException e) {
@@ -496,12 +499,17 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private record Figures(int videos7, long views7, int videos30, int bigChannels30, YoutubeClient.Video top) {
 	}
 
+	// The country whose YouTube is measured: the channel's main focus country, else India.
+	static String country(VideoChannelDto channel) {
+		return channel.getCountries().isEmpty() ? "IN" : channel.getCountries().get(0);
+	}
+
 	// The run's YouTube access, or null when no key is saved and on. A key that cannot be read counts as none.
-	private VideoCheck videoCheck() {
+	private VideoCheck videoCheck(String country) {
 		try {
 			WealthConnectionEntity row = usable(connectionDao.findAll(), WealthServiceConstants.YOUTUBE_PROVIDER);
 			String key = row == null ? null : cipher.decrypt(row.getCredentialEnc());
-			return blank(key) ? null : new VideoCheck(row.getBaseUrl(), key);
+			return blank(key) ? null : new VideoCheck(row.getBaseUrl(), key, country);
 		} catch (RuntimeException e) {
 			LOGGER.warn("The YouTube key could not be read (" + e.getClass().getSimpleName() + ")");
 			return null;
@@ -515,7 +523,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		}
 		try {
 			Instant now = Instant.now(clock);
-			List<String> ids = youtube.search(check.baseUrl, check.key, keywords.get(0), now.minus(TOPIC_DAYS, ChronoUnit.DAYS), TOPIC_RESULTS);
+			List<String> ids = youtube.search(check.baseUrl, check.key, keywords.get(0), now.minus(TOPIC_DAYS, ChronoUnit.DAYS), TOPIC_RESULTS, check.country);
 			List<YoutubeClient.Video> on = ids.isEmpty() ? List.of() : youtube.videos(check.baseUrl, check.key, ids).stream().filter(video -> holds(video.title(), keywords)).toList();
 			Instant fresh = now.minus(FRESH_DAYS, ChronoUnit.DAYS);
 			List<YoutubeClient.Video> week = on.stream().filter(video -> !video.publishedAt().isBefore(fresh)).toList();

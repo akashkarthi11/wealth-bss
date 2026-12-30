@@ -455,6 +455,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			one.put("youtubeChannelId", channel.getYoutubeChannelId());
 			one.put("languages", channel.getLanguages());
 			one.put("topic", channel.getTopic());
+			one.put("focusCountries", channel.getCountries());
 			one.put("descriptionLine", channel.getDescriptionLine());
 			one.put("longDays", channel.getLongDays());
 			one.put("longTime", channel.getLongTime());
@@ -579,7 +580,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 
 	private static final List<Map<String, String>> OWN_CALLS = List.of(
 			help(CALL_START, "Says who the key is, which channels it may work for, the calls there are, the order of work and the fixed rules.", "Nothing.", "key, how, channels, calls, order, rules"),
-			help(CALL_CHANNELS, "The channels this key may work for, with language, topic, description line, upload days and times, and the state of the YouTube sign-in the app keeps.", "Nothing.", "channels"),
+			help(CALL_CHANNELS, "The channels this key may work for, with language, topic, focusCountries (whose people the videos are for: use their services, laws, money and examples only), description line, upload days and times, and the state of the YouTube sign-in the app keeps.", "Nothing.", "channels"),
 			help(CALL_GUIDES, "The guides of a channel as the owner wrote them: creator, seo, viewer_test, lessons, restrictions, and cartoon for a cartoon channel. Read them before making anything.", "channelId; kind for one guide only.",
 					"channelId, guides (kind, version, changedAt, savedBy, text)"),
 			help(CALL_IDEAS, "The ideas the owner approved and that wait to be made, and what was made in the last 60 days so that nothing is repeated.", "channelId.",

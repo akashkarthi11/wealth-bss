@@ -51,6 +51,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(VideoChannelServiceImple.class);
 	static final String NOTE_NAME_TAKEN = "You already have a channel with this name.";
+	static final String NOTE_COUNTRY_WORDS = "Add search words first: without them the ideas come from the list of Indian money words.";
 	static final String NOTE_SIGNIN_OK = "Google accepts the sign-in.";
 	static final String NOTE_SIGNIN_ENDED = "Google no longer accepts the sign-in.";
 	static final String NOTE_SIGNIN_UNSURE = "Google could not be asked just now. Try again in a while.";
@@ -108,7 +109,10 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	private static final int LINE_MAX = 200;
 	private static final int WORDS_MAX = 24;
 	// The languages a video can be made in today; the first of a channel's list is the language of the sound.
+	private static final String COUNTRY_INDIA = "IN";
 	private static final Set<String> LANGUAGES = Set.of("ta", "en");
+	// The countries a channel can be made for; the first of a channel's list is the main one.
+	private static final Set<String> COUNTRIES = Set.of(COUNTRY_INDIA, "US", "GB", "CA", "AU");
 	private static final Pattern WORD = Pattern.compile("^[a-z0-9 ]{2,60}$");
 	private static final Pattern TIME = Pattern.compile("^([01][0-9]|2[0-3]):[0-5][0-9]$");
 
@@ -171,6 +175,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		}
 		if (mine.stream().anyMatch(one -> !one.getId().equals(clean.getId()) && one.getTitle().equalsIgnoreCase(clean.getTitle()))) {
 			return read(userId, null, NOTE_NAME_TAKEN);
+		}
+		if (!clean.getCountries().isEmpty() && !clean.getCountries().contains(COUNTRY_INDIA) && clean.getSearchWords().isEmpty()) {
+			return read(userId, null, NOTE_COUNTRY_WORDS);
 		}
 		if (fresh && mine.size() >= CHANNELS_MAX) {
 			return read(userId, null, NOTE_TOO_MANY);
@@ -506,8 +513,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		String topic = line(request.getTopic());
 		String descriptionLine = line(request.getDescriptionLine());
 		List<String> languages = new ArrayList<>(new LinkedHashSet<>(request.getLanguages()));
+		List<String> countries = new ArrayList<>(new LinkedHashSet<>(request.getCountries()));
 		if (id != null && id.length() != ID_LENGTH || title.isEmpty() || title.length() > TITLE_MAX || topic.length() > TOPIC_MAX || descriptionLine.length() > LINE_MAX
-				|| languages.isEmpty() || !LANGUAGES.containsAll(languages) || !time(request.getLongTime()) || !time(request.getShortTime())) {
+				|| languages.isEmpty() || !LANGUAGES.containsAll(languages) || countries.stream().anyMatch(code -> code == null || !COUNTRIES.contains(code)) || !time(request.getLongTime()) || !time(request.getShortTime())) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
 		clean.setId(id);
@@ -522,6 +530,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		clean.setShortTime(request.getShortTime());
 		clean.setActive(request.isActive());
 		clean.setCartoon(request.isCartoon());
+		clean.setCountries(countries);
 		return clean;
 	}
 

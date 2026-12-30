@@ -405,6 +405,27 @@ class VideoChannelServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.save(request));
 	}
 
+	@Test
+	void focusCountriesAreKeptInOrderOnceEachAndAnUnknownOneIsRefused() {
+		VideoChannelDto request = asked(null, "Scams");
+		request.setSearchWords(List.of("online scams"));
+		request.setCountries(List.of("US", "GB", "US"));
+		service.save(request);
+		ArgumentCaptor<VideoChannelDto> kept = ArgumentCaptor.forClass(VideoChannelDto.class);
+		verify(dao).insert(any(), kept.capture());
+		assertEquals(List.of("US", "GB"), kept.getValue().getCountries());
+		request.setCountries(List.of("XX"));
+		assertThrows(KarthiException.class, () -> service.save(request));
+	}
+
+	@Test
+	void aChannelForOtherCountriesNeedsItsOwnSearchWords() {
+		VideoChannelDto request = asked(null, "Scams");
+		request.setCountries(List.of("US"));
+		assertEquals(VideoChannelServiceImple.NOTE_COUNTRY_WORDS, service.save(request).getNote());
+		verify(dao, never()).insert(any(), any());
+	}
+
 	private static VideoChannelDto asked(String id, String title) {
 		VideoChannelDto channel = stored(id, title);
 		channel.setTopic("Home cooking");

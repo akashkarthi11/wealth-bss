@@ -76,7 +76,7 @@ class YoutubeClientTest {
 	private ExternalApiException refused(int status, String body) {
 		code = status;
 		answer = body;
-		return assertThrows(ExternalApiException.class, () -> new YoutubeClient().search(base, KEY, "sip", AFTER, 10));
+		return assertThrows(ExternalApiException.class, () -> new YoutubeClient().search(base, KEY, "sip", AFTER, 10, "IN"));
 	}
 
 	@Test
@@ -85,7 +85,7 @@ class YoutubeClientTest {
 		answer = "{\"items\":[{\"id\":{\"kind\":\"youtube#video\",\"videoId\":\"aaaaaaaaaa1\"}},{\"id\":{\"videoId\":\"bbbbbbbbb_-\"}},{\"id\":{\"videoId\":\"aaaaaaaaaa1\"}},"
 				+ "{\"id\":{\"videoId\":\"too-short\"}},{\"id\":{\"channelId\":\"UC1234567890\"}}]}";
 
-		List<String> ids = new YoutubeClient(new ExternalApiCaller(usage)).search(base + "/", KEY, "SIP mutual fund & more", AFTER, 10);
+		List<String> ids = new YoutubeClient(new ExternalApiCaller(usage)).search(base + "/", KEY, "SIP mutual fund & more", AFTER, 10, "IN");
 
 		assertEquals(List.of("aaaaaaaaaa1", "bbbbbbbbb_-"), ids);
 		assertEquals(List.of("GET /youtube/v3/search?part=id&type=video&videoDuration=medium&order=relevance&regionCode=IN&maxResults=10&publishedAfter=2026-12-18T01%3A35%3A00Z&q=SIP+mutual+fund+%26+more"), addresses);
@@ -97,8 +97,8 @@ class YoutubeClientTest {
 	@Test
 	void aSearchNeverAsksForMoreThanFiftyOrFewerThanOne() {
 		YoutubeClient client = new YoutubeClient();
-		client.search(base, KEY, "sip", AFTER, 500);
-		client.search(base, KEY, null, AFTER, 0);
+		client.search(base, KEY, "sip", AFTER, 500, "IN");
+		client.search(base, KEY, null, AFTER, 0, "IN");
 		assertTrue(addresses.get(0).contains("&maxResults=50&"));
 		assertTrue(addresses.get(1).contains("&maxResults=1&"));
 		assertTrue(addresses.get(1).endsWith("&q="));
@@ -163,7 +163,7 @@ class YoutubeClientTest {
 		IfApiUsageService usage = mock(IfApiUsageService.class);
 		code = 400;
 		answer = KEY_REFUSED;
-		ExternalApiException refusal = assertThrows(ExternalApiException.class, () -> new YoutubeClient(new ExternalApiCaller(usage)).search(base, KEY, "sip", AFTER, 10));
+		ExternalApiException refusal = assertThrows(ExternalApiException.class, () -> new YoutubeClient(new ExternalApiCaller(usage)).search(base, KEY, "sip", AFTER, 10, "IN"));
 		assertEquals(Code.AUTH_REFUSED, refusal.code());
 		assertEquals(400, refusal.httpStatus());
 		assertEquals("YouTube refused the key", refusal.getMessage(), "nothing of the key or of the answer");
@@ -222,17 +222,17 @@ class YoutubeClientTest {
 	void aKeyIsNeverSentBlankOrToAnAddressThatIsNotHttpsOrLocalOrDown() {
 		YoutubeClient client = new YoutubeClient();
 		for (String key : new String[] { null, "", "  " }) {
-			ExternalApiException blank = assertThrows(ExternalApiException.class, () -> client.search(base, key, "sip", AFTER, 10));
+			ExternalApiException blank = assertThrows(ExternalApiException.class, () -> client.search(base, key, "sip", AFTER, 10, "IN"));
 			assertEquals(Code.CONFIG_ERROR, blank.code());
 			assertEquals("The YouTube key is not usable", blank.getMessage());
 		}
-		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.search(base, "line\nbreak", "sip", AFTER, 10)).code());
-		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.search("http://example.com", KEY, "sip", AFTER, 10)).code());
+		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.search(base, "line\nbreak", "sip", AFTER, 10, "IN")).code());
+		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.search("http://example.com", KEY, "sip", AFTER, 10, "IN")).code());
 		assertEquals(Code.CONFIG_ERROR, assertThrows(ExternalApiException.class, () -> client.videos(null, KEY, List.of("aaaaaaaaaa1"))).code());
 		assertTrue(addresses.isEmpty(), "nothing was sent");
 
 		server.stop(0);
-		ExternalApiException down = assertThrows(ExternalApiException.class, () -> client.search(base, KEY, "sip", AFTER, 10));
+		ExternalApiException down = assertThrows(ExternalApiException.class, () -> client.search(base, KEY, "sip", AFTER, 10, "IN"));
 		assertEquals(Code.UNREACHABLE, down.code());
 		assertEquals("YouTube could not be reached", down.getMessage(), "the message never carries the key");
 	}
