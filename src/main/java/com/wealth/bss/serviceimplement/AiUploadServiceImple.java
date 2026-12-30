@@ -217,7 +217,7 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		return help;
 	}
 
-	private static Map<String, String> entry(String call, String does, String send, String returns) {
+	static Map<String, String> entry(String call, String does, String send, String returns) {
 		Map<String, String> entry = new LinkedHashMap<>();
 		entry.put("call", call);
 		entry.put("does", does);
@@ -574,7 +574,7 @@ public class AiUploadServiceImple implements IfAiUploadService {
 	}
 
 	// A short-lived token from the channel's kept sign-in; it stays in this class and is never logged or returned.
-	private String token(Caller caller) {
+	String token(Caller caller) {
 		VideoChannelDto channel = caller.channel();
 		requireUploadRight(channel);
 		String stored = channels.findSignin(caller.userId(), channel.getId());
@@ -691,14 +691,7 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		if (title.contains("<") || title.contains(">") || description.contains("<") || description.contains(">")) {
 			failed.add(prefix + "The title or description holds < or >, which YouTube refuses.");
 		}
-		long letters = title.chars().filter(c -> c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z').count();
-		long capitals = title.chars().filter(c -> c >= 'A' && c <= 'Z').count();
-		if (letters >= CAPS_LETTERS && capitals * 10 > letters * 7) {
-			failed.add(prefix + "The title is written in capitals.");
-		}
-		if (title.contains("!!") || title.contains("??")) {
-			failed.add(prefix + "The title has !! or ??, which reads as clickbait.");
-		}
+		shoutRules(prefix, title, failed);
 		if (description.isEmpty()) {
 			failed.add(prefix + "The description is empty.");
 			return;
@@ -731,7 +724,19 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		}
 	}
 
-	private static Set<String> wordsOf(String text) {
+	// A title must not shout: not in capitals, no !! or ??. The blog posts follow the same rule.
+	static void shoutRules(String prefix, String title, List<String> failed) {
+		long letters = title.chars().filter(c -> c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z').count();
+		long capitals = title.chars().filter(c -> c >= 'A' && c <= 'Z').count();
+		if (letters >= CAPS_LETTERS && capitals * 10 > letters * 7) {
+			failed.add(prefix + "The title is written in capitals.");
+		}
+		if (title.contains("!!") || title.contains("??")) {
+			failed.add(prefix + "The title has !! or ??, which reads as clickbait.");
+		}
+	}
+
+	static Set<String> wordsOf(String text) {
 		Set<String> words = new HashSet<>();
 		Matcher matcher = WORD.matcher(text.toLowerCase(Locale.ROOT));
 		while (matcher.find()) {
@@ -799,7 +804,7 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		}
 	}
 
-	private static AiCallResultDto ok(String call, String note, Map<String, Object> data) {
+	static AiCallResultDto ok(String call, String note, Map<String, Object> data) {
 		AiCallResultDto result = new AiCallResultDto();
 		result.setCall(call);
 		result.setOk(true);
@@ -809,7 +814,7 @@ public class AiUploadServiceImple implements IfAiUploadService {
 		return result;
 	}
 
-	private static AiCallResultDto refused(String call, String note) {
+	static AiCallResultDto refused(String call, String note) {
 		AiCallResultDto result = new AiCallResultDto();
 		result.setCall(call);
 		result.setOk(false);

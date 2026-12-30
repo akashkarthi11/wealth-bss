@@ -36,6 +36,7 @@ import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.common.generic.BaseError;
@@ -122,6 +123,8 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	private final YoutubeClient youtube;
 	private final IfWealthCommonConnectionDao commonDao;
 	private final LoginRateLimiter rateLimiter;
+	// The blogs' daily look runs with the sign-in look; null in a test without it.
+	private final IfChannelBlogService blog;
 	private final SecureRandom random = new SecureRandom();
 	private final Clock clock;
 	private final Executor worker;
@@ -129,8 +132,8 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	@Autowired
 	public VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, IfWealthCommonConnectionDao commonDao,
-			LoginRateLimiter rateLimiter) {
-		this(dao, requestContextService, cipher, youtube, commonDao, rateLimiter, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
+			LoginRateLimiter rateLimiter, IfChannelBlogService blog) {
+		this(dao, requestContextService, cipher, youtube, commonDao, rateLimiter, blog, Clock.system(ZoneId.of(WealthServiceConstants.BROKER_ZONE)), Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "video-channels");
 			thread.setDaemon(true);
 			return thread;
@@ -144,12 +147,18 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, IfWealthCommonConnectionDao commonDao,
 			LoginRateLimiter rateLimiter, Clock clock, Executor worker) {
+		this(dao, requestContextService, cipher, youtube, commonDao, rateLimiter, null, clock, worker);
+	}
+
+	VideoChannelServiceImple(IfWealthVideoChannelDao dao, IfRequestContextService requestContextService, SettingsCipher cipher, YoutubeClient youtube, IfWealthCommonConnectionDao commonDao,
+			LoginRateLimiter rateLimiter, IfChannelBlogService blog, Clock clock, Executor worker) {
 		this.dao = dao;
 		this.requestContextService = requestContextService;
 		this.cipher = cipher;
 		this.youtube = youtube;
 		this.commonDao = commonDao;
 		this.rateLimiter = rateLimiter;
+		this.blog = blog;
 		this.clock = clock;
 		this.worker = worker;
 	}
@@ -242,11 +251,16 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 			answer.setNote(cipher.isConfigured() ? NOTE_CONNECT_NOT_SET_UP : NOTE_CONNECT_NO_KEY);
 			return answer;
 		}
+		answer.setUrl(youtube.consentUrl(app.clientId(), redirect, newState(cipher, clock, random, STATE_MARK, userId, id)));
+		return answer;
+	}
+
+	// A state for Google's page: the mark in clear, then the encrypted mark, user, channel, end time and one-time word.
+	static String newState(SettingsCipher cipher, Clock clock, SecureRandom random, String mark, String userId, String id) {
 		byte[] nonce = new byte[NONCE_BYTES];
 		random.nextBytes(nonce);
-		String plain = String.join(STATE_SEPARATOR, STATE_MARK, userId, id, String.valueOf(Instant.now(clock).plus(CONNECT_LIFE).toEpochMilli()), Base64.getUrlEncoder().withoutPadding().encodeToString(nonce));
-		answer.setUrl(youtube.consentUrl(app.clientId(), redirect, STATE_PREFIX + cipher.encrypt(plain)));
-		return answer;
+		String plain = String.join(STATE_SEPARATOR, mark, userId, id, String.valueOf(Instant.now(clock).plus(CONNECT_LIFE).toEpochMilli()), Base64.getUrlEncoder().withoutPadding().encodeToString(nonce));
+		return mark + "." + cipher.encrypt(plain);
 	}
 
 	@Override
@@ -303,7 +317,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	}
 
 	// The Google client the app has saved (the one Gmail uses); the secret stays out of any text made from the record.
-	private record GoogleApp(String clientId, String clientSecret) {
+	record GoogleApp(String clientId, String clientSecret) {
 
 		@Override
 		public String toString() {
@@ -313,11 +327,15 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	// YouTube's own Google client when one is saved, else the one Gmail uses; null when neither is saved or readable on this server.
 	private GoogleApp googleApp() {
-		GoogleApp own = googleApp(WealthServiceConstants.YOUTUBE_APP);
-		return own != null ? own : googleApp(WealthServiceConstants.GMAIL_APP);
+		return googleApp(commonDao, cipher);
 	}
 
-	private GoogleApp googleApp(String provider) {
+	static GoogleApp googleApp(IfWealthCommonConnectionDao commonDao, SettingsCipher cipher) {
+		GoogleApp own = googleApp(commonDao, cipher, WealthServiceConstants.YOUTUBE_APP);
+		return own != null ? own : googleApp(commonDao, cipher, WealthServiceConstants.GMAIL_APP);
+	}
+
+	private static GoogleApp googleApp(IfWealthCommonConnectionDao commonDao, SettingsCipher cipher, String provider) {
 		WealthCommonConnectionEntity saved = commonDao == null ? null : commonDao.find(provider);
 		String plain = saved == null ? null : cipher.decrypt(saved.getCredentialEnc());
 		try {
@@ -331,9 +349,14 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	// The parts of a state this server made for this user that has not ended (mark, user, channel, end, one-time word); else null.
 	private String[] state(String userId, String state) {
-		String plain = state.startsWith(STATE_PREFIX) ? cipher.decrypt(state.substring(STATE_PREFIX.length())) : null;
+		return state(cipher, clock, STATE_MARK, userId, state);
+	}
+
+	static String[] state(SettingsCipher cipher, Clock clock, String mark, String userId, String state) {
+		String prefix = mark + ".";
+		String plain = state.startsWith(prefix) ? cipher.decrypt(state.substring(prefix.length())) : null;
 		String[] parts = plain == null ? new String[0] : plain.split(Pattern.quote(STATE_SEPARATOR));
-		if (parts.length != STATE_PARTS || !STATE_MARK.equals(parts[0]) || !parts[1].equals(userId) || parts[2].length() != ID_LENGTH || parts[4].isBlank()) {
+		if (parts.length != STATE_PARTS || !mark.equals(parts[0]) || !parts[1].equals(userId) || parts[2].length() != ID_LENGTH || parts[4].isBlank()) {
 			return null;
 		}
 		try {
@@ -344,7 +367,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	}
 
 	// The return address of the app's Google client: https (http on this machine), the one callback path, no query, fragment or login part.
-	private static String redirect(String value) {
+	static String redirect(String value) {
 		String uri = value == null ? "" : value.trim();
 		try {
 			URI parsed = uri.isEmpty() || uri.length() > WealthServiceConstants.GMAIL_REDIRECT_MAX_LENGTH || CONTROL.matcher(uri).find() ? null : new URI(uri);
@@ -361,12 +384,12 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	}
 
 	// A failure that may pass by itself: Google was slow, away or over a limit.
-	private static boolean passing(ExternalApiException e) {
+	static boolean passing(ExternalApiException e) {
 		return e.code() == Code.SLOW_DOWN || e.code() == Code.TIMEOUT || e.code() == Code.UNREACHABLE || e.code() == Code.REMOTE_ERROR;
 	}
 
 	// A channel's name from YouTube as one short line for a note.
-	private static String named(String title) {
+	static String named(String title) {
 		String line = title == null ? "" : CONTROL.matcher(title).replaceAll(" ").trim();
 		return line.isEmpty() ? "no name" : line.length() > TITLE_MAX ? line.substring(0, TITLE_MAX) : line;
 	}
@@ -391,6 +414,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 			} catch (RuntimeException e) {
 				LOGGER.warn("The YouTube sign-ins could not be checked (" + e.getClass().getSimpleName() + ")");
 			}
+			if (blog != null) {
+				blog.checkDue(now);
+			}
 		});
 	}
 
@@ -401,6 +427,10 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	// The same check, giving the channel as it is stored.
 	private VideoChannelDto ownChannelRow(String userId, VideoChannelDto request) {
+		return ownChannelRow(dao, userId, request);
+	}
+
+	static VideoChannelDto ownChannelRow(IfWealthVideoChannelDao dao, String userId, VideoChannelDto request) {
 		String id = request == null || request.getId() == null ? "" : request.getId().trim();
 		if (id.length() != ID_LENGTH) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
@@ -468,7 +498,7 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	}
 
 	// The kept sign-in: clientId, clientSecret and refreshToken as JSON (numbersRefreshToken may be with them); null when it is not that.
-	private static JsonNode signin(String plain) {
+	static JsonNode signin(String plain) {
 		try {
 			JsonNode node = plain == null ? null : JSON.readTree(plain);
 			return node != null && !node.path("clientId").asText("").isBlank() && !node.path("clientSecret").asText("").isBlank() && !node.path("refreshToken").asText("").isBlank() ? node : null;

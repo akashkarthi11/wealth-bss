@@ -63,6 +63,30 @@ public interface IfVideoIdeaServiceContract {
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_FINISH)
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelYoutubeConnectFinish(@RequestBody VideoChannelConnectDto request) throws KarthiException;
 
+	// A channel's own blog. id and redirectUri; the answer carries Google's page in url.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_CONNECT_URL)
+	ResponseEntity<ApiResponse<VideoChannelConnectDto, Void>> channelBlogConnectUrl(@RequestBody VideoChannelConnectDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_CONNECT_FINISH)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogConnectFinish(@RequestBody VideoChannelConnectDto request) throws KarthiException;
+
+	// id with blogId = choose that blog; id without blogId = the switch as blogOn says.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_SET)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> setChannelBlog(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	// Only the id is read in these four.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_BLOGS)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogs(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_POSTS)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogPosts(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_CHECK)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> checkChannelBlog(@RequestBody VideoChannelDto request) throws KarthiException;
+
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_FORGET)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelBlog(@RequestBody VideoChannelDto request) throws KarthiException;
+
 	// The AI keys of the signed-in user. The key itself is in the answer to a create only, the one time it is shown.
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER)
 	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptops() throws KarthiException;

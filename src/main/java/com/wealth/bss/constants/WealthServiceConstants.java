@@ -1031,6 +1031,14 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_CHANNEL_REMOVE = "/channels/remove";
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_URL = "/channels/youtube/connect-url";
 	public static final String VIDEO_IDEAS_CHANNEL_YOUTUBE_CONNECT_FINISH = "/channels/youtube/connect-finish";
+	// A channel's own blog: connect it with Google, choose the blog, switch it on, its posts, check and forget the sign-in.
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_CONNECT_URL = "/channels/blog/connect-url";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_CONNECT_FINISH = "/channels/blog/connect-finish";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_SET = "/channels/blog/set";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_BLOGS = "/channels/blog/blogs";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_POSTS = "/channels/blog/posts";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_CHECK = "/channels/blog/check";
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_FORGET = "/channels/blog/forget";
 	// AI keys and guides (admin), and the one public call an AI makes with its key.
 	public static final String VIDEO_IDEAS_AI_KEYS = "/ai-keys";
 	public static final String VIDEO_IDEAS_AI_KEY_CREATE = "/ai-keys/create";

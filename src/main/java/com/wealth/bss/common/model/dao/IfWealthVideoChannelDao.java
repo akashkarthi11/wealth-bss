@@ -57,6 +57,31 @@ public interface IfWealthVideoChannelDao {
 	// Forgets the sign-in of the user's own channel; false when there was none.
 	boolean clearSignin(String userId, String id);
 
+	// The stored blog sign-in (encrypted) of a channel with the blog chosen for it (null = none chosen).
+	record BlogSignin(String channelId, String stored, String blogId, boolean on) {
+	}
+
+	// The blog sign-in of the user's own channel; null when it is not theirs or none is kept.
+	BlogSignin findBlogSignin(String userId, String id);
+
+	// The blog sign-ins Google accepted last time that were not checked since the time given.
+	List<BlogSignin> findBlogSigninsDue(Instant checkedBefore);
+
+	// Saves what a check of the blog sign-in found (ok or ended) and the time.
+	void saveBlogSigninCheck(String id, String status);
+
+	// Keeps a new blog sign-in (encrypted) for the user's own channel as accepted; keepBlog false = the chosen blog is forgotten. false when the channel is not theirs.
+	boolean saveBlogConnect(String userId, String id, String stored, boolean keepBlog);
+
+	// The blog the channel's posts go to; false when the channel is not theirs or keeps no blog sign-in.
+	boolean saveBlog(String userId, String id, String blogId, String url, String name);
+
+	// The switch "blog post for each video" of the user's own channel.
+	boolean setBlogOn(String userId, String id, boolean on);
+
+	// Forgets the blog sign-in and the chosen blog of the user's own channel; false when there was none.
+	boolean clearBlog(String userId, String id);
+
 	// What hangs on the user's own channel, in this order: ideas, guide versions, upload records, AI keys made only for it, keys shared with
 	// other channels, and 1 when it is the oldest channel of all (else 0). null when it is not the user's channel.
 	long[] removalLoad(String userId, String id);

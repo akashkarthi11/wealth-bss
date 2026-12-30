@@ -67,6 +67,7 @@ public class YoutubeClient {
 	private static final int RESUME_INCOMPLETE = 308;
 	private static final int NOT_FOUND = 404;
 	private static final int GONE = 410;
+	private static final int DESCRIPTION_BYTES = 5000;
 	private static final Pattern REASON = Pattern.compile("^[A-Za-z]{1,40}$");
 	private static final Pattern LANGUAGE = Pattern.compile("^[a-z]{2}$");
 	private static final Pattern PLAYLIST_ID = Pattern.compile("^[A-Za-z0-9_-]{10,60}$");
@@ -142,10 +143,15 @@ public class YoutubeClient {
 
 	// Google's page where the owner allows the app to act for a channel. Nothing is sent from here; the state comes back with Google's answer.
 	public String consentUrl(String clientId, String redirectUri, String state) {
-		if (blank(clientId) || blank(redirectUri) || blank(state)) {
+		return consentUrl(clientId, redirectUri, state, CONNECT_SCOPE);
+	}
+
+	// The same page asking for other rights (Google's scope addresses, a space between them): the blog's own permission.
+	public String consentUrl(String clientId, String redirectUri, String state, String scope) {
+		if (blank(clientId) || blank(redirectUri) || blank(state) || blank(scope)) {
 			throw new ExternalApiException(Code.CONFIG_ERROR, "The Google sign-in is not set up");
 		}
-		return AUTH_URL + "?client_id=" + encode(clientId) + "&redirect_uri=" + encode(redirectUri) + "&response_type=code&scope=" + encode(CONNECT_SCOPE) + "&access_type=offline&prompt=consent&state=" + encode(state);
+		return AUTH_URL + "?client_id=" + encode(clientId) + "&redirect_uri=" + encode(redirectUri) + "&response_type=code&scope=" + encode(scope) + "&access_type=offline&prompt=consent&state=" + encode(state);
 	}
 
 	// What Google gives for the one-time code of a connect: the lasting sign-in (empty when Google gave none), a first token and the rights that were allowed.
@@ -391,6 +397,63 @@ public class YoutubeClient {
 		JsonNode status = item.path("status");
 		return new OwnVideo(item.path("id").asText(""), item.path("snippet").path("channelId").asText(""), item.path("snippet").path("title").asText(""), status.path("privacyStatus").asText(""),
 				instant(status.path("publishAt").asText("")), status.path("uploadStatus").asText(""));
+	}
+
+	// What adding a line to a video's description did.
+	public enum Added {
+		ADDED, THERE, TOO_LONG
+	}
+
+	// Puts a line after the first paragraph of the description of an own video, in every language it has. An update replaces the whole
+	// snippet, so every field that can be changed is sent back. mark = the part that says the line is already there (the link).
+	public Added addToDescription(String token, String videoId, String line, String mark) {
+		if (blank(line) || blank(mark)) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The line for the description is empty");
+		}
+		JsonNode items = items("videos.texts", signed(API + "/videos?part=snippet,localizations&id=" + videoId(videoId), token).GET().build(), true);
+		if (items.isEmpty()) {
+			throw new ExternalApiException(Code.REFUSED, NOT_FOUND, "YouTube shows no such video to this channel");
+		}
+		JsonNode old = items.get(0).path("snippet");
+		if (old.path("description").asText("").contains(mark)) {
+			return Added.THERE;
+		}
+		ObjectNode body = JSON.createObjectNode().put("id", videoId);
+		ObjectNode snippet = body.putObject("snippet").put("title", old.path("title").asText("")).put("categoryId", old.path("categoryId").asText(CATEGORY));
+		String description = withLine(old.path("description").asText(""), line);
+		if (description == null) {
+			return Added.TOO_LONG;
+		}
+		snippet.put("description", description);
+		if (old.path("tags").isArray()) {
+			snippet.set("tags", old.path("tags"));
+		}
+		for (String field : List.of("defaultLanguage", "defaultAudioLanguage")) {
+			if (!old.path(field).asText("").isEmpty()) {
+				snippet.put(field, old.path(field).asText());
+			}
+		}
+		JsonNode texts = items.get(0).path("localizations");
+		if (texts.isObject() && !texts.isEmpty()) {
+			ObjectNode all = body.putObject("localizations");
+			for (Map.Entry<String, JsonNode> one : texts.properties()) {
+				String text = withLine(one.getValue().path("description").asText(""), line);
+				if (text == null) {
+					return Added.TOO_LONG;
+				}
+				all.putObject(one.getKey()).put("title", one.getValue().path("title").asText("")).put("description", text);
+			}
+		}
+		String part = body.has("localizations") ? "snippet,localizations" : "snippet";
+		one("videos.update", signed(API + "/videos?part=" + part, token).header("Content-Type", JSON_TYPE).PUT(BodyPublishers.ofString(body.toString())).build());
+		return Added.ADDED;
+	}
+
+	// The description with the line as its second paragraph; null when YouTube's limit of 5,000 bytes would be passed.
+	private static String withLine(String description, String line) {
+		int cut = description.indexOf("\n\n");
+		String out = cut < 0 ? description + "\n\n" + line : description.substring(0, cut) + "\n\n" + line + description.substring(cut);
+		return out.getBytes(StandardCharsets.UTF_8).length > DESCRIPTION_BYTES ? null : out;
 	}
 
 	// The id of the channel's playlist with exactly this title; a public one is made when there is none.

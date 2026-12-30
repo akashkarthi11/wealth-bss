@@ -59,6 +59,13 @@ public class WealthChannelCountDaoImple extends WealthBaseDaoImple implements If
 
 	@Override
 	@Transactional
+	public void saveBlog(String channelId, LocalDate day, int posts, long views) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(ChannelCountQueryConstants.SAVE_BLOG, channelId, Date.valueOf(day), posts, views);
+	}
+
+	@Override
+	@Transactional
 	public boolean saveYoutubeLists(String channelId, String searches, String origins) {
 		setActor(WealthServiceConstants.ACTOR_CRON);
 		return jdbcTemplate.update(ChannelCountQueryConstants.SAVE_YOUTUBE_LISTS, searches, origins, channelId, channelId) == 1;

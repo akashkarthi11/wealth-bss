@@ -465,6 +465,9 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			one.put("paused", !channel.isActive());
 			one.put("youtubeSignin", channel.getYoutubeSignin() == null ? "none" : channel.getYoutubeSignin());
 			one.put("youtubeRights", channel.getYoutubeRights());
+			// on = the app itself posts to the channel's blog (blog-check, blog-publish); laptop = the owner's laptop writes it.
+			one.put("blog", channel.isBlogLaptop() ? "laptop" : AiChannelBlogServiceImple.ready(channel) ? "on" : "off");
+			one.put("blogUrl", channel.getBlogUrl());
 			list.add(one);
 		}
 		return list;
@@ -594,7 +597,8 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			"3. ideas: take the first idea in toMake (the list is in order of plannedOn, earliest first). Do not make a title that is in made.",
 			"4. Make the video on your own machine as the creator guide says, test the draft as the viewer test guide says, and write the title, description and tags as the SEO guide says.",
 			"5. Upload through the upload calls in the list of calls, in the order they give. The app holds the YouTube sign-in and opens the upload for you.",
-			"6. After the video is public: report to see the numbers, and lesson to add what was learned.");
+			"6. After the video is public: report to see the numbers, and lesson to add what was learned.",
+			"7. When the channel's blog is on (blog: on in channels) and the video is on YouTube: blog-check, then blog-publish. The app holds the blog sign-in and posts for you.");
 
 	private static final List<String> RULES = List.of(
 			"The key reaches the video part and the channel's blog posts only. Banks, investments and other money data cannot be reached with it.",

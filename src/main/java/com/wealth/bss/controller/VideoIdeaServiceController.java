@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfVideoIdeaServiceContract;
 import com.wealth.bss.serviceinterface.IfAiAccessService;
+import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfCharacterService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
@@ -38,10 +39,12 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfRenderService renderService;
 	private final IfCharacterService characterService;
 	private final IfVideoGuideService videoGuideService;
+	private final IfChannelBlogService channelBlogService;
 	private final ApiResponseTemplate responseTemplate;
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
-			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService) {
+			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService, IfChannelBlogService channelBlogService) {
+		this.channelBlogService = channelBlogService;
 		this.characterService = characterService;
 		this.renderService = renderService;
 		this.videoIdeaService = videoIdeaService;
@@ -115,6 +118,48 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelYoutubeConnectFinish(VideoChannelConnectDto request) throws KarthiException {
 		LOGGER.info("Entering Video channel YouTube connect finish");
 		return responseTemplate.apires(videoChannelService.connectYoutubeFinish(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelConnectDto, Void>> channelBlogConnectUrl(VideoChannelConnectDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog connect start");
+		return responseTemplate.apires(channelBlogService.connectUrl(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogConnectFinish(VideoChannelConnectDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog connect finish");
+		return responseTemplate.apires(channelBlogService.connectFinish(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> setChannelBlog(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog set");
+		return responseTemplate.apires(channelBlogService.set(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogs(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blogs");
+		return responseTemplate.apires(channelBlogService.blogs(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> channelBlogPosts(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog posts");
+		return responseTemplate.apires(channelBlogService.posts(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> checkChannelBlog(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog check");
+		return responseTemplate.apires(channelBlogService.check(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelBlog(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog forget");
+		return responseTemplate.apires(channelBlogService.forget(request), BaseError.Success);
 	}
 
 	@Override

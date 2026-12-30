@@ -17,6 +17,10 @@ public final class ChannelCountQueryConstants {
 			+ "ON CONFLICT (CHANNEL_ID, SOURCE, DAY) DO UPDATE SET ITEMS = EXCLUDED.ITEMS, VIEWS = EXCLUDED.VIEWS, LIKES = EXCLUDED.LIKES, COMMENTS = EXCLUDED.COMMENTS, "
 			+ "SUBSCRIBERS = COALESCE(EXCLUDED.SUBSCRIBERS, WEALTH_CHANNEL_COUNTS.SUBSCRIBERS), COUNTED_AT = NOW()";
 
+	// The day's count of a channel's own blog, made by the app: posts online and all page views. What Google Search sent for the day stays.
+	public static final String SAVE_BLOG = "INSERT INTO WEALTH_CHANNEL_COUNTS (CHANNEL_ID, SOURCE, DAY, ITEMS, VIEWS) VALUES (CAST(? AS UUID), 'blog', ?, ?, ?) "
+			+ "ON CONFLICT (CHANNEL_ID, SOURCE, DAY) DO UPDATE SET ITEMS = EXCLUDED.ITEMS, VIEWS = EXCLUDED.VIEWS, COUNTED_AT = NOW()";
+
 	// The search phrases and origins go on the channel's newest YouTube count, as the laptop's report wrote them.
 	public static final String SAVE_YOUTUBE_LISTS = "UPDATE WEALTH_CHANNEL_COUNTS SET SEARCHES = CAST(? AS JSONB), ORIGINS = CAST(? AS JSONB) WHERE CHANNEL_ID = CAST(? AS UUID) AND SOURCE = 'youtube' "
 			+ "AND DAY = (SELECT MAX(DAY) FROM WEALTH_CHANNEL_COUNTS WHERE CHANNEL_ID = CAST(? AS UUID) AND SOURCE = 'youtube')";

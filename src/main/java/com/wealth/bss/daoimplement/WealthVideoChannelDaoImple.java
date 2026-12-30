@@ -147,6 +147,51 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	}
 
 	@Override
+	public BlogSignin findBlogSignin(String userId, String id) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_BLOG_SIGNIN, (rs, n) -> new BlogSignin(id, rs.getString("BLOG_SIGNIN_ENC"), rs.getString("BLOG_ID"), rs.getBoolean("BLOG_ON")), id, userId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public List<BlogSignin> findBlogSigninsDue(Instant checkedBefore) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_BLOG_SIGNINS_DUE, (rs, n) -> new BlogSignin(rs.getString("ID"), rs.getString("BLOG_SIGNIN_ENC"), rs.getString("BLOG_ID"), rs.getBoolean("BLOG_ON")), Timestamp.from(checkedBefore));
+	}
+
+	@Override
+	@Transactional
+	public void saveBlogSigninCheck(String id, String status) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_BLOG_SIGNIN_CHECK, status, id);
+	}
+
+	@Override
+	@Transactional
+	public boolean saveBlogConnect(String userId, String id, String stored, boolean keepBlog) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.SAVE_BLOG_CONNECT, stored, keepBlog, keepBlog, keepBlog, id, userId) == 1;
+	}
+
+	@Override
+	@Transactional
+	public boolean saveBlog(String userId, String id, String blogId, String url, String name) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.SAVE_BLOG, blogId, url, name, id, userId) == 1;
+	}
+
+	@Override
+	@Transactional
+	public boolean setBlogOn(String userId, String id, boolean on) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.SET_BLOG_ON, on, id, userId) == 1;
+	}
+
+	@Override
+	@Transactional
+	public boolean clearBlog(String userId, String id) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoChannelQueryConstants.CLEAR_BLOG, id, userId) == 1;
+	}
+
+	@Override
 	public long[] removalLoad(String userId, String id) {
 		return jdbcTemplate.query(VideoChannelQueryConstants.REMOVAL_LOAD, (rs, row) -> new long[] { rs.getLong("IDEAS"), rs.getLong("GUIDES"), rs.getLong("UPLOADS"),
 				rs.getLong("OWN_KEYS"), rs.getLong("SHARED_KEYS"), rs.getLong("OLDEST") }, id, userId).stream().findFirst().orElse(null);
@@ -180,6 +225,14 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		channel.setYoutubeRights(rights(rs.getString("YOUTUBE_SIGNIN_RIGHTS")));
 		channel.setYoutubeSigninAt(rs.getString("YOUTUBE_SIGNIN_AT"));
 		channel.setYoutubeCheckedAt(rs.getString("YOUTUBE_SIGNIN_CHECKED_AT"));
+		channel.setBlogOn(rs.getBoolean("BLOG_ON"));
+		channel.setBlogId(rs.getString("BLOG_ID"));
+		channel.setBlogUrl(rs.getString("BLOG_URL"));
+		channel.setBlogName(rs.getString("BLOG_NAME"));
+		channel.setBlogSignin(rs.getString("BLOG_SIGNIN_STATUS"));
+		channel.setBlogSigninAt(rs.getString("BLOG_SIGNIN_AT"));
+		channel.setBlogCheckedAt(rs.getString("BLOG_SIGNIN_CHECKED_AT"));
+		channel.setBlogLaptop(rs.getBoolean("BLOG_LAPTOP"));
 		return channel;
 	}
 
