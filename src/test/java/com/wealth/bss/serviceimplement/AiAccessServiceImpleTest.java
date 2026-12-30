@@ -160,6 +160,7 @@ class AiAccessServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.view());
 		assertThrows(KarthiException.class, () -> service.create(wanted("Claude")));
 		assertThrows(KarthiException.class, () -> service.revoke(withId(KEY_ID)));
+		assertThrows(KarthiException.class, () -> service.remove(withId(KEY_ID)));
 		assertThrows(KarthiException.class, () -> service.calls(null));
 		verifyNoInteractions(dao);
 	}
@@ -248,6 +249,17 @@ class AiAccessServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.revoke(withId("k1")));
 		assertThrows(KarthiException.class, () -> service.revoke(null));
 		verify(dao, times(2)).revoke(any(), any());
+	}
+
+	@Test
+	void aKeyIsRemovedOnce() {
+		when(dao.remove(any(), eq(KEY_ID))).thenReturn(true, false);
+		assertEquals(AiAccessServiceImple.NOTE_REMOVED, service.remove(withId(KEY_ID)).getNote());
+		assertEquals(AiAccessServiceImple.NOTE_ALREADY_REMOVED, service.remove(withId(KEY_ID)).getNote());
+		assertThrows(KarthiException.class, () -> service.remove(withId("k1")));
+		assertThrows(KarthiException.class, () -> service.remove(null));
+		verify(dao, times(2)).remove(any(), any());
+		verify(dao, never()).revoke(any(), any());
 	}
 
 	@Test

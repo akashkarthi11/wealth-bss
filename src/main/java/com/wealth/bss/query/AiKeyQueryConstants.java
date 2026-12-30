@@ -19,6 +19,9 @@ public final class AiKeyQueryConstants {
 	// Only the user's own key, and only once.
 	public static final String REVOKE = "UPDATE WEALTH_AI_KEYS SET REVOKED_AT = NOW() WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID) AND REVOKED_AT IS NULL";
 
+	// Only the user's own key. The log of its calls goes with it; an upload record made with it stays, without a key.
+	public static final String REMOVE = "DELETE FROM WEALTH_AI_KEYS WHERE ID = CAST(? AS UUID) AND USER_ID = CAST(? AS UUID)";
+
 	// The key a caller shows, by its SHA-256, with what decides whether it still works.
 	public static final String FIND_BY_HASH = "SELECT CAST(K.ID AS TEXT) AS ID, CAST(K.USER_ID AS TEXT) AS USER_ID, K.NAME, K.CHANNEL_IDS IS NULL AS ALL_CHANNELS, ARRAY_TO_STRING(K.CHANNEL_IDS, ',') AS CHANNEL_IDS, "
 			+ "K.REVOKED_AT IS NOT NULL AS CUT, U.ACTIVE AS USER_ACTIVE, U.ROLE AS USER_ROLE FROM WEALTH_AI_KEYS K JOIN WEALTH_USERS U ON U.ID = K.USER_ID WHERE K.KEY_HASH = ?";

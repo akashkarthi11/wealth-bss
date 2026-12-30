@@ -95,6 +95,8 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	static final String NOTE_TOO_MANY_KEYS = "You can have at most 10 keys. Cut one first.";
 	static final String NOTE_CUT = "The key is cut. It stops working at once.";
 	static final String NOTE_ALREADY_CUT = "This key was already cut.";
+	static final String NOTE_REMOVED = "The key is removed, with the record of what it did.";
+	static final String NOTE_ALREADY_REMOVED = "This key was already removed.";
 	static final String NOTE_KEY_INVALID = "The key is not valid or was cut.";
 	static final String NOTE_TOO_MANY_WRONG = "Too many wrong keys from this address. Try again in an hour.";
 	static final String NOTE_TOO_MANY_CALLS = "This key made too many calls in the last hour. Try again later.";
@@ -193,6 +195,14 @@ public class AiAccessServiceImple implements IfAiAccessService {
 		String userId = RequestHeaderUtil.getUserId();
 		boolean cut = dao.revoke(userId, id(request));
 		return read(userId, channelDao.findByUser(userId), cut ? NOTE_CUT : NOTE_ALREADY_CUT);
+	}
+
+	@Override
+	public AiKeysDto remove(AiKeyDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		String userId = RequestHeaderUtil.getUserId();
+		boolean removed = dao.remove(userId, id(request));
+		return read(userId, channelDao.findByUser(userId), removed ? NOTE_REMOVED : NOTE_ALREADY_REMOVED);
 	}
 
 	@Override

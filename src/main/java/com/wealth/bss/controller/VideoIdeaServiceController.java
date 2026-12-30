@@ -136,6 +136,12 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<AiKeysDto, Void>> removeAiKey(AiKeyDto request) throws KarthiException {
+		LOGGER.info("Entering AI key remove");
+		return responseTemplate.apires(aiAccessService.remove(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeyCalls(AiKeyDto request) throws KarthiException {
 		LOGGER.info("Entering AI key calls");
 		return responseTemplate.apires(aiAccessService.calls(request), BaseError.Success);

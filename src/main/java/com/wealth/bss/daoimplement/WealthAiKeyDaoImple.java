@@ -54,6 +54,13 @@ public class WealthAiKeyDaoImple extends WealthBaseDaoImple implements IfWealthA
 	}
 
 	@Override
+	@Transactional
+	public boolean remove(String userId, String id) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(AiKeyQueryConstants.REMOVE, id, userId) == 1;
+	}
+
+	@Override
 	public Key findByHash(String keyHash) {
 		return jdbcTemplate.query(AiKeyQueryConstants.FIND_BY_HASH, (rs, n) -> new Key(rs.getString("ID"), rs.getString("USER_ID"), rs.getString("NAME"), rs.getBoolean("ALL_CHANNELS"),
 				ids(rs.getString("CHANNEL_IDS")), rs.getBoolean("CUT"), rs.getBoolean("USER_ACTIVE"), rs.getString("USER_ROLE")), keyHash).stream().findFirst().orElse(null);

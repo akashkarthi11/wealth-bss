@@ -22,6 +22,9 @@ public interface IfWealthAiKeyDao {
 	// Cuts the user's own key; false when it is not theirs or was cut before.
 	boolean revoke(String userId, String id);
 
+	// Deletes the user's own key with the log of its calls; false when it is not theirs or is gone.
+	boolean remove(String userId, String id);
+
 	// The key with this hash, or null.
 	Key findByHash(String keyHash);
 

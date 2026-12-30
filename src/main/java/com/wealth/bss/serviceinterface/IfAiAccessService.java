@@ -18,6 +18,9 @@ public interface IfAiAccessService {
 	// Cuts the key with this id; it stops working at once.
 	AiKeysDto revoke(AiKeyDto request);
 
+	// Deletes the key with this id for good, cut or not, with the log of its calls.
+	AiKeysDto remove(AiKeyDto request);
+
 	// The keys and the newest calls; with an id, the calls of that key only.
 	AiKeysDto calls(AiKeyDto request);
 

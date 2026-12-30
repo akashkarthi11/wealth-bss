@@ -90,6 +90,10 @@ public interface IfVideoIdeaServiceContract {
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_REVOKE)
 	ResponseEntity<ApiResponse<AiKeysDto, Void>> revokeAiKey(@RequestBody AiKeyDto request) throws KarthiException;
 
+	// Only the id is read. The key goes for good, with the log of its calls.
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_REMOVE)
+	ResponseEntity<ApiResponse<AiKeysDto, Void>> removeAiKey(@RequestBody AiKeyDto request) throws KarthiException;
+
 	// The newest calls; with an id, of that key only.
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEY_CALLS)
 	ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeyCalls(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
