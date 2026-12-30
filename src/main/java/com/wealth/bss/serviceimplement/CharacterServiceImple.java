@@ -316,10 +316,12 @@ public class CharacterServiceImple implements IfCharacterService {
 	private AiCallResultDto approved(String userId) {
 		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
 		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
+		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
 		List<Map<String, Object>> list = dao.findCharacters(userId).stream().map(c -> {
 			int version = versions.stream().filter(v -> v.characterId().equals(c.id()) && "approved".equals(v.state())).mapToInt(IfWealthCharacterDao.Version::version).max().orElse(0);
 			int size = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version && "model".equals(f.kind())).mapToInt(IfWealthCharacterDao.FileInfo::size).findFirst().orElse(0);
-			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size);
+			List<String> channels = links.stream().filter(l -> c.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList();
+			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size, "channels", channels, "details", read(c.details()));
 		}).filter(m -> (int) m.get("version") > 0).toList();
 		return result("character-list", "ok", "", map("characters", list));
 	}

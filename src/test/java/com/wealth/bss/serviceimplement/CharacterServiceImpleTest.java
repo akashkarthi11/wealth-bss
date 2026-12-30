@@ -105,6 +105,16 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void theLaptopLearnsWhichChannelsUseAnApprovedCharacter() {
+		version("approved");
+		when(dao.findChannels(any())).thenReturn(List.of(new IfWealthCharacterDao.Link(ID, "channel-a")));
+		var one = (Map<?, ?>) ((List<?>) service.laptop("user", "other", "character-list", Map.of()).getData().get("characters")).get(0);
+		assertEquals(List.of("channel-a"), one.get("channels"));
+		version("check");
+		assertEquals(List.of(), service.laptop("user", "other", "character-list", Map.of()).getData().get("characters"));
+	}
+
+	@Test
 	void aLaptopNotTickedToDesignGetsNothing() {
 		assertEquals("refused", service.laptop("user", "other", "design-next", Map.of()).getCode());
 		verify(dao, never()).claim(anyString(), anyString());
