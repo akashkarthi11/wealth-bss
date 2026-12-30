@@ -31,7 +31,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.nexus.service.IfNexusReadService;
 import com.wealth.bss.serviceinterface.IfAccountsService;
-import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.assembler.GenericAssembler;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -70,13 +69,10 @@ public class AccountsServiceImple implements IfAccountsService {
 	private final IfWealthAccountSplitDao wealthAccountSplitDao;
 	private final IfWealthInvestmentDao wealthInvestmentDao;
 	private final IfNexusReadService nexusReadService;
-	private final IfRequestContextService requestContextService;
 
 	public AccountsServiceImple(IfWealthAccountDao wealthAccountDao, IfWealthAccountBalanceDao wealthAccountBalanceDao,
-			IfWealthAccountSplitDao wealthAccountSplitDao, IfWealthInvestmentDao wealthInvestmentDao, IfNexusReadService nexusReadService,
-			IfRequestContextService requestContextService) {
+			IfWealthAccountSplitDao wealthAccountSplitDao, IfWealthInvestmentDao wealthInvestmentDao, IfNexusReadService nexusReadService) {
 		this.nexusReadService = nexusReadService;
-		this.requestContextService = requestContextService;
 		this.wealthAccountDao = wealthAccountDao;
 		this.wealthAccountBalanceDao = wealthAccountBalanceDao;
 		this.wealthAccountSplitDao = wealthAccountSplitDao;
@@ -188,10 +184,7 @@ public class AccountsServiceImple implements IfAccountsService {
 		String methodName = "create";
 		LOGGER.info(WealthServiceConstants.ENTERING + methodName);
 		WealthAccountSubtypeEntity subtype = request == null || request.getSubtype() == null ? null : subtypesByCode().get(request.getSubtype().trim());
-		// Any user may add an investment account (valued by holdings); every other type stays admin only.
-		if (!holdingsValued(subtype)) {
-			requestContextService.requireAdmin();
-		}
+		// Any signed-in user adds an account of any type; it is saved under the caller's own user id.
 		if (request == null) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
@@ -251,7 +244,6 @@ public class AccountsServiceImple implements IfAccountsService {
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
-		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -313,7 +305,6 @@ public class AccountsServiceImple implements IfAccountsService {
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
-		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -357,7 +348,6 @@ public class AccountsServiceImple implements IfAccountsService {
 		PaginationDto paginationDto = caller();
 		paginationDto.setId(request.getAccountId());
 		WealthAccountEntity account = wealthAccountDao.findById(paginationDto);
-		requireAdminUnlessHoldings(account);
 		if (account == null) {
 			throw new KarthiException(BaseError.WEALTH_ACCOUNT_NOT_FOUND);
 		}
@@ -378,13 +368,6 @@ public class AccountsServiceImple implements IfAccountsService {
 		evictAccountViews(change.getUserId());
 		LOGGER.info(WealthServiceConstants.EXITING + methodName);
 		return toAccount(saved, subtypesByCode().get(saved.getSubtypeCode()), null);
-	}
-
-	// The caller's own investment account (valued by holdings) is open to any user; any other account, or none found, needs an admin.
-	private void requireAdminUnlessHoldings(WealthAccountEntity account) {
-		if (account == null || !holdingsValued(subtypesByCode().get(account.getSubtypeCode()))) {
-			requestContextService.requireAdmin();
-		}
 	}
 
 	// Edits the institution, name and masked identifier of the caller's own active investment account; the account key and every other column stay.

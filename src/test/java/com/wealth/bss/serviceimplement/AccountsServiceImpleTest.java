@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,7 +26,6 @@ import com.wealth.bss.common.model.dao.IfWealthInvestmentDao;
 import com.wealth.bss.common.model.dto.PaginationDto;
 import com.wealth.bss.common.model.entity.WealthAccountBalanceEntity;
 import com.wealth.bss.nexus.service.IfNexusReadService;
-import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.model.dto.CachedValueDto;
 import com.wealth.bss.common.model.entity.WealthAccountEntity;
 import com.wealth.bss.common.model.entity.WealthAccountSplitBalanceEntity;
@@ -55,7 +53,6 @@ class AccountsServiceImpleTest {
 	private IfWealthAccountSplitDao splits;
 	private IfWealthInvestmentDao investments;
 	private IfNexusReadService nexus;
-	private IfRequestContextService context;
 	private AccountsServiceImple service;
 
 	@BeforeEach
@@ -66,8 +63,7 @@ class AccountsServiceImpleTest {
 		investments = mock(IfWealthInvestmentDao.class);
 		nexus = mock(IfNexusReadService.class);
 		nexusPassesThrough(nexus);
-		context = mock(IfRequestContextService.class);
-		service = new AccountsServiceImple(accounts, balances, splits, investments, nexus, context);
+		service = new AccountsServiceImple(accounts, balances, splits, investments, nexus);
 		RequestHeaderUtil.setUserId(USER_ID);
 		when(accounts.findAllSubtypes()).thenReturn(List.of(subtype("savings", "CASA"), subtype("fd", "INVESTMENT"), subtype("card", "LIABILITY")));
 	}
@@ -437,7 +433,7 @@ class AccountsServiceImpleTest {
 		return m;
 	}
 
-	// ---- adding an account (admin) ----
+	// ---- adding an account (any signed-in user, for themselves) ----
 
 	private WealthAccountSubtypeEntity typed(String code, String category) {
 		return subtype(code, category);
@@ -461,7 +457,7 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
-	void anAdminAddsAnAccountForThemselvesAndTheCachedListsAreDropped() {
+	void aUserAddsABankAccountForThemselvesAndTheCachedListsAreDropped() {
 		knownTypes();
 		AccountCreateRequestDto request = newAccount("savings", "  HDFC Bank ", "Main account");
 		request.setMaskedIdentifier("1234");
@@ -487,15 +483,6 @@ class AccountsServiceImpleTest {
 
 		verify(accounts).insert(argThat(e -> "digital_gold".equals(e.getSubtypeCode()) && "INR".equals(e.getCurrency())));
 		verify(accounts).insert(argThat(e -> "us_brokerage".equals(e.getSubtypeCode()) && "USD".equals(e.getCurrency())));
-	}
-
-	@Test
-	void aNonAdminAddsNothing() {
-		knownTypes();
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
-
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.create(newAccount("savings", "HDFC", "Main"))).getMessage());
-		verify(accounts, never()).insert(any());
 	}
 
 	@Test
@@ -546,7 +533,7 @@ class AccountsServiceImpleTest {
 		verify(nexus, never()).evict(any(), any());
 	}
 
-	// ---- recording a balance and changing FD terms (admin) ----
+	// ---- recording a balance and changing FD terms (any signed-in user, own account) ----
 
 	private static final String ACCOUNT_ID = "11111111-2222-3333-4444-555555555555";
 
@@ -569,7 +556,7 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
-	void anAdminRecordsAVerifiedBalanceOnAFixedDepositAndTheListsAreDropped() {
+	void aUserRecordsAVerifiedBalanceOnTheirFixedDepositAndTheListsAreDropped() {
 		depositAccount("fixed_deposit", "active");
 
 		var result = service.recordBalance(balanceOf("105000.50", null));
@@ -630,16 +617,15 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
-	void aNonAdminRecordsNoBalanceAndChangesNoTerms() {
+	void fdTermsOfAnotherUsersAccountAreNotChanged() {
 		depositAccount("fixed_deposit", "active");
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
+		when(accounts.findById(any())).thenReturn(null);
 		com.wealth.common.model.dto.account.FdTermsRequestDto terms = new com.wealth.common.model.dto.account.FdTermsRequestDto();
 		terms.setAccountId(ACCOUNT_ID);
 		terms.setFdTerms(new FdTermsDto());
 
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.recordBalance(balanceOf("1", null))).getMessage());
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.updateFdTerms(terms)).getMessage());
-		verify(balances, never()).insert(any());
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.updateFdTerms(terms)).getMessage());
+		verify(accounts).findById(argThat(p -> USER_ID.equals(p.getUserId()) && ACCOUNT_ID.equals(p.getId())));
 		verify(accounts, never()).updateFdTerms(any());
 	}
 
@@ -696,20 +682,16 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
-	void aNonAdminCannotCloseAndAnUnknownOrOddStatusAccountIsRefused() {
+	void anotherUsersOrAnOddStatusAccountIsNotClosedOrReopened() {
 		com.wealth.common.model.dto.AccountIdRequestDto request = new com.wealth.common.model.dto.AccountIdRequestDto();
 		request.setAccountId(ACCOUNT_ID);
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.reopenAccount(request)).getMessage());
-		verify(accounts, never()).updateStatus(any());
-
-		org.mockito.Mockito.doNothing().when(context).requireAdmin();
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.closeAccount(null)).getMessage());
 		depositAccount("fixed_deposit", "pending");
 		assertEquals(BaseError.INVALID_REQUEST, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
 		when(accounts.findById(any())).thenReturn(null);
 		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
+		assertEquals(BaseError.WEALTH_ACCOUNT_NOT_FOUND, assertThrows(KarthiException.class, () -> service.reopenAccount(request)).getMessage());
+		verify(accounts, org.mockito.Mockito.atLeastOnce()).findById(argThat(p -> USER_ID.equals(p.getUserId()) && ACCOUNT_ID.equals(p.getId())));
 		verify(accounts, never()).updateStatus(any());
 	}
 
@@ -751,7 +733,6 @@ class AccountsServiceImpleTest {
 		service.updateBilling(billing(null, null));
 
 		verify(accounts).updateBilling(org.mockito.ArgumentMatchers.argThat(e -> e.getBillDay() == null && e.getDueDay() == null));
-		org.mockito.Mockito.verify(context, org.mockito.Mockito.never()).requireAdmin();
 	}
 
 	@Test
@@ -808,7 +789,6 @@ class AccountsServiceImpleTest {
 		verify(nexus).evict("accounts-overview", USER_ID);
 		verify(nexus).evict("bill-alerts", USER_ID);
 		verify(nexus).evict("interest-view", USER_ID);
-		verify(context, org.mockito.Mockito.never()).requireAdmin();
 		assertEquals(new BigDecimal("12000.50"), dto.getBilledAmount());
 		assertEquals(new BigDecimal("100000"), dto.getCreditLimit());
 	}
@@ -944,7 +924,7 @@ class AccountsServiceImpleTest {
 		verify(balances).insert(argThat(e -> new BigDecimal("25002").compareTo(e.getBalance()) == 0 && e.getNote() == null));
 	}
 
-	// ---- investment accounts open to any signed-in user ----
+	// ---- investment and bank accounts are both open to any signed-in user ----
 
 	private com.wealth.common.model.dto.account.AccountUpdateRequestDto updateOf(String institution, String name, String masked) {
 		com.wealth.common.model.dto.account.AccountUpdateRequestDto request = new com.wealth.common.model.dto.account.AccountUpdateRequestDto();
@@ -956,49 +936,47 @@ class AccountsServiceImpleTest {
 	}
 
 	@Test
-	void aNonAdminAddsAnInvestmentAccountButNotABankAccount() {
+	void aUserAddsAnInvestmentAccountAndABankAccount() {
 		knownTypes();
 		WealthAccountSubtypeEntity demat = dematSubtype();
 		WealthAccountSubtypeEntity savings = typed("savings", "CASA");
 		savings.setValuation("balance");
 		when(accounts.findAllSubtypes()).thenReturn(List.of(demat, savings));
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
 
 		var created = service.create(newAccount("demat_equity", "Zerodha", "Demat"));
+		var bank = service.create(newAccount("savings", "HDFC", "Main"));
 
 		assertEquals("demat_equity", created.getSubtypeCode());
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.create(newAccount("savings", "HDFC", "Main"))).getMessage());
-		verify(accounts, org.mockito.Mockito.times(1)).insert(any());
+		assertEquals("savings", bank.getSubtypeCode());
+		verify(accounts, org.mockito.Mockito.times(2)).insert(argThat(e -> USER_ID.equals(e.getUserId())));
 	}
 
 	@Test
-	void aNonAdminClosesAndReopensTheirOwnInvestmentAccountOnly() {
+	void aUserClosesTheirOwnInvestmentAccountAndTheirOwnBankAccount() {
 		depositAccount("demat_equity", "active");
 		when(accounts.updateStatus(any())).thenAnswer(invocation -> {
 			WealthAccountEntity saved = invocation.getArgument(0);
 			saved.setSubtypeCode("demat_equity");
 			return saved;
 		});
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
 		com.wealth.common.model.dto.AccountIdRequestDto request = new com.wealth.common.model.dto.AccountIdRequestDto();
 		request.setAccountId(ACCOUNT_ID);
 
 		assertEquals("closed", service.closeAccount(request).getStatus());
 
 		depositAccount("savings", "active");
-		assertEquals(BaseError.ADMIN_ONLY_ACTION, assertThrows(KarthiException.class, () -> service.closeAccount(request)).getMessage());
-		verify(accounts, org.mockito.Mockito.times(1)).updateStatus(any());
+		assertEquals("closed", service.closeAccount(request).getStatus());
+		verify(accounts, org.mockito.Mockito.times(2)).updateStatus(argThat(e -> USER_ID.equals(e.getUserId()) && ACCOUNT_ID.equals(e.getId()) && "closed".equals(e.getStatus())));
 	}
 
 	@Test
-	void aNonAdminEditsTheirOwnInvestmentAccountAndOnlyTheThreeTextsAreWritten() {
+	void aUserEditsTheirOwnInvestmentAccountAndOnlyTheThreeTextsAreWritten() {
 		depositAccount("demat_equity", "active");
 		when(accounts.updateDetails(any())).thenAnswer(invocation -> {
 			WealthAccountEntity saved = invocation.getArgument(0);
 			saved.setSubtypeCode("demat_equity");
 			return saved;
 		});
-		doThrow(new KarthiException(BaseError.ADMIN_ONLY_ACTION)).when(context).requireAdmin();
 
 		var dto = service.update(updateOf(" Zerodha ", " Kite ", "  "));
 
@@ -1007,7 +985,6 @@ class AccountsServiceImpleTest {
 		verify(nexus).evict("accounts-overview", USER_ID);
 		verify(nexus).evict("investments", USER_ID);
 		assertEquals("Zerodha", dto.getBankName());
-		verify(context, never()).requireAdmin();
 	}
 
 	@Test

@@ -29,8 +29,7 @@ public interface IfAccountsService {
 	// The same figures worked out for one user with no request behind it (the nightly net worth job); never cached.
 	AccountsOverviewDto overviewOf(String userId);
 
-	// Adds an account for the caller (the bank is the institution text, so a bank exists once it has an account). A fixed deposit may carry its terms. Admin only, except an investment account
-	// (a type valued by holdings), which any signed-in user may add.
+	// Adds an account for the caller (the bank is the institution text, so a bank exists once it has an account). A fixed deposit may carry its terms. Any signed-in user, any type.
 	// ACCOUNT_TYPE_INVALID, ACCOUNT_DETAILS_INVALID, ACCOUNT_CURRENCY_INVALID, FD_TERMS_INVALID, ACCOUNT_EXISTS (same institution, type and name).
 	AccountDto create(AccountCreateRequestDto request);
 
@@ -38,19 +37,19 @@ public interface IfAccountsService {
 	// ACCOUNT_DETAILS_INVALID for bad text, WEALTH_ACCOUNT_NOT_FOUND for another user's or a non-investment or inactive account.
 	AccountDto update(AccountUpdateRequestDto request);
 
-	// Admin only. Records a balance for one of the caller's active accounts that is valued by balance (not by holdings). status is verified (from the bank) or reported (an
+	// Any signed-in user. Records a balance for one of the caller's active accounts that is valued by balance (not by holdings). status is verified (from the bank) or reported (an
 	// estimate); pending_reconciliation is never used. asOf defaults to now and must not be in the future. A second balance at the same moment is not stored (stored = false).
 	// A verified, newer balance of a savings or current account is also copied onto the account row. dryRun stores nothing.
 	BalanceRecordResultDto recordBalance(BalanceRecordRequestDto request);
 
-	// Admin only. Changes the terms of one of the caller's fixed deposits; a term that is not sent keeps its value. FD_TERMS_INVALID for another type or terms that do not fit.
+	// Any signed-in user. Changes the terms of one of the caller's fixed deposits; a term that is not sent keeps its value. FD_TERMS_INVALID for another type or terms that do not fit.
 	AccountDto updateFdTerms(FdTermsRequestDto request);
 
-	// Admin only. Closes one of the caller's active accounts: it leaves the totals, interest stops and it is listed under closed accounts; its history stays. Closing a closed account
+	// Any signed-in user. Closes one of the caller's active accounts: it leaves the totals, interest stops and it is listed under closed accounts; its history stays. Closing a closed account
 	// changes nothing. WEALTH_ACCOUNT_NOT_FOUND for another user's account, INVALID_REQUEST for an account that is neither active nor closed.
 	AccountDto closeAccount(AccountIdRequestDto request);
 
-	// Admin only. The reverse of closeAccount: a closed account becomes active again.
+	// Any signed-in user. The reverse of closeAccount: a closed account becomes active again.
 	AccountDto reopenAccount(AccountIdRequestDto request);
 
 	// The caller sets the bill day and the payment due day (each 1 to 31, a day left out clears it) of one of their own active card or loan accounts. ACCOUNT_BILLING_INVALID for a day outside 1 to 31 or
