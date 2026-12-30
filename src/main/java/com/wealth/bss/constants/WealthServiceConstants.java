@@ -579,6 +579,15 @@ public final class WealthServiceConstants {
 	public static final String REWARDS_OFFERS = "/offers";
 	public static final String REWARDS_OFFER_SAVE = "/offers/save";
 	public static final String REWARDS_OFFER_DELETE = "/offers/delete";
+	public static final String GROWW = "groww";
+	public static final String GROWW_BASE = "/wealth-service/api/v1/groww";
+	public static final String GROWW_TOKEN_PATH = "/v1/token/api/access";
+	public static final String GROWW_HOLDINGS_PATH = "/v1/holdings/user";
+	public static final String GROWW_ACCOUNT_KEY = "groww-demat";
+	public static final String GROWW_BANK_NAME = "Groww";
+	public static final int GROWW_TOKEN_MAX = 2000;
+	public static final int GROWW_TOKEN_END_HOUR = 6;
+	public static final long GROWW_AUTO_RETRY_MILLIS = 30 * 60_000L;
 
 	// Tax: the signed-in user's income tax estimate for one tax year (the year it starts in), from their transactions, what they typed in, and the rules of the year.
 	public static final String TAX_BASE = "/wealth-service/api/v1/tax";
