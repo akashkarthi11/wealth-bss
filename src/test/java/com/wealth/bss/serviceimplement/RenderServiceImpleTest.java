@@ -53,6 +53,10 @@ class RenderServiceImpleTest {
 				mock(com.wealth.bss.common.model.dao.IfWealthCharacterDao.class), dir.toString());
 	}
 
+	private static IfWealthRenderDao.Laptop laptopWith(String health) {
+		return new IfWealthRenderDao.Laptop("laptop", "Laptop B", "abcd", null, null, null, true, health);
+	}
+
 	private AiCallResultDto call(String name, Map<String, Object> data) {
 		AiCallRequestDto request = new AiCallRequestDto();
 		request.setKey(KEY);
@@ -63,6 +67,18 @@ class RenderServiceImpleTest {
 
 	private Map<String, Object> piece(long offset, String text) {
 		return Map.of("jobId", JOB, "part", 1, "offset", offset, "bytes", Base64.getEncoder().encodeToString(text.getBytes()));
+	}
+
+	@Test
+	void videoProgressIsKeptBesideHealthAndSurvivesTheNextReport() {
+		when(dao.findLaptops("user")).thenReturn(List.of(laptopWith("{\"os\":\"Windows\"}")));
+		assertTrue(call("video-progress", Map.of("text", " 40% · scene 5 ")).isOk());
+		verify(dao).saveHealth("laptop", "{\"os\":\"Windows\",\"video\":\"40% · scene 5\"}");
+		when(dao.findLaptops("user")).thenReturn(List.of(laptopWith("{\"video\":\"40% · scene 5\"}")));
+		assertTrue(call("health", Map.of("os", "Linux", "video", "from health")).isOk());
+		verify(dao).saveHealth("laptop", "{\"os\":\"Linux\",\"video\":\"40% · scene 5\"}");
+		assertTrue(call("video-progress", Map.of("text", "")).isOk());
+		verify(dao).saveHealth("laptop", "{}");
 	}
 
 	@Test

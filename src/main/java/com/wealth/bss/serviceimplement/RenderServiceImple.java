@@ -16,6 +16,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -206,6 +207,8 @@ public class RenderServiceImple implements IfRenderService {
 			switch (call) {
 			case "health":
 				return health(key, data);
+			case "video-progress":
+				return videoProgress(key, data);
 			case "job-start":
 				return start(key, data);
 			case "job":
@@ -241,8 +244,29 @@ public class RenderServiceImple implements IfRenderService {
 				kept.put(name, text.length() > 120 ? text.substring(0, 120) : text);
 			}
 		}
+		Object video = storedHealth(key).get("video");
+		if (video != null) {
+			kept.put("video", video);
+		}
 		dao.saveHealth(key.id(), JSON.writeValueAsString(kept));
 		return result("health", "ok", "Hello " + key.name(), new LinkedHashMap<>());
+	}
+
+	// How far the video this laptop is making has come; kept beside its health, and an empty line takes it away.
+	private AiCallResultDto videoProgress(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		Map<String, Object> kept = new LinkedHashMap<>(storedHealth(key));
+		String text = data != null && data.get("text") instanceof String s ? s.trim() : "";
+		if (text.isEmpty()) {
+			kept.remove("video");
+		} else {
+			kept.put("video", text.length() > 200 ? text.substring(0, 200) : text);
+		}
+		dao.saveHealth(key.id(), JSON.writeValueAsString(kept));
+		return result("video-progress", "ok", "", new LinkedHashMap<>());
+	}
+
+	private Map<String, Object> storedHealth(IfWealthRenderDao.Key key) {
+		return health(dao.findLaptops(key.userId()).stream().filter(one -> key.id().equals(one.id())).map(IfWealthRenderDao.Laptop::health).filter(Objects::nonNull).findFirst().orElse(null));
 	}
 
 	private AiCallResultDto start(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
