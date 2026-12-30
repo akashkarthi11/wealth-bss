@@ -271,7 +271,7 @@ class VideoIdeaServiceImpleTest {
 		assertEquals("Budget in plain words", second.getTitle());
 		assertEquals(1, second.getSources().size());
 		assertEquals("2027-02-01", second.getSources().get(0).getDate());
-		verify(dao).expireIdeas(CH, TODAY.minusDays(14));
+		verify(dao).expireIdeas(CH, TODAY.minusDays(4)); // found 5 days ago or earlier
 		verify(dao).finishRun("run-1", "done", 40, 2, "");
 	}
 

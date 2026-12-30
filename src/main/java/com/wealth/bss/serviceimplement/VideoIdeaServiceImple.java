@@ -94,7 +94,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int CANDIDATES = 10;
 	private static final int COVERED_DAYS = 120;
 	private static final int COVERED_MAX = 120;
-	private static final int PROPOSED_DAYS = 14;
+	private static final int PROPOSED_DAYS = 5;
 	private static final int LIST_DAYS = 30;
 	private static final int LIST_MAX = 200;
 	private static final int SLOT_SEARCH_DAYS = 90;
@@ -427,7 +427,7 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		String channelId = channel.getId();
 		int headlines = 0;
 		try {
-			dao.expireIdeas(channelId, today.minusDays(PROPOSED_DAYS));
+			dao.expireIdeas(channelId, today.minusDays(PROPOSED_DAYS - 1L));
 			List<String> covered = dao.findCoveredTitles(channelId, today.minusDays(COVERED_DAYS), COVERED_MAX);
 			VideoCheck check = videoCheck(country(channel));
 			ObjectNode request = mapper.createObjectNode();
