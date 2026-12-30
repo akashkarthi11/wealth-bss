@@ -56,6 +56,16 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	static final String NOTE_SIGNIN_UNSURE = "Google could not be asked just now. Try again in a while.";
 	static final String NOTE_SIGNIN_NONE = "The app keeps no YouTube sign-in for this channel.";
 	static final String NOTE_SIGNIN_FORGOTTEN = "The app has forgotten the sign-in.";
+	static final String NOTE_REMOVE_WHAT = "Removing %s deletes for good: %s, %s, %s, its numbers and the YouTube sign-in kept here.";
+	static final String NOTE_REMOVE_OWN_KEY = " 1 AI key made only for this channel is deleted too (tools that use it stop working).";
+	static final String NOTE_REMOVE_OWN_KEYS = " %d AI keys made only for this channel are deleted too (tools that use them stop working).";
+	static final String NOTE_REMOVE_SHARED_KEY = " 1 key shared with other channels stays and loses this channel.";
+	static final String NOTE_REMOVE_SHARED_KEYS = " %d keys shared with other channels stay and lose this channel.";
+	static final String NOTE_REMOVE_YOUTUBE = " The channel and its videos on YouTube are not touched.";
+	static final String NOTE_REMOVE_OLDEST = " This is the oldest channel of this Wealth: what is sent without a channel name (blog posts through an AI key, "
+			+ "the laptop's numbers) then goes to the next oldest channel.";
+	static final String NOTE_REMOVED = "Removed: %s.";
+	static final String NOTE_REMOVE_GONE = "This channel was already removed.";
 	static final String NOTE_CONNECT_NOT_SET_UP = "Connect with Google is not set up: the app has no Google client saved.";
 	static final String NOTE_CONNECT_NO_KEY = "This server cannot keep a sign-in just now.";
 	static final String NOTE_CONNECT_ENDED = "This connect link has ended or was already used. Start again from Channels.";
@@ -190,6 +200,24 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
 		String userId = RequestHeaderUtil.getUserId();
 		return read(userId, null, dao.clearSignin(userId, ownChannel(userId, request)) ? NOTE_SIGNIN_FORGOTTEN : NOTE_SIGNIN_NONE);
+	}
+
+	@Override
+	public VideoChannelsDto remove(VideoChannelDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		String userId = RequestHeaderUtil.getUserId();
+		VideoChannelDto mine = ownChannelRow(userId, request);
+		// The channel's own name typed back is the confirmation; without it nothing is removed.
+		if (request.getTitle() == null || !mine.getTitle().equals(request.getTitle().trim())) {
+			long[] load = dao.removalLoad(userId, mine.getId());
+			if (load == null) {
+				return read(userId, null, NOTE_REMOVE_GONE);
+			}
+			return read(userId, null, removalNote(mine.getTitle(), load));
+		}
+		boolean removed = dao.remove(userId, mine.getId());
+		LOGGER.info("Video channel remove | done=" + removed);
+		return removed ? read(userId, mine.getId(), String.format(NOTE_REMOVED, mine.getTitle())) : read(userId, null, NOTE_REMOVE_GONE);
 	}
 
 	@Override
@@ -361,11 +389,28 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 
 	// The id asked for, when it is one of the user's own channels; anything else is refused.
 	private String ownChannel(String userId, VideoChannelDto request) {
+		return ownChannelRow(userId, request).getId();
+	}
+
+	// The same check, giving the channel as it is stored.
+	private VideoChannelDto ownChannelRow(String userId, VideoChannelDto request) {
 		String id = request == null || request.getId() == null ? "" : request.getId().trim();
-		if (id.length() != ID_LENGTH || dao.findByUser(userId).stream().noneMatch(one -> one.getId().equals(id))) {
+		if (id.length() != ID_LENGTH) {
 			throw new KarthiException(BaseError.INVALID_REQUEST);
 		}
-		return id;
+		return dao.findByUser(userId).stream().filter(one -> one.getId().equals(id)).findFirst().orElseThrow(() -> new KarthiException(BaseError.INVALID_REQUEST));
+	}
+
+	// What a removal would delete, in words; a key line is only there when the channel has such keys.
+	private static String removalNote(String title, long[] load) {
+		return String.format(NOTE_REMOVE_WHAT, title, counted(load[0], "idea", "ideas"), counted(load[1], "guide version", "guide versions"), counted(load[2], "upload record", "upload records"))
+				+ (load[3] == 1 ? NOTE_REMOVE_OWN_KEY : load[3] > 1 ? String.format(NOTE_REMOVE_OWN_KEYS, load[3]) : "")
+				+ (load[4] == 1 ? NOTE_REMOVE_SHARED_KEY : load[4] > 1 ? String.format(NOTE_REMOVE_SHARED_KEYS, load[4]) : "")
+				+ NOTE_REMOVE_YOUTUBE + (load[5] == 1 ? NOTE_REMOVE_OLDEST : "");
+	}
+
+	private static String counted(long count, String one, String many) {
+		return count + " " + (count == 1 ? one : many);
 	}
 
 	// Asks Google and saves what it says: ok or ended. null = Google could not be asked, and the saved state stays as it is.

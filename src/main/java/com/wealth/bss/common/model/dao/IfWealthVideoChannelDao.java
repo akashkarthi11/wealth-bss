@@ -56,4 +56,12 @@ public interface IfWealthVideoChannelDao {
 
 	// Forgets the sign-in of the user's own channel; false when there was none.
 	boolean clearSignin(String userId, String id);
+
+	// What hangs on the user's own channel, in this order: ideas, guide versions, upload records, AI keys made only for it, keys shared with
+	// other channels, and 1 when it is the oldest channel of all (else 0). null when it is not the user's channel.
+	long[] removalLoad(String userId, String id);
+
+	// Removes the user's own channel with all that hangs on it and the AI keys made only for it; keys shared with other channels lose it.
+	// One statement, so it is all or nothing. false when the channel was already gone.
+	boolean remove(String userId, String id);
 }

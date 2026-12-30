@@ -189,6 +189,71 @@ class VideoChannelServiceImpleTest {
 	}
 
 	@Test
+	void removeWithoutTheNameOnlySaysWhatWouldGo() {
+		when(dao.removalLoad(any(), any())).thenReturn(new long[] { 87, 13, 3, 2, 1, 0 });
+
+		VideoChannelsDto view = service.remove(asked(MINE, null));
+
+		assertEquals("Removing Rupee Basics deletes for good: 87 ideas, 13 guide versions, 3 upload records, its numbers and the YouTube sign-in kept here."
+				+ " 2 AI keys made only for this channel are deleted too (tools that use them stop working). 1 key shared with other channels stays and loses this channel."
+				+ " The channel and its videos on YouTube are not touched.", view.getNote());
+		assertNull(view.getSavedId());
+		VideoChannelDto wrong = asked(MINE, null);
+		wrong.setTitle("rupee basics");
+		assertNull(service.remove(wrong).getSavedId());
+		verify(dao, never()).remove(any(), any());
+	}
+
+	@Test
+	void theOldestChannelGetsAnExtraWarning() {
+		when(dao.removalLoad(any(), any())).thenReturn(new long[] { 0, 0, 0, 0, 0, 1 });
+		String note = service.remove(asked(MINE, null)).getNote();
+		assertTrue(note.endsWith(VideoChannelServiceImple.NOTE_REMOVE_OLDEST));
+		// No keys hang on it: the note has no key line at all.
+		assertTrue(note.startsWith("Removing Rupee Basics deletes for good: 0 ideas, 0 guide versions, 0 upload records, its numbers and the YouTube sign-in kept here. The channel and its videos"));
+
+		when(dao.removalLoad(any(), any())).thenReturn(new long[] { 1, 1, 1, 1, 2, 0 });
+		assertEquals("Removing Rupee Basics deletes for good: 1 idea, 1 guide version, 1 upload record, its numbers and the YouTube sign-in kept here."
+				+ " 1 AI key made only for this channel is deleted too (tools that use it stop working). 2 keys shared with other channels stay and lose this channel."
+				+ " The channel and its videos on YouTube are not touched.", service.remove(asked(MINE, null)).getNote());
+	}
+
+	@Test
+	void removeWithTheChannelsOwnNameRemovesItAndGivesItsId() {
+		when(dao.remove(any(), any())).thenReturn(true);
+		VideoChannelDto named = asked(MINE, null);
+		named.setTitle(" Rupee Basics ");
+
+		VideoChannelsDto view = service.remove(named);
+
+		assertEquals(MINE, view.getSavedId());
+		assertEquals("Removed: Rupee Basics.", view.getNote());
+		verify(dao).remove(any(), org.mockito.ArgumentMatchers.eq(MINE));
+		verify(dao, never()).removalLoad(any(), any());
+	}
+
+	@Test
+	void aChannelThatWentAwayMeanwhileSaysSoAndAnotherUsersIsRefused() {
+		VideoChannelDto named = asked(MINE, null);
+		named.setTitle("Rupee Basics");
+		assertEquals(VideoChannelServiceImple.NOTE_REMOVE_GONE, service.remove(named).getNote());
+		assertEquals(VideoChannelServiceImple.NOTE_REMOVE_GONE, service.remove(asked(MINE, null)).getNote());
+		VideoChannelDto other = asked(OTHER, null);
+		other.setTitle("Rupee Basics");
+		assertThrows(KarthiException.class, () -> service.remove(other));
+		assertThrows(KarthiException.class, () -> service.remove(asked("short", null)));
+		assertThrows(KarthiException.class, () -> service.remove(null));
+		verify(dao, times(1)).remove(any(), any());
+	}
+
+	@Test
+	void removeNeedsTheVideoIdeasMenu() {
+		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireMenu("video-ideas");
+		assertThrows(KarthiException.class, () -> service.remove(asked(MINE, null)));
+		verifyNoInteractions(dao);
+	}
+
+	@Test
 	void theSigninCallsAreForAdminsOnly() {
 		doThrow(new KarthiException(BaseError.INVALID_REQUEST)).when(context).requireMenu("video-ideas");
 		assertThrows(KarthiException.class, () -> service.checkYoutube(asked(MINE, null)));

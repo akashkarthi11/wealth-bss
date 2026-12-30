@@ -141,6 +141,20 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		return jdbcTemplate.update(VideoChannelQueryConstants.CLEAR_SIGNIN, id, userId) == 1;
 	}
 
+	@Override
+	public long[] removalLoad(String userId, String id) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.REMOVAL_LOAD, (rs, row) -> new long[] { rs.getLong("IDEAS"), rs.getLong("GUIDES"), rs.getLong("UPLOADS"),
+				rs.getLong("OWN_KEYS"), rs.getLong("SHARED_KEYS"), rs.getLong("OLDEST") }, id, userId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	@Transactional
+	public boolean remove(String userId, String id) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		Long channels = jdbcTemplate.queryForObject(VideoChannelQueryConstants.REMOVE, (rs, row) -> rs.getLong("CHANNELS"), id, userId);
+		return channels != null && channels == 1;
+	}
+
 	private static VideoChannelDto channel(ResultSet rs) throws SQLException {
 		VideoChannelDto channel = new VideoChannelDto();
 		channel.setId(rs.getString("ID"));

@@ -19,6 +19,10 @@ public interface IfVideoChannelService {
 	// Forgets the channel's kept YouTube sign-in. Google's own list of permissions is not changed.
 	VideoChannelsDto forgetYoutube(VideoChannelDto request);
 
+	// The id alone: note says what would go, nothing is removed. With the channel's own title: the channel, all that hangs on it and the AI keys made
+	// only for it are removed for good, savedId is its id; keys shared with other channels lose it. YouTube itself is not touched.
+	VideoChannelsDto remove(VideoChannelDto request);
+
 	// Google's page for connecting the YouTube of one of the user's channels (id and redirectUri); a start not done says why in note.
 	VideoChannelConnectDto connectYoutubeUrl(VideoChannelConnectDto request);
 

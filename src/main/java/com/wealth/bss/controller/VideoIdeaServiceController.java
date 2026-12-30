@@ -100,6 +100,12 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	}
 
 	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> removeChannel(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel remove");
+		return responseTemplate.apires(videoChannelService.remove(request), BaseError.Success);
+	}
+
+	@Override
 	public ResponseEntity<ApiResponse<VideoChannelConnectDto, Void>> channelYoutubeConnectUrl(VideoChannelConnectDto request) throws KarthiException {
 		LOGGER.info("Entering Video channel YouTube connect start");
 		return responseTemplate.apires(videoChannelService.connectYoutubeUrl(request), BaseError.Success);
