@@ -84,6 +84,32 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void aFormAddedToABuiltCharacterAsksForANewVersion() {
+		version("check");
+		var answer = service.owner(ask("add-form", Map.of("id", ID, "name", "Power", "when", "fights", "look", "blue glow")));
+		assertEquals(CharacterServiceImple.NOTE_FORM_ADDED, answer.getNote());
+		verify(dao).updateDetails(any(), eq(ID), eq("{\"kind\":\"Girl\",\"looks\":\"tall\",\"forms\":[{\"name\":\"Power\",\"when\":\"fights\",\"look\":\"blue glow\"}]}"));
+		verify(dao).insertVersion(ID, 2, "pending", "Add the \"Power\" form. Keep the other forms as they are.");
+		assertEquals(CharacterServiceImple.NOTE_FORM, service.owner(ask("add-form", Map.of("id", ID, "name", "normal", "look", "x"))).getNote());
+		version("designing");
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("add-form", Map.of("id", ID, "name", "Power", "look", "x"))).getNote());
+	}
+
+	@Test
+	void everyFormNeedsItsFrontPicture() {
+		when(dao.findCharacters(any())).thenReturn(List.of(new IfWealthCharacterDao.Character(ID, "Meera", "{\"forms\":[{\"name\":\"Power\"}]}")));
+		when(dao.fileSize(ID, 1, "front")).thenReturn(10L);
+		when(dao.fileSize(ID, 1, "model")).thenReturn(10L);
+		assertEquals("refused", service.laptop("user", "laptop", "design-done", Map.of("id", ID, "version", 1)).getCode());
+		when(dao.fileSize(ID, 1, "f2-front")).thenReturn(10L);
+		assertEquals("ok", service.laptop("user", "laptop", "design-done", Map.of("id", ID, "version", 1)).getCode());
+		byte[] jpeg = { (byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 0, 0, 0, 0, 0, 0 };
+		assertEquals("ok", service.laptop("user", "laptop", "design-chunk", piece("f2-front", 0, jpeg)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("f4-front", 0, jpeg)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-chunk", piece("f2-model", 0, jpeg)).getCode());
+	}
+
+	@Test
 	void aTickedChannelIsSavedAndListed() {
 		version("approved");
 		when(dao.findChannels(any())).thenReturn(List.of(new IfWealthCharacterDao.Link(ID, "channel-a")));

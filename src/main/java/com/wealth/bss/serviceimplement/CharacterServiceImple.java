@@ -1,11 +1,13 @@
 package com.wealth.bss.serviceimplement;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Service;
@@ -33,6 +35,9 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final long CLIP_MAX = 32L * 1024 * 1024;
 	static final List<String> REFERENCES = List.of("ref1", "ref2", "ref3");
 	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model", "clip");
+	// The normal form, and at most two more such as "Power"; their files are kept as f2-front, f3-model and so on.
+	static final int FORMS_MAX = 2;
+	private static final Pattern FORM_FILE = Pattern.compile("^(?:f([23])-)?([a-z]+)$");
 	static final Set<String> FIELDS = Set.of("kind", "age", "looks", "clothes", "colours", "carries", "role", "power", "famousFor", "personality", "line", "family", "speaks", "voice", "style", "never");
 	private static final Pattern ID = Pattern.compile("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$");
 
@@ -51,7 +56,11 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_NOT_DESIGNER = "This laptop is not ticked to design characters.";
 	static final String NOTE_NOTHING = "No character is waiting.";
 	static final String NOTE_NOT_YOURS = "This laptop does not hold that design.";
-	static final String NOTE_INCOMPLETE = "Send at least the front picture and model.glb.";
+	static final String NOTE_INCOMPLETE = "Send at least the front picture and model.glb, and a front picture of every form.";
+	static final String NOTE_FORM = "Give the form a new name of 1 to 20 letters and say what is different. A character has at most 3 forms.";
+	static final String NOTE_FORM_ADDED = "The form is added. A designer laptop will pick it up.";
+	static final String NOTE_FORM_KEPT = "The form is added.";
+	static final String NOTE_FORM_REMOVED = "The form is removed.";
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 	private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
@@ -105,6 +114,7 @@ public class CharacterServiceImple implements IfCharacterService {
 			map.put("id", one.id());
 			map.put("name", one.name());
 			map.put("details", read(one.details()));
+			map.put("refs", files.stream().filter(f -> one.id().equals(f.characterId()) && f.version() == 0).map(IfWealthCharacterDao.FileInfo::kind).toList());
 			map.put("channels", links.stream().filter(l -> one.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList());
 			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
 				Map<String, Object> version = new LinkedHashMap<>();
@@ -138,6 +148,18 @@ public class CharacterServiceImple implements IfCharacterService {
 				}
 			});
 		}
+		if (data.get("details") instanceof Map<?, ?> sent && sent.get("forms") instanceof List<?> asked) {
+			List<Map<String, Object>> forms = new ArrayList<>();
+			for (Object one : asked) {
+				Map<String, Object> form = one instanceof Map<?, ?> values ? form(forms, values.get("name"), values.get("when"), values.get("look")) : null;
+				if (form != null) {
+					forms.add(form);
+				}
+			}
+			if (!forms.isEmpty()) {
+				details.put("forms", forms);
+			}
+		}
 		if (!Boolean.TRUE.equals(data.get("confirmed"))) {
 			return result("create", "refused", NOTE_RIGHT, new LinkedHashMap<>());
 		}
@@ -168,7 +190,7 @@ public class CharacterServiceImple implements IfCharacterService {
 
 	private AiCallResultDto picture(String userId, Map<String, Object> data) {
 		String kind = text(data, "kind");
-		IfWealthCharacterDao.Piece piece = "model".equals(kind) ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), kind, 0, (int) PICTURE_MAX);
+		IfWealthCharacterDao.Piece piece = kind.endsWith("model") ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), kind, 0, (int) PICTURE_MAX);
 		if (piece == null) {
 			return result("file", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
@@ -180,7 +202,9 @@ public class CharacterServiceImple implements IfCharacterService {
 	// The test clip is too large for one answer, so the screen asks for it a piece at a time.
 	private AiCallResultDto clip(String userId, Map<String, Object> data) {
 		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
-		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), "clip", offset, CHUNK_MAX);
+		int form = number(data, "form");
+		String kind = form == 2 || form == 3 ? "f" + form + "-clip" : "clip";
+		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readFile(userId, id(data, "id"), number(data, "version"), kind, offset, CHUNK_MAX);
 		if (piece == null || offset >= piece.size()) {
 			return result("clip", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
@@ -201,6 +225,9 @@ public class CharacterServiceImple implements IfCharacterService {
 		IfWealthCharacterDao.Version latest = dao.findVersions(userId).stream().filter(v -> v.characterId().equals(id)).reduce((first, second) -> second).orElse(null);
 		if (latest == null) {
 			return list(userId, NOTE_NOT_NOW);
+		}
+		if ("add-form".equals(call) || "remove-form".equals(call)) {
+			return forms(userId, id, latest, "add-form".equals(call), data);
 		}
 		if ("send".equals(call)) {
 			boolean described = read(dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).map(IfWealthCharacterDao.Character::details).findFirst().orElse("{}")).containsKey("looks")
@@ -230,6 +257,62 @@ public class CharacterServiceImple implements IfCharacterService {
 		throw new KarthiException(BaseError.INVALID_REQUEST);
 	}
 
+	// Adding a form to a character that was already built asks for a new version; the approved one stays.
+	@SuppressWarnings("unchecked")
+	private AiCallResultDto forms(String userId, String id, IfWealthCharacterDao.Version latest, boolean add, Map<String, Object> data) {
+		IfWealthCharacterDao.Character character = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+		if (character == null || "designing".equals(latest.state())) {
+			return list(userId, NOTE_NOT_NOW);
+		}
+		Map<String, Object> details = new LinkedHashMap<>(read(character.details()));
+		List<Map<String, Object>> forms = new ArrayList<>(details.get("forms") instanceof List<?> kept ? (List<Map<String, Object>>) kept : List.of());
+		boolean built = "check".equals(latest.state()) || "approved".equals(latest.state());
+		if (add) {
+			Map<String, Object> form = form(forms, data.get("name"), data.get("when"), data.get("look"));
+			if (form == null || (built && latest.version() >= VERSIONS_MAX)) {
+				return list(userId, NOTE_FORM);
+			}
+			forms.add(form);
+		} else {
+			// Only the last one, so that the files of the others keep their numbers.
+			if (forms.isEmpty()) {
+				return list(userId, NOTE_NOT_NOW);
+			}
+			forms.remove(forms.size() - 1);
+		}
+		details.put("forms", forms);
+		dao.updateDetails(userId, id, write(details));
+		if (!add) {
+			return list(userId, NOTE_FORM_REMOVED);
+		}
+		if (!built) {
+			return list(userId, NOTE_FORM_KEPT);
+		}
+		dao.move(userId, id, latest.version(), "check", "replaced");
+		dao.insertVersion(id, latest.version() + 1, "pending", "Add the \"" + forms.get(forms.size() - 1).get("name") + "\" form. Keep the other forms as they are.");
+		return list(userId, NOTE_FORM_ADDED);
+	}
+
+	// A form to add beside these, or null when it cannot be added.
+	private static Map<String, Object> form(List<Map<String, Object>> others, Object name, Object when, Object look) {
+		String called = cut(name, 100).replaceAll("\\s+", " ");
+		String different = cut(look, 400);
+		boolean taken = "Normal".equalsIgnoreCase(called) || others.stream().anyMatch(one -> called.equalsIgnoreCase(String.valueOf(one.get("name"))));
+		if (others.size() >= FORMS_MAX || called.isEmpty() || called.length() > 20 || different.isEmpty() || taken) {
+			return null;
+		}
+		Map<String, Object> form = new LinkedHashMap<>();
+		form.put("name", called);
+		form.put("when", cut(when, 200));
+		form.put("look", different);
+		return form;
+	}
+
+	private static String cut(Object value, int max) {
+		String text = value instanceof String s ? s.trim() : "";
+		return text.length() > max ? text.substring(0, max) : text;
+	}
+
 	@Override
 	public AiCallResultDto laptop(String userId, String laptopId, String call, Map<String, Object> data) {
 		if ("character-list".equals(call)) {
@@ -257,7 +340,7 @@ public class CharacterServiceImple implements IfCharacterService {
 		case "design-chunk":
 			return chunk(id, version, data);
 		case "design-done":
-			if (dao.fileSize(id, version, "front") == 0 || dao.fileSize(id, version, "model") == 0) {
+			if (dao.fileSize(id, version, "front") == 0 || dao.fileSize(id, version, "model") == 0 || !formsSent(userId, id, version)) {
 				return result(call, "refused", NOTE_INCOMPLETE, new LinkedHashMap<>());
 			}
 			String note = text(data, "note");
@@ -266,6 +349,17 @@ public class CharacterServiceImple implements IfCharacterService {
 		default:
 			return result(call, "unknown_call", RenderServiceImple.NOTE_UNKNOWN, new LinkedHashMap<>());
 		}
+	}
+
+	private boolean formsSent(String userId, String id, int version) {
+		Object forms = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().map(c -> read(c.details()).get("forms")).orElse(null);
+		int count = forms instanceof List<?> list ? list.size() : 0;
+		for (int form = 2; form < 2 + count; form++) {
+			if (dao.fileSize(id, version, "f" + form + "-front") == 0) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private AiCallResultDto next(String userId, String laptopId) {
@@ -291,14 +385,16 @@ public class CharacterServiceImple implements IfCharacterService {
 		String kind = text(data, "kind");
 		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
 		byte[] bytes = bytes(data);
-		long max = "model".equals(kind) ? MODEL_MAX : "clip".equals(kind) ? CLIP_MAX : PICTURE_MAX;
-		if (!RESULTS.contains(kind) || bytes == null || bytes.length == 0 || offset < 0 || offset + bytes.length > max) {
+		Matcher named = FORM_FILE.matcher(kind);
+		String base = named.matches() ? named.group(2) : "";
+		long max = "model".equals(base) ? MODEL_MAX : "clip".equals(base) ? CLIP_MAX : PICTURE_MAX;
+		if (!RESULTS.contains(base) || bytes == null || bytes.length == 0 || offset < 0 || offset + bytes.length > max) {
 			return result("design-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
 		if (offset == 0) {
 			// The first piece says what the file is: a picture, a glTF model or an MP4 clip. Nothing that can run is taken.
 			String mime = mime(bytes);
-			boolean right = mime != null && switch (kind) {
+			boolean right = mime != null && switch (base) {
 			case "model" -> "model/gltf-binary".equals(mime);
 			case "clip" -> "video/mp4".equals(mime);
 			default -> mime.startsWith("image/");
@@ -321,7 +417,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			int version = versions.stream().filter(v -> v.characterId().equals(c.id()) && "approved".equals(v.state())).mapToInt(IfWealthCharacterDao.Version::version).max().orElse(0);
 			int size = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version && "model".equals(f.kind())).mapToInt(IfWealthCharacterDao.FileInfo::size).findFirst().orElse(0);
 			List<String> channels = links.stream().filter(l -> c.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList();
-			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size, "channels", channels, "details", read(c.details()));
+			List<Map<String, Object>> parts = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version).map(f -> Map.<String, Object>of("kind", f.kind(), "size", f.size())).toList();
+			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size, "channels", channels, "details", read(c.details()), "files", parts);
 		}).filter(m -> (int) m.get("version") > 0).toList();
 		return result("character-list", "ok", "", map("characters", list));
 	}

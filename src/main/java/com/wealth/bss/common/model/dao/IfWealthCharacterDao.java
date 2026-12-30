@@ -41,6 +41,8 @@ public interface IfWealthCharacterDao {
 
 	String insertCharacter(String userId, String name, String details, String laptopId);
 
+	void updateDetails(String userId, String characterId, String details);
+
 	void insertVersion(String characterId, int version, String state, String changes);
 
 	boolean move(String userId, String characterId, int version, String from, String to);

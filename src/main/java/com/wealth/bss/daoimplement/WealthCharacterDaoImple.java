@@ -65,6 +65,12 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public void updateDetails(String userId, String characterId, String details) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(CharacterQueryConstants.UPDATE_DETAILS, details, characterId, userId);
+	}
+
+	@Override
 	public void insertVersion(String characterId, int version, String state, String changes) {
 		jdbcTemplate.update(CharacterQueryConstants.INSERT_VERSION, characterId, version, state, changes);
 	}
