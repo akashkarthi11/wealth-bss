@@ -59,6 +59,11 @@ class MovieUploadServiceImpleTest {
 		return request;
 	}
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@Test
 	void startRefusesBadNamesSizesAndASecondUpload(@TempDir Path dir) {
 		assertThrows(KarthiException.class, () -> service(dir).start(start("", "a.mp4", 10)));

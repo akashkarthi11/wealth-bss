@@ -66,6 +66,11 @@ class GmailServiceImpleTest {
 	private com.wealth.bss.common.model.dao.IfWealthStatementFigureDao statements;
 	private GmailServiceImple service;
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@BeforeEach
 	void setUp() {
 		RequestHeaderUtil.setUserId("user-1");

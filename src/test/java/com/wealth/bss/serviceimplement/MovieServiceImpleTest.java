@@ -53,6 +53,11 @@ class MovieServiceImpleTest {
 		return request;
 	}
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@Test
 	void listChecksTheMenuAndReturnsRowsAndDisk(@TempDir Path dir) {
 		when(dao.findAll()).thenReturn(List.of(movie("ready")));

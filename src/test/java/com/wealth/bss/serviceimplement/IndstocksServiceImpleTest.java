@@ -49,6 +49,11 @@ class IndstocksServiceImpleTest {
 	private final Map<String, WealthUserConnectionEntity> store = new HashMap<>();
 	private WealthConnectionEntity provider;
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@BeforeEach
 	void setUp() {
 		connections = mock(IfWealthConnectionDao.class);

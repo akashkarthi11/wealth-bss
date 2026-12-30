@@ -69,6 +69,11 @@ class BrokerSyncServiceImpleTest {
 	private com.wealth.bss.common.model.dao.IfWealthUserConnectionDao users;
 	private final java.util.Map<String, com.wealth.bss.common.model.entity.WealthUserConnectionEntity> store = new java.util.HashMap<>();
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@BeforeEach
 	void setUp() {
 		context = mock(IfRequestContextService.class);

@@ -39,6 +39,11 @@ class Discover2ServiceImpleTest {
 	private Discover2ServiceImple service;
 	private String previousUser;
 
+	@org.junit.jupiter.api.AfterEach
+	void clearTheSignedInUser() {
+		com.wealth.common.utils.generic.RequestHeaderUtil.clear();
+	}
+
 	@BeforeEach
 	void setUp() {
 		context = mock(IfRequestContextService.class);
