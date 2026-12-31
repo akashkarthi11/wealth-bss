@@ -42,6 +42,13 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_MOTION = "Only binary .fbx files of at most 5 MB, with a plain name.";
 	static final String NOTE_MOTIONS_FULL = "You can keep at most 40 movement files. Remove one first.";
 	static final String NOTE_MOTION_REMOVED = "The movement is removed.";
+	// An owner's model arrives and leaves in parts of this size.
+	static final int MODEL_PART = 1024 * 1024;
+	static final int OWN_MODEL_MAX = 30 * MODEL_PART;
+	static final String MESHY_CREDIT = "3D model made with Meshy (CC BY 4.0)";
+	static final String NOTE_MODEL = "Only one .glb or binary .fbx file of at most 30 MB, with a plain name.";
+	static final String NOTE_MODEL_SAVED = "Saved.";
+	static final String NOTE_MODEL_REMOVED = "The model is removed.";
 	static final List<String> REFERENCES = List.of("ref1", "ref2", "ref3");
 	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model", "clip");
 	// The normal form, and at most two more such as "Power"; their files are kept as f2-front, f3-model and so on.
@@ -109,6 +116,12 @@ public class CharacterServiceImple implements IfCharacterService {
 			return motion(userId, data);
 		case "unmotion":
 			return list(userId, dao.deleteMotion(userId, id(data, "id")) ? NOTE_MOTION_REMOVED : NOTE_NOT_NOW);
+		case "model":
+			return model(userId, data);
+		case "unmodel":
+			return list(userId, owns(userId, id(data, "id")) && dao.deleteModel(id(data, "id"), number(data, "form")) ? NOTE_MODEL_REMOVED : NOTE_NOT_NOW);
+		case "model-made":
+			return modelMade(userId, data);
 		case "file":
 			return picture(userId, data);
 		case "clip":
@@ -122,6 +135,7 @@ public class CharacterServiceImple implements IfCharacterService {
 		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
 		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
 		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
+		List<IfWealthCharacterDao.Model> models = dao.findModels(userId);
 		List<Map<String, Object>> characters = dao.findCharacters(userId).stream().map(one -> {
 			Map<String, Object> map = new LinkedHashMap<>();
 			map.put("id", one.id());
@@ -129,6 +143,7 @@ public class CharacterServiceImple implements IfCharacterService {
 			map.put("details", read(one.details()));
 			map.put("refs", files.stream().filter(f -> one.id().equals(f.characterId()) && f.version() == 0).map(IfWealthCharacterDao.FileInfo::kind).toList());
 			map.put("channels", links.stream().filter(l -> one.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList());
+			map.put("models", models(models, one.id()));
 			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
 				Map<String, Object> version = new LinkedHashMap<>();
 				version.put("version", v.version());
@@ -152,6 +167,52 @@ public class CharacterServiceImple implements IfCharacterService {
 
 	private List<Map<String, Object>> motions(String userId) {
 		return dao.findMotions(userId).stream().map(m -> Map.<String, Object>of("id", m.id(), "name", m.name(), "size", m.size())).toList();
+	}
+
+	private static List<Map<String, Object>> models(List<IfWealthCharacterDao.Model> all, String characterId) {
+		return all.stream().filter(m -> characterId.equals(m.characterId()))
+				.map(m -> Map.<String, Object>of("form", m.form(), "name", m.name(), "size", m.size(), "madeWith", m.madeWith(), "credit", m.credit(), "at", m.at())).toList();
+	}
+
+	private boolean owns(String userId, String characterId) {
+		return dao.findCharacters(userId).stream().anyMatch(c -> c.id().equals(characterId));
+	}
+
+	// The first part says what the file is; only a glTF or binary FBX model is taken.
+	private AiCallResultDto model(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		int form = number(data, "form");
+		String name = text(data, "name").trim();
+		int size = number(data, "size");
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		byte[] bytes = bytes(data);
+		IfWealthCharacterDao.Character character = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+		int forms = character != null && read(character.details()).get("forms") instanceof List<?> list ? list.size() : 0;
+		boolean fbx = name.toLowerCase().endsWith(".fbx");
+		if (character == null || form < 1 || form > 1 + forms || !MOTION_NAME.matcher(name).matches() || (!fbx && !name.toLowerCase().endsWith(".glb")) || bytes == null
+				|| size < 1 || size > OWN_MODEL_MAX || offset < 0 || offset >= size || offset % MODEL_PART != 0 || bytes.length != Math.min(MODEL_PART, size - offset)) {
+			return result("model", "refused", NOTE_MODEL, new LinkedHashMap<>());
+		}
+		if (offset == 0) {
+			boolean right = fbx ? bytes.length >= FBX.length && Arrays.equals(bytes, 0, FBX.length, FBX, 0, FBX.length) : "model/gltf-binary".equals(mime(bytes));
+			if (!right) {
+				return result("model", "refused", NOTE_MODEL, new LinkedHashMap<>());
+			}
+			dao.startModel(id, form, name, size, "other", "", bytes);
+		} else if (!dao.addModelPart(id, form, (int) (offset / MODEL_PART), size, offset, bytes)) {
+			return result("model", "refused", NOTE_MODEL, new LinkedHashMap<>());
+		}
+		return result("model", "ok", "", map("have", offset + bytes.length));
+	}
+
+	private AiCallResultDto modelMade(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		String made = text(data, "madeWith");
+		if (!owns(userId, id) || !List.of("meshy", "own", "other").contains(made)) {
+			return list(userId, NOTE_NOT_NOW);
+		}
+		String credit = "meshy".equals(made) ? MESHY_CREDIT : "other".equals(made) ? cut(data.get("credit"), 200) : "";
+		return list(userId, dao.setModelMade(id, number(data, "form"), made, credit) ? NOTE_MODEL_SAVED : NOTE_NOT_NOW);
 	}
 
 	// A movement file arrives in pieces; the first must start like a binary FBX file.
@@ -394,6 +455,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			return result(call, "ok", "", new LinkedHashMap<>());
 		case "design-chunk":
 			return chunk(id, version, data);
+		case "design-model":
+			return ownerModel(userId, id, data);
 		case "design-done":
 			if (dao.fileSize(id, version, "front") == 0 || dao.fileSize(id, version, "model") == 0 || !formsSent(userId, id, version)) {
 				return result(call, "refused", NOTE_INCOMPLETE, new LinkedHashMap<>());
@@ -404,6 +467,20 @@ public class CharacterServiceImple implements IfCharacterService {
 		default:
 			return result(call, "unknown_call", RenderServiceImple.NOTE_UNKNOWN, new LinkedHashMap<>());
 		}
+	}
+
+	// One part of the owner's model, for the laptop that holds this design.
+	private AiCallResultDto ownerModel(String userId, String id, Map<String, Object> data) {
+		int form = number(data, "form");
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		IfWealthCharacterDao.Model model = dao.findModels(userId).stream().filter(m -> m.characterId().equals(id) && m.form() == form).findFirst().orElse(null);
+		byte[] bytes = model == null || offset < 0 || offset >= model.size() || offset % MODEL_PART != 0 ? null : dao.modelPart(id, form, (int) (offset / MODEL_PART));
+		if (bytes == null) {
+			return result("design-model", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(bytes));
+		answer.put("size", model.size());
+		return result("design-model", "ok", "", answer);
 	}
 
 	private boolean formsSent(String userId, String id, int version) {
@@ -433,6 +510,7 @@ public class CharacterServiceImple implements IfCharacterService {
 		// The owner's images, and what the version before looked like.
 		answer.put("files", dao.findFiles(userId).stream().filter(f -> f.characterId().equals(id) && (f.version() == 0 || f.version() == version - 1))
 				.map(f -> Map.<String, Object>of("version", f.version(), "kind", f.kind(), "mime", f.mime(), "size", f.size())).toList());
+		answer.put("models", models(dao.findModels(userId), id));
 		return result("design-next", "ok", "", answer);
 	}
 
@@ -468,12 +546,15 @@ public class CharacterServiceImple implements IfCharacterService {
 		List<IfWealthCharacterDao.Version> versions = dao.findVersions(userId);
 		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
 		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
+		List<IfWealthCharacterDao.Model> models = dao.findModels(userId);
 		List<Map<String, Object>> list = dao.findCharacters(userId).stream().map(c -> {
 			int version = versions.stream().filter(v -> v.characterId().equals(c.id()) && "approved".equals(v.state())).mapToInt(IfWealthCharacterDao.Version::version).max().orElse(0);
 			int size = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version && "model".equals(f.kind())).mapToInt(IfWealthCharacterDao.FileInfo::size).findFirst().orElse(0);
 			List<String> channels = links.stream().filter(l -> c.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList();
 			List<Map<String, Object>> parts = files.stream().filter(f -> f.characterId().equals(c.id()) && f.version() == version).map(f -> Map.<String, Object>of("kind", f.kind(), "size", f.size())).toList();
-			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size, "channels", channels, "details", read(c.details()), "files", parts);
+			// Lines a video that shows this character must carry in its description.
+			List<String> credits = models.stream().filter(m -> c.id().equals(m.characterId()) && !m.credit().isEmpty()).map(IfWealthCharacterDao.Model::credit).distinct().toList();
+			return Map.<String, Object>of("id", c.id(), "name", c.name(), "version", version, "size", size, "channels", channels, "details", read(c.details()), "files", parts, "credits", credits);
 		}).filter(m -> (int) m.get("version") > 0).toList();
 		return result("character-list", "ok", "", map("characters", list));
 	}

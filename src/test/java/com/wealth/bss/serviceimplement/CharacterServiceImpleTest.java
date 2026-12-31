@@ -165,4 +165,24 @@ class CharacterServiceImpleTest {
 		assertEquals(1, ((List<?>) service.laptop("user", "laptop", "design-motions", Map.of()).getData().get("motions")).size());
 		assertEquals("refused", service.laptop("user", "other", "design-motions", Map.of()).getCode());
 	}
+
+	@Test
+	void onlyAGlbOrBinaryFbxModelIsTakenForAFormThatExists() {
+		String glb = Base64.getEncoder().encodeToString("glTF123456789".getBytes());
+		assertEquals("ok", service.owner(ask("model", Map.of("id", ID, "form", 1, "name", "shiva.glb", "size", 13, "offset", 0, "bytes", glb))).getCode());
+		verify(dao).startModel(eq(ID), eq(1), eq("shiva.glb"), eq(13), eq("other"), eq(""), any());
+		assertEquals("refused", service.owner(ask("model", Map.of("id", ID, "form", 2, "name", "shiva.glb", "size", 13, "offset", 0, "bytes", glb))).getCode());
+		assertEquals("refused", service.owner(ask("model", Map.of("id", ID, "form", 1, "name", "shiva.fbx", "size", 13, "offset", 0, "bytes", glb))).getCode());
+		assertEquals("refused", service.owner(ask("model", Map.of("id", ID, "form", 1, "name", "shiva.exe", "size", 13, "offset", 0, "bytes", glb))).getCode());
+		assertEquals("refused", service.owner(ask("model", Map.of("id", ID, "form", 1, "name", "shiva.glb", "size", CharacterServiceImple.OWN_MODEL_MAX + 1, "offset", 0, "bytes", glb))).getCode());
+	}
+
+	@Test
+	void onlyTheHoldingLaptopFetchesTheOwnersModel() {
+		when(dao.findModels(any())).thenReturn(List.of(new IfWealthCharacterDao.Model(ID, 1, "shiva.glb", 13, "meshy", CharacterServiceImple.MESHY_CREDIT, "")));
+		when(dao.modelPart(ID, 1, 0)).thenReturn("glTF123456789".getBytes());
+		assertEquals("ok", service.laptop("user", "laptop", "design-model", Map.of("id", ID, "version", 1, "form", 1, "offset", 0)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-model", Map.of("id", ID, "version", 2, "form", 1, "offset", 0)).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-model", Map.of("id", ID, "version", 1, "form", 2, "offset", 0)).getCode());
+	}
 }

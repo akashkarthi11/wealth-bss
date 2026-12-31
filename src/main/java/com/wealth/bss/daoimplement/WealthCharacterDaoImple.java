@@ -17,6 +17,38 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public List<Model> findModels(String userId) {
+		return jdbcTemplate.query(CharacterQueryConstants.FIND_MODELS, (rs, n) -> new Model(rs.getString("CHARACTER_ID"), rs.getInt("FORM"), rs.getString("NAME"), rs.getInt("SIZE"),
+				rs.getString("MADE_WITH"), rs.getString("CREDIT"), rs.getString("AT")), userId);
+	}
+
+	@Override
+	public void startModel(String characterId, int form, String name, int size, String madeWith, String credit, byte[] bytes) {
+		jdbcTemplate.update(CharacterQueryConstants.DELETE_MODEL, characterId, form);
+		jdbcTemplate.update(CharacterQueryConstants.START_MODEL, characterId, form, name, size, madeWith, credit, bytes);
+	}
+
+	@Override
+	public boolean addModelPart(String characterId, int form, int part, int size, long at, byte[] bytes) {
+		return jdbcTemplate.update(CharacterQueryConstants.ADD_MODEL_PART, characterId, form, part, bytes, characterId, form, at, characterId, form, size) == 1;
+	}
+
+	@Override
+	public boolean deleteModel(String characterId, int form) {
+		return jdbcTemplate.update(CharacterQueryConstants.DELETE_MODEL, characterId, form) > 0;
+	}
+
+	@Override
+	public boolean setModelMade(String characterId, int form, String madeWith, String credit) {
+		return jdbcTemplate.update(CharacterQueryConstants.SET_MODEL_MADE, madeWith, credit, characterId, form) == 1;
+	}
+
+	@Override
+	public byte[] modelPart(String characterId, int form, int part) {
+		return jdbcTemplate.query(CharacterQueryConstants.MODEL_PART, (rs, n) -> rs.getBytes(1), characterId, form, part).stream().findFirst().orElse(null);
+	}
+
+	@Override
 	public List<Motion> findMotions(String userId) {
 		return jdbcTemplate.query(CharacterQueryConstants.FIND_MOTIONS, (rs, n) -> new Motion(rs.getString("ID"), rs.getString("NAME"), rs.getInt("SIZE")), userId);
 	}

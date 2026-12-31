@@ -26,6 +26,23 @@ public interface IfWealthCharacterDao {
 	record Motion(String id, String name, int size) {
 	}
 
+	record Model(String characterId, int form, String name, int size, String madeWith, String credit, String at) {
+	}
+
+	// Complete models only.
+	List<Model> findModels(String userId);
+
+	// Replaces the form's model with the first part of a new one.
+	void startModel(String characterId, int form, String name, int size, String madeWith, String credit, byte[] bytes);
+
+	boolean addModelPart(String characterId, int form, int part, int size, long at, byte[] bytes);
+
+	boolean deleteModel(String characterId, int form);
+
+	boolean setModelMade(String characterId, int form, String madeWith, String credit);
+
+	byte[] modelPart(String characterId, int form, int part);
+
 	List<Motion> findMotions(String userId);
 
 	// A new file, or one of the same name started again.

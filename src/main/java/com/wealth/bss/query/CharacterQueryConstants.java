@@ -84,4 +84,22 @@ public final class CharacterQueryConstants {
 
 	public static final String READ_MOTION = "SELECT size AS SIZE, substring(bytes FROM ?::int FOR ?::int) AS PIECE FROM wealth_motion_files WHERE id = ?::uuid AND user_id = ?::uuid AND octet_length(bytes) = size";
 
+	// Owner's 3D models (migration 0177), kept in parts; a model counts only when every part arrived.
+	public static final String FIND_MODELS = "SELECT m.character_id::text AS CHARACTER_ID, m.form AS FORM, m.name AS NAME, m.size AS SIZE, m.made_with AS MADE_WITH, m.credit AS CREDIT, "
+			+ "to_char(m.updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD\"T\"HH24:MI') AS AT FROM wealth_character_models m JOIN wealth_characters c ON c.id = m.character_id "
+			+ "WHERE c.user_id = ?::uuid AND m.part = 0 AND m.size = (SELECT sum(octet_length(p.bytes)) FROM wealth_character_models p WHERE p.character_id = m.character_id AND p.form = m.form) ORDER BY m.form";
+
+	public static final String DELETE_MODEL = "DELETE FROM wealth_character_models WHERE character_id = ?::uuid AND form = ?";
+
+	public static final String START_MODEL = "INSERT INTO wealth_character_models (character_id, form, part, name, size, made_with, credit, bytes) VALUES (?::uuid, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+
+	// Only the next part in order is taken.
+	public static final String ADD_MODEL_PART = "INSERT INTO wealth_character_models (character_id, form, part, bytes) SELECT ?::uuid, ?, ?, ? "
+			+ "WHERE (SELECT sum(octet_length(bytes)) FROM wealth_character_models WHERE character_id = ?::uuid AND form = ?) = ? "
+			+ "AND EXISTS (SELECT 1 FROM wealth_character_models WHERE character_id = ?::uuid AND form = ? AND part = 0 AND size = ?) ON CONFLICT DO NOTHING";
+
+	public static final String SET_MODEL_MADE = "UPDATE wealth_character_models SET made_with = ?, credit = ? WHERE character_id = ?::uuid AND form = ? AND part = 0";
+
+	public static final String MODEL_PART = "SELECT bytes FROM wealth_character_models WHERE character_id = ?::uuid AND form = ? AND part = ?";
+
 }
