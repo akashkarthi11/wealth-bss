@@ -468,6 +468,9 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			// on = the app itself posts to the channel's blog (blog-check, blog-publish); laptop = the owner's laptop writes it.
 			one.put("blog", channel.isBlogLaptop() ? "laptop" : AiChannelBlogServiceImple.ready(channel) ? "on" : "off");
 			one.put("blogUrl", channel.getBlogUrl());
+			// The fixed topics of the blog (empty = any), and what the app's daily look found in online posts that needs new text.
+			one.put("blogTopics", channel.getBlogTopics());
+			one.put("blogToFix", channel.getBlogSeo() == null ? List.of() : channel.getBlogSeo().getToFix().stream().map(fix -> Map.of("title", fix.getTitle(), "url", fix.getUrl(), "point", fix.getPoint())).toList());
 			list.add(one);
 		}
 		return list;

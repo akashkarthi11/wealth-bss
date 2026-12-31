@@ -36,6 +36,8 @@ public class BloggerClient {
 	private static final int UNAUTHORIZED = 401;
 	private static final int FORBIDDEN = 403;
 	private static final int TOO_MANY = 429;
+	private static final int LIVE_PAGE = 50;
+	private static final int LIVE_PAGES = 4;
 	private static final Pattern ID = Pattern.compile("^[0-9]{1,30}$");
 	private static final Pattern REASON = Pattern.compile("^[A-Za-z]{1,40}$");
 	private static final Set<String> LIMIT_REASONS = Set.of("quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded");
@@ -61,6 +63,41 @@ public class BloggerClient {
 
 	// A post as Blogger keeps it. status: DRAFT, SCHEDULED or LIVE. url and onlineAt are null for a draft.
 	public record Post(String id, String url, Instant onlineAt, String status) {
+	}
+
+	// A post that is online, with its text and topics as Blogger keeps them.
+	public record LivePost(String id, String url, String title, String content, List<String> labels) {
+	}
+
+	// The blog's online posts, newest first, at most LIVE_PAGES pages of LIVE_PAGE posts.
+	public List<LivePost> livePosts(String token, String blogId) {
+		List<LivePost> posts = new ArrayList<>();
+		String next = "";
+		for (int page = 0; page < LIVE_PAGES; page++) {
+			String path = "/blogs/" + id(blogId) + "/posts?status=live&fetchBodies=true&orderBy=published&maxResults=" + LIVE_PAGE + (next.isEmpty() ? "" : "&pageToken=" + URLEncoder.encode(next, StandardCharsets.UTF_8));
+			JsonNode answer = read("posts.list", signed(path, token).GET().build(), true);
+			for (JsonNode item : answer.path("items")) {
+				String id = item.path("id").asText("");
+				String url = item.path("url").asText("").replaceFirst("^http://", "https://");
+				if (ID.matcher(id).matches() && !url.isBlank()) {
+					List<String> labels = new ArrayList<>();
+					item.path("labels").forEach(label -> labels.add(label.asText("")));
+					posts.add(new LivePost(id, url, item.path("title").asText(""), item.path("content").asText(""), labels));
+				}
+			}
+			next = answer.path("nextPageToken").asText("");
+			if (next.isEmpty()) {
+				break;
+			}
+		}
+		return posts;
+	}
+
+	// New text for a post that exists; its title, topics, time and address stay. The answer is the text as Blogger keeps it now.
+	public String content(String token, String blogId, String postId, String html) {
+		String body = JSON.createObjectNode().put("content", html).toString();
+		HttpRequest request = signed("/blogs/" + id(blogId) + "/posts/" + id(postId), token).header("Content-Type", JSON_TYPE).method("PATCH", BodyPublishers.ofString(body)).build();
+		return read("posts.patch", request, false).path("content").asText("");
 	}
 
 	// The blogs of the signed-in account. CONFIG_ERROR when the Blogger API is off for the app's Google project.

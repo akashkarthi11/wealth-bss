@@ -113,6 +113,31 @@ class BloggerClientTest {
 	}
 
 	@Test
+	void theOnlinePostsAreReadPageByPageWithHttpsAddresses() {
+		answers = one -> new Answer(200, one.address().contains("pageToken=next-1")
+				? "{\"items\":[{\"id\":\"222\",\"url\":\"http://digital-notes.blogspot.com/2026/12/b.html\",\"title\":\"B\",\"content\":\"<p>b</p>\"}]}"
+				: "{\"nextPageToken\":\"next-1\",\"items\":[{\"id\":\"111\",\"url\":\"http://digital-notes.blogspot.com/2026/12/a.html\",\"title\":\"A\",\"content\":\"<p>a</p>\",\"labels\":[\"AI\",\"Careers\"]},"
+						+ "{\"id\":\"not-a-number\",\"url\":\"http://digital-notes.blogspot.com/x.html\"}]}");
+		List<BloggerClient.LivePost> posts = client.livePosts(TOKEN, BLOG);
+		assertEquals(List.of(new BloggerClient.LivePost("111", "https://digital-notes.blogspot.com/2026/12/a.html", "A", "<p>a</p>", List.of("AI", "Careers")),
+				new BloggerClient.LivePost("222", "https://digital-notes.blogspot.com/2026/12/b.html", "B", "<p>b</p>", List.of())), posts);
+		assertEquals("/blogger/v3/blogs/" + BLOG + "/posts?status=live&fetchBodies=true&orderBy=published&maxResults=50", seen.get(0).address());
+		assertEquals("/blogger/v3/blogs/" + BLOG + "/posts?status=live&fetchBodies=true&orderBy=published&maxResults=50&pageToken=next-1", seen.get(1).address());
+		assertEquals(2, seen.size());
+	}
+
+	@Test
+	void onlyTheTextOfAPostIsChanged() throws IOException {
+		answers = one -> new Answer(200, "{\"id\":\"" + POST + "\",\"status\":\"LIVE\",\"content\":\"<p>kept</p>\"}");
+		assertEquals("<p>kept</p>", client.content(TOKEN, BLOG, POST, "<p>New</p>"));
+		assertEquals("PATCH", seen.get(0).method());
+		assertEquals("/blogger/v3/blogs/" + BLOG + "/posts/" + POST, seen.get(0).address());
+		JsonNode body = JSON.readTree(seen.get(0).body());
+		assertEquals("<p>New</p>", body.path("content").asText());
+		assertEquals(1, body.size());
+	}
+
+	@Test
 	void thePageViewsAreRead() {
 		answers = one -> new Answer(200, "{\"counts\":[{\"timeRange\":\"ALL_TIME\",\"count\":\"412\"}]}");
 		assertEquals(412L, client.pageViews(TOKEN, BLOG));

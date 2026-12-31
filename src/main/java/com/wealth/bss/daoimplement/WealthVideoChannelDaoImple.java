@@ -16,18 +16,22 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.query.VideoChannelQueryConstants;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.ChannelBlogSeoDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 
 @Repository
 public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements IfWealthVideoChannelDao {
 
 	private static final ObjectMapper JSON = new ObjectMapper();
+	private static final ObjectReader SEO = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).readerFor(ChannelBlogSeoDto.class);
 	private static final TypeReference<List<String>> WORDS = new TypeReference<>() {
 	};
 
@@ -192,6 +196,25 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 	}
 
 	@Override
+	@Transactional
+	public void saveBlogSearch(String id, boolean search) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_BLOG_SEARCH, search, id);
+	}
+
+	@Override
+	public List<BlogSeoDue> findBlogSeoDue(Instant ranBefore) {
+		return jdbcTemplate.query(VideoChannelQueryConstants.FIND_BLOG_SEO_DUE, (rs, n) -> new BlogSeoDue(rs.getString("ID"), rs.getString("USER_ID")), Timestamp.from(ranBefore));
+	}
+
+	@Override
+	@Transactional
+	public void saveBlogSeo(String id, String json) {
+		setActor(WealthServiceConstants.ACTOR_CRON);
+		jdbcTemplate.update(VideoChannelQueryConstants.SAVE_BLOG_SEO, json, id);
+	}
+
+	@Override
 	public long[] removalLoad(String userId, String id) {
 		return jdbcTemplate.query(VideoChannelQueryConstants.REMOVAL_LOAD, (rs, row) -> new long[] { rs.getLong("IDEAS"), rs.getLong("GUIDES"), rs.getLong("UPLOADS"),
 				rs.getLong("OWN_KEYS"), rs.getLong("SHARED_KEYS"), rs.getLong("OLDEST") }, id, userId).stream().findFirst().orElse(null);
@@ -233,7 +256,19 @@ public class WealthVideoChannelDaoImple extends WealthBaseDaoImple implements If
 		channel.setBlogSigninAt(rs.getString("BLOG_SIGNIN_AT"));
 		channel.setBlogCheckedAt(rs.getString("BLOG_SIGNIN_CHECKED_AT"));
 		channel.setBlogLaptop(rs.getBoolean("BLOG_LAPTOP"));
+		channel.setBlogTopics(words(rs.getString("BLOG_TOPICS")));
+		channel.setBlogSearch(rs.getBoolean("BLOG_SEARCH"));
+		channel.setBlogSeo(seo(rs.getString("BLOG_SEO")));
 		return channel;
+	}
+
+	// What the last SEO run kept; null when there was none or it cannot be read.
+	static ChannelBlogSeoDto seo(String json) {
+		try {
+			return json == null || json.isBlank() ? null : SEO.readValue(json);
+		} catch (JsonProcessingException e) {
+			return null;
+		}
 	}
 
 	// "upload manage" as a list; nothing kept = empty.

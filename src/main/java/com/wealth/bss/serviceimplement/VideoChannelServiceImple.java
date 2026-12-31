@@ -36,6 +36,7 @@ import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfChannelBlogSeoService;
 import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
@@ -125,6 +126,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 	private final LoginRateLimiter rateLimiter;
 	// The blogs' daily look runs with the sign-in look; null in a test without it.
 	private final IfChannelBlogService blog;
+	// The blogs' own SEO runs with the same look; null in a test without it.
+	@Autowired(required = false)
+	IfChannelBlogSeoService blogSeo;
 	private final SecureRandom random = new SecureRandom();
 	private final Clock clock;
 	private final Executor worker;
@@ -416,6 +420,9 @@ public class VideoChannelServiceImple implements IfVideoChannelService {
 			}
 			if (blog != null) {
 				blog.checkDue(now);
+			}
+			if (blogSeo != null) {
+				blogSeo.runDue(now);
 			}
 		});
 	}

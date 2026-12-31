@@ -37,6 +37,7 @@ import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
+import com.wealth.bss.serviceinterface.IfChannelBlogSeoService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -271,6 +272,14 @@ class VideoChannelServiceImpleTest {
 		// Google named no rights, so the saved ones stay.
 		verify(dao).saveSigninCheck(MINE, "ok", null);
 		verify(dao).saveSigninCheck(OTHER, "ended", null);
+	}
+
+	@Test
+	void theTickAlsoStartsTheBlogsOwnSeoRuns() {
+		service.blogSeo = mock(IfChannelBlogSeoService.class);
+		service.checkSigninsDue();
+		service.checkSigninsDue();
+		verify(service.blogSeo, times(1)).runDue(NOW);
 	}
 
 	@Test

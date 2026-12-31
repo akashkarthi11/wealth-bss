@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.wealth.bss.contract.IfVideoIdeaServiceContract;
 import com.wealth.bss.serviceinterface.IfAiAccessService;
+import com.wealth.bss.serviceinterface.IfChannelBlogSeoService;
 import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfCharacterService;
 import com.wealth.bss.serviceinterface.IfRenderService;
@@ -40,11 +41,14 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfCharacterService characterService;
 	private final IfVideoGuideService videoGuideService;
 	private final IfChannelBlogService channelBlogService;
+	private final IfChannelBlogSeoService channelBlogSeoService;
 	private final ApiResponseTemplate responseTemplate;
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
-			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService, IfChannelBlogService channelBlogService) {
+			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService, IfChannelBlogService channelBlogService,
+			IfChannelBlogSeoService channelBlogSeoService) {
 		this.channelBlogService = channelBlogService;
+		this.channelBlogSeoService = channelBlogSeoService;
 		this.characterService = characterService;
 		this.renderService = renderService;
 		this.videoIdeaService = videoIdeaService;
@@ -160,6 +164,12 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelBlog(VideoChannelDto request) throws KarthiException {
 		LOGGER.info("Entering Video channel blog forget");
 		return responseTemplate.apires(channelBlogService.forget(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<VideoChannelsDto, Void>> runChannelBlogSeo(VideoChannelDto request) throws KarthiException {
+		LOGGER.info("Entering Video channel blog SEO run");
+		return responseTemplate.apires(channelBlogSeoService.run(request), BaseError.Success);
 	}
 
 	@Override

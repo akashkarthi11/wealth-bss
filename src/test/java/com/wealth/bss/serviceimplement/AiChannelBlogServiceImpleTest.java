@@ -52,7 +52,7 @@ class AiChannelBlogServiceImpleTest {
 	private static final String LINE = "Learn & stay safe with Digital Intelligence.";
 	private static final String TITLE = "How to protect yourself from AI scams in India";
 	private static final String HTML = "<p>To protect yourself from AI scams, check the caller and never share an OTP.</p>\n"
-			+ "<iframe src=\"https://www.youtube.com/embed/" + VIDEO + "\" width=\"560\" height=\"315\"></iframe>\n<h2>How the scams work</h2><p>Text.</p><h2>What to do</h2><p>Text.</p>";
+			+ "<iframe src=\"https://www.youtube.com/embed/" + VIDEO + "\" width=\"560\" height=\"315\"></iframe>\n<h2>How the scams work</h2><p>Text.</p><h2>What to do</h2><p>Text.</p><h2>Where to report</h2><p>Text.</p>";
 	private static final Instant NOW = Instant.parse("2026-12-30T10:00:00Z");
 	private static final Instant PUBLIC_AT = Instant.parse("2026-12-31T11:30:00Z");
 
@@ -172,7 +172,7 @@ class AiChannelBlogServiceImpleTest {
 		assertTrue(failed.contains("The title has !! or ??, which reads as clickbait."));
 		assertTrue(failed.stream().anyMatch(one -> one.startsWith("The text holds a part that runs code")));
 		assertTrue(failed.stream().anyMatch(one -> one.startsWith("The post embeds this video once")));
-		assertTrue(failed.contains("The post has at least 2 headings (h2); it has 1."));
+		assertTrue(failed.contains("The post has at least 3 headings (h2); it has 1."));
 		assertTrue(failed.contains("The answer comes first: a paragraph before the first heading."));
 		assertTrue(failed.contains("labels is a list of 1 to 3 topics of 1 to 60 letters each."));
 		verify(posts).saveCheck(eq(CHANNEL), eq(UPLOAD), eq("failed"), eq(null), eq("[]"), eq(null), anyString());
@@ -180,7 +180,7 @@ class AiChannelBlogServiceImpleTest {
 
 	@Test
 	void theOtherRulesAreCheckedToo() {
-		assertTrue(failed(check("x".repeat(101), HTML, List.of("a"))).contains("The title is longer than 100 letters."));
+		assertTrue(failed(check("x".repeat(71), HTML, List.of("a"))).contains("The title is longer than 70 letters."));
 		assertTrue(failed(check("", "", List.of("a"))).containsAll(List.of("The title is empty.", "html is the post's text, not empty.")));
 		assertTrue(failed(check(TITLE, HTML.replace("To protect yourself from AI scams, check", "Check"), List.of("a")))
 				.contains("The first paragraph does not carry the title's main search words (at least two words of the title)."));
@@ -188,6 +188,13 @@ class AiChannelBlogServiceImpleTest {
 		assertTrue(failed(check(TITLE, HTML + "<p>" + "x".repeat(80_000) + "</p>", List.of("a"))).contains("The text is larger than 80,000 bytes (the channel's line is counted)."));
 		assertTrue(failed(check(TITLE, HTML.replace(VIDEO, "otherVIDEO1"), List.of("a"))).stream().anyMatch(one -> one.startsWith("The post embeds this video once")));
 		assertTrue(failed(check(TITLE, HTML, null)).contains("labels is a list of 1 to 3 topics of 1 to 60 letters each."));
+	}
+
+	@Test
+	void aChannelWithFixedTopicsTakesOnlyThose() {
+		channel.setBlogTopics(List.of("AI", "Online Safety"));
+		assertTrue(failed(check(TITLE, HTML, List.of("AI", "Scams"))).contains("Every label is one of this channel's fixed topics: AI, Online Safety."));
+		assertEquals(true, check(TITLE, HTML, List.of("Online Safety", "AI")).getData().get("pass"));
 	}
 
 	@Test

@@ -82,6 +82,19 @@ public interface IfWealthVideoChannelDao {
 	// Forgets the blog sign-in and the chosen blog of the user's own channel; false when there was none.
 	boolean clearBlog(String userId, String id);
 
+	// Whether the channel's kept blog sign-in also reaches Google Search.
+	void saveBlogSearch(String id, boolean search);
+
+	// A connected blog whose SEO run is due, with the user it belongs to.
+	record BlogSeoDue(String channelId, String userId) {
+	}
+
+	// Due: no run yet, the last run before the time given, or a post that went online since.
+	List<BlogSeoDue> findBlogSeoDue(Instant ranBefore);
+
+	// Keeps what an SEO run found (JSON) and the time of the run.
+	void saveBlogSeo(String id, String json);
+
 	// What hangs on the user's own channel, in this order: ideas, guide versions, upload records, AI keys made only for it, keys shared with
 	// other channels, and 1 when it is the oldest channel of all (else 0). null when it is not the user's channel.
 	long[] removalLoad(String userId, String id);

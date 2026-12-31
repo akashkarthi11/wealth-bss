@@ -87,6 +87,9 @@ public interface IfVideoIdeaServiceContract {
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_FORGET)
 	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> forgetChannelBlog(@RequestBody VideoChannelDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_CHANNEL_BLOG_SEO)
+	ResponseEntity<ApiResponse<VideoChannelsDto, Void>> runChannelBlogSeo(@RequestBody VideoChannelDto request) throws KarthiException;
+
 	// The AI keys of the signed-in user. The key itself is in the answer to a create only, the one time it is shown.
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER)
 	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptops() throws KarthiException;

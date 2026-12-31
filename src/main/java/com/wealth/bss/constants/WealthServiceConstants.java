@@ -1039,6 +1039,8 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_CHANNEL_BLOG_POSTS = "/channels/blog/posts";
 	public static final String VIDEO_IDEAS_CHANNEL_BLOG_CHECK = "/channels/blog/check";
 	public static final String VIDEO_IDEAS_CHANNEL_BLOG_FORGET = "/channels/blog/forget";
+	// Starts the app's own SEO run for a channel's blog now.
+	public static final String VIDEO_IDEAS_CHANNEL_BLOG_SEO = "/channels/blog/seo";
 	// AI keys and guides (admin), and the one public call an AI makes with its key.
 	public static final String VIDEO_IDEAS_AI_KEYS = "/ai-keys";
 	public static final String VIDEO_IDEAS_AI_KEY_CREATE = "/ai-keys/create";

@@ -37,6 +37,7 @@ import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BloggerClient;
 import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
+import com.wealth.bss.config.SearchConsoleClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
@@ -129,12 +130,12 @@ class ChannelBlogServiceImpleTest {
 	}
 
 	@Test
-	void theConnectAsksOnlyForTheBlogAndMarksItsState() {
+	void theConnectAsksForTheBlogAndGoogleSearchAndMarksItsState() {
 		VideoChannelConnectDto request = new VideoChannelConnectDto();
 		request.setId(MINE);
 		request.setRedirectUri(REDIRECT);
 		String url = service.connectUrl(request).getUrl();
-		assertTrue(url.contains("scope=https://www.googleapis.com/auth/blogger&state=blog."));
+		assertTrue(url.contains("scope=https://www.googleapis.com/auth/blogger https://www.googleapis.com/auth/webmasters&state=blog."));
 	}
 
 	@Test
@@ -155,6 +156,16 @@ class ChannelBlogServiceImpleTest {
 		verify(dao).saveBlogConnect(eq(USER), eq(MINE), stored.capture(), eq(false));
 		assertTrue(cipher.decrypt(stored.getValue()).contains("made-up-refresh"));
 		verify(dao).saveBlog(USER, MINE, "1234567890", "https://digital-notes.blogspot.com/", "Digital notes");
+		// Google Search was not allowed in this connect; the blog is kept all the same.
+		verify(dao).saveBlogSearch(MINE, false);
+	}
+
+	@Test
+	void aConnectThatAllowsGoogleSearchIsMarked() {
+		when(google.exchange("made-up-client", "made-up-secret", REDIRECT, "made-up-code"))
+				.thenReturn(new YoutubeClient.Granted("made-up-refresh", "made-up-token", SearchConsoleClient.SCOPE + " " + BloggerClient.SCOPE));
+		finish(state());
+		verify(dao).saveBlogSearch(MINE, true);
 	}
 
 	@Test

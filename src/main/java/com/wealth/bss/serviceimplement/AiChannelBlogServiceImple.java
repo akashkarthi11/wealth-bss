@@ -50,10 +50,10 @@ public class AiChannelBlogServiceImple implements IfAiUploadService {
 
 	// A post goes online this long after its video.
 	static final Duration AFTER_VIDEO = Duration.ofMinutes(15);
-	static final int TITLE_MAX = 100;
+	static final int TITLE_MAX = 70;
 	static final int LABELS_MAX = 3;
 	static final int LABEL_MAX = 60;
-	static final int HEADINGS_MIN = 2;
+	static final int HEADINGS_MIN = 3;
 	static final int HTML_BYTES_MAX = 80_000;
 	private static final int ID_LENGTH = 36;
 	private static final int SLUG_MAX = 100;
@@ -139,7 +139,7 @@ public class AiChannelBlogServiceImple implements IfAiUploadService {
 		List<Map<String, String>> help = new ArrayList<>();
 		help.add(AiUploadServiceImple.entry(CALL_CHECK, "For a channel whose blog is on (blog: on): checks the blog post of a video that is on YouTube against the fixed post rules and keeps it for blog-publish. "
 				+ "The channel's line is added at the end when it is missing.",
-				"channelId, ideaId, data: title, html (the post's text, with this video embedded once in an iframe to https://www.youtube.com/embed/<videoId>), labels (1 to 3 topics)",
+				"channelId, ideaId, data: title, html (the post's text, with this video embedded once in an iframe to https://www.youtube.com/embed/<videoId>), labels (1 to 3 topics; from the channel's blogTopics when it has any)",
 				"pass, failed (the broken rules in words), title, labels, htmlBytes, channelLineAdded, onBlog"));
 		help.add(AiUploadServiceImple.entry(CALL_PUBLISH, "After a passed blog-check: the app itself puts the post on the channel's blog, timed 15 minutes after the video's public time (at once when that has passed), "
 				+ "and adds the post's link to the video's description. Called again for a post that is on the blog, it puts the newly checked text there.",
@@ -196,6 +196,8 @@ public class AiChannelBlogServiceImple implements IfAiUploadService {
 		textRules(title, html, upload.videoId(), failed);
 		if (labels == null) {
 			failed.add("labels is a list of 1 to " + LABELS_MAX + " topics of 1 to " + LABEL_MAX + " letters each.");
+		} else if (!channel.getBlogTopics().isEmpty() && !channel.getBlogTopics().containsAll(labels)) {
+			failed.add("Every label is one of this channel's fixed topics: " + String.join(", ", channel.getBlogTopics()) + ".");
 		}
 		Row row = posts.findByUpload(upload.id());
 		boolean onBlog = row != null && IfWealthVideoBlogPostDao.STATE_SENT.equals(row.state());

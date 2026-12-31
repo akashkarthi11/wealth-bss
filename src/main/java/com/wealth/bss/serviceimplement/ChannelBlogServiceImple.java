@@ -25,6 +25,7 @@ import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.config.BloggerClient;
 import com.wealth.bss.config.ExternalApiException;
 import com.wealth.bss.config.ExternalApiException.Code;
+import com.wealth.bss.config.SearchConsoleClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.config.YoutubeClient;
 import com.wealth.bss.constants.WealthServiceConstants;
@@ -116,7 +117,7 @@ public class ChannelBlogServiceImple implements IfChannelBlogService {
 			answer.setNote(cipher.isConfigured() ? VideoChannelServiceImple.NOTE_CONNECT_NOT_SET_UP : VideoChannelServiceImple.NOTE_CONNECT_NO_KEY);
 			return answer;
 		}
-		answer.setUrl(google.consentUrl(app.clientId(), redirect, VideoChannelServiceImple.newState(cipher, clock, random, STATE_MARK, userId, id), BloggerClient.SCOPE));
+		answer.setUrl(google.consentUrl(app.clientId(), redirect, VideoChannelServiceImple.newState(cipher, clock, random, STATE_MARK, userId, id), BloggerClient.SCOPE + " " + SearchConsoleClient.SCOPE));
 		return answer;
 	}
 
@@ -149,7 +150,9 @@ public class ChannelBlogServiceImple implements IfChannelBlogService {
 		if (blank(granted.refreshToken())) {
 			return read(userId, null, VideoChannelServiceImple.NOTE_CONNECT_NO_KEEP);
 		}
-		if (granted.scope() == null || !Arrays.asList(granted.scope().trim().split("\\s+")).contains(BloggerClient.SCOPE)) {
+		// The blog's own right is needed; Google Search is extra and may be left out by the user.
+		List<String> rights = granted.scope() == null ? List.of() : Arrays.asList(granted.scope().trim().split("\\s+"));
+		if (!rights.contains(BloggerClient.SCOPE)) {
 			return read(userId, null, NOTE_NO_RIGHT);
 		}
 		List<ChannelBlogDto> blogs;
@@ -165,6 +168,7 @@ public class ChannelBlogServiceImple implements IfChannelBlogService {
 		if (!dao.saveBlogConnect(userId, channel.getId(), sealed, keep)) {
 			return read(userId, null, VideoChannelServiceImple.NOTE_CONNECT_ENDED);
 		}
+		dao.saveBlogSearch(channel.getId(), rights.contains(SearchConsoleClient.SCOPE));
 		return keep ? read(userId, channel.getId(), String.format(NOTE_CONNECTED, channel.getBlogName())) : chosen(userId, channel.getId(), blogs);
 	}
 
