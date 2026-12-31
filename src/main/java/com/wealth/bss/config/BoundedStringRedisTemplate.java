@@ -28,6 +28,9 @@ public class BoundedStringRedisTemplate extends StringRedisTemplate {
 	private final ExecutorService calls = Executors.newVirtualThreadPerTaskExecutor();
 	private final Semaphore free;
 	private final Duration wait;
+	// Keeps a call out while the connection is being changed; absent in the unit tests.
+	@Autowired(required = false)
+	private RedisEndpoint endpoint;
 
 	@Autowired
 	public BoundedStringRedisTemplate(RedisConnectionFactory connectionFactory) {
@@ -48,7 +51,7 @@ public class BoundedStringRedisTemplate extends StringRedisTemplate {
 		}
 		Future<T> call = calls.submit(() -> {
 			try {
-				return super.execute(action, exposeConnection, pipeline);
+				return endpoint == null ? super.execute(action, exposeConnection, pipeline) : endpoint.call(() -> super.execute(action, exposeConnection, pipeline));
 			} finally {
 				free.release();
 			}

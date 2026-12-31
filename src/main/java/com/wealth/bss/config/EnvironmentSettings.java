@@ -8,6 +8,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -34,7 +35,7 @@ import com.wealth.common.model.dto.admin.JobSettingsDto;
 // the table and holds them in memory (RedisEndpoint, KafkaEndpoint); a missing row is created from the deployed setting. Every change an admin
 // makes is saved to the table first. Postgres is not here: the BSS needs it to read the table.
 @Component
-public class EnvironmentSettings {
+public class EnvironmentSettings implements SmartInitializingSingleton {
 
 	private static final KarthiLogger LOGGER = new KarthiLogger(EnvironmentSettings.class);
 	private static final Pattern HOST_PORT = Pattern.compile("^([^:]+):(\\d{1,5})$");
@@ -57,6 +58,8 @@ public class EnvironmentSettings {
 	private DatabaseFailover failover;
 	@org.springframework.beans.factory.annotation.Autowired(required = false)
 	private AllJobsSwitch allJobs;
+	// True once the saved Redis address and switches were applied, before the web port opened.
+	private boolean redisPicked;
 
 	public EnvironmentSettings(IfWealthSettingDao dao, SettingsCipher cipher, RedisEndpoint redis, KafkaEndpoint kafka, JobSettings jobs, GmailJobSettings gmailJobs,
 			EvidenceJobSettings evidenceJob, InterestJobSettings interestJob, ResearchJobSettings researchJob, DatabaseCopyJobSettings databaseCopyJob, DiscoveryJobSettings discoveryJob,
@@ -75,12 +78,29 @@ public class EnvironmentSettings {
 		this.jobs = jobs;
 	}
 
+	// Before the web port opens: the saved Redis address and switches. On 30 Dec 2026 this change, made after the port was open, met the
+	// first requests and left every one of them waiting for Redis. If the table cannot be read it is tried again in pickAtBoot.
+	@Override
+	public void afterSingletonsInstantiated() {
+		try {
+			List<WealthSettingEntity> rows = dao.findAll();
+			pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
+			pickRedisSwitches(find(rows, WealthServiceConstants.SETTING_SWITCHES));
+			redisPicked = true;
+			LOGGER.info("Redis settings picked from wealth_settings before the web port opens");
+		} catch (RuntimeException e) {
+			LOGGER.warn("The Redis settings could not be read before the web port opens; they are read again once the start is complete: " + e.getClass().getSimpleName());
+		}
+	}
+
 	// Boot: read the table once and hold what it says. If the table cannot be read the deployed settings stay in use.
 	@EventListener(ApplicationReadyEvent.class)
 	public void pickAtBoot() {
 		try {
 			List<WealthSettingEntity> rows = dao.findAll();
-			pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
+			if (!redisPicked) {
+				pickRedis(find(rows, WealthServiceConstants.SETTING_REDIS));
+			}
 			pickKafka(find(rows, WealthServiceConstants.SETTING_KAFKA));
 			pickKafkaClusters(find(rows, WealthServiceConstants.SETTING_KAFKA_CLUSTERS));
 			pickSwitches(find(rows, WealthServiceConstants.SETTING_SWITCHES));
@@ -467,9 +487,8 @@ public class EnvironmentSettings {
 				return;
 			}
 			JsonNode saved = JSON.readTree(row.get().getSettingValue());
-			redis.setEnabled(saved.path("redis1").asBoolean(true));
-			if (redis.isSecondConfigured()) {
-				redis.setSecondEnabled(saved.path("redis2").asBoolean(true));
+			if (!redisPicked) {
+				applyRedisSwitches(saved);
 			}
 			kafka.setEnabled(saved.path("kafka").asBoolean(true));
 			int seconds = saved.path("kafkaRefreshSeconds").asInt(WealthServiceConstants.NEXUS_REFRESH_DEFAULT_SECONDS);
@@ -482,6 +501,25 @@ public class EnvironmentSettings {
 			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The switches could not be picked from wealth_settings; everything stays switched on: " + e.getClass().getSimpleName());
+		}
+	}
+
+	// Only the two Redis switches; a missing row is left for pickSwitches to create and a row that is not valid leaves both switched on.
+	private void pickRedisSwitches(Optional<WealthSettingEntity> row) {
+		if (row.isEmpty()) {
+			return;
+		}
+		try {
+			applyRedisSwitches(JSON.readTree(row.get().getSettingValue()));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("The Redis switches could not be picked from wealth_settings; both stay switched on: " + e.getClass().getSimpleName());
+		}
+	}
+
+	private void applyRedisSwitches(JsonNode saved) {
+		redis.setEnabled(saved.path("redis1").asBoolean(true));
+		if (redis.isSecondConfigured()) {
+			redis.setSecondEnabled(saved.path("redis2").asBoolean(true));
 		}
 	}
 

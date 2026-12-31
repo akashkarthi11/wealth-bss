@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -11,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -20,6 +22,7 @@ import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 class BoundedStringRedisTemplateTest {
 
@@ -50,6 +53,22 @@ class BoundedStringRedisTemplateTest {
 			}
 		});
 		never.countDown();
+	}
+
+	@Test
+	void everyCallGoesThroughTheGateOfTheConnection() {
+		RedisConnection connection = mock(RedisConnection.class);
+		when(factory.getConnection()).thenReturn(connection);
+		when(connection.get(any())).thenReturn("v".getBytes(StandardCharsets.UTF_8));
+		RedisEndpoint endpoint = mock(RedisEndpoint.class);
+		BoundedStringRedisTemplate redis = new BoundedStringRedisTemplate(factory);
+		ReflectionTestUtils.setField(redis, "endpoint", endpoint);
+
+		when(endpoint.call(any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(0)).get());
+		assertEquals("v", redis.opsForValue().get("k"));
+
+		doThrow(new QueryTimeoutException("Redis: the connection is being changed")).when(endpoint).call(any());
+		assertThrows(QueryTimeoutException.class, () -> redis.opsForValue().get("k"));
 	}
 
 	@Test

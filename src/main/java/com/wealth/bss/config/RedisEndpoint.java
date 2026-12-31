@@ -1,9 +1,13 @@
 package com.wealth.bss.config;
 
 import java.net.URI;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisPassword;
@@ -42,6 +46,11 @@ public class RedisEndpoint {
 	private volatile boolean secondOn = true;
 	// Which Redis the live connection points at now: 1, 2 or 0 (neither).
 	private volatile int applied = 1;
+	// Every Redis call holds the gate and a change of the connection holds it alone, so no call is inside while it is stopped and started.
+	private final ReentrantReadWriteLock gate = new ReentrantReadWriteLock();
+	private volatile boolean changing;
+	// How long a change waits for the calls that are still running.
+	long drainMillis = 5000;
 
 	public RedisEndpoint(RedisConnectionFactory connectionFactory, String url) {
 		this(connectionFactory, url, "");
@@ -88,9 +97,21 @@ public class RedisEndpoint {
 		return configured;
 	}
 
-	// True while some Redis is active and in use.
+	// True while some Redis is active and in use; false for the moment its connection is being changed.
 	public boolean isEnabled() {
-		return serving() != 0;
+		return serving() != 0 && !changing;
+	}
+
+	// Runs one Redis call. While the connection is being changed it fails at once, so the caller uses its internal cache.
+	public <T> T call(Supplier<T> work) {
+		if (changing || !gate.readLock().tryLock()) {
+			throw new QueryTimeoutException("Redis: the connection is being changed");
+		}
+		try {
+			return work.get();
+		} finally {
+			gate.readLock().unlock();
+		}
 	}
 
 	public boolean isFirstOn() {
@@ -137,15 +158,37 @@ public class RedisEndpoint {
 		}
 	}
 
+	// New calls are turned away first, the running ones are waited for, and only then is the connection stopped and started.
 	private void push(int which) {
-		RedisStandaloneConfiguration config = factory.getStandaloneConfiguration();
-		config.setHostName(which == 1 ? host1 : host2);
-		config.setPort(which == 1 ? port1 : port2);
-		config.setUsername(which == 1 ? username1 : username2);
-		config.setPassword(which == 1 ? password1 : password2);
-		factory.stop();
-		factory.start();
-		applied = which;
+		changing = true;
+		boolean alone = alone();
+		try {
+			if (!alone) {
+				LOGGER.warn("Redis calls were still running after " + drainMillis + " ms; the connection is changed anyway");
+			}
+			RedisStandaloneConfiguration config = factory.getStandaloneConfiguration();
+			config.setHostName(which == 1 ? host1 : host2);
+			config.setPort(which == 1 ? port1 : port2);
+			config.setUsername(which == 1 ? username1 : username2);
+			config.setPassword(which == 1 ? password1 : password2);
+			factory.stop();
+			factory.start();
+			applied = which;
+		} finally {
+			if (alone) {
+				gate.writeLock().unlock();
+			}
+			changing = false;
+		}
+	}
+
+	private boolean alone() {
+		try {
+			return gate.writeLock().tryLock(drainMillis, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return false;
+		}
 	}
 
 	public String defaultAddress() {

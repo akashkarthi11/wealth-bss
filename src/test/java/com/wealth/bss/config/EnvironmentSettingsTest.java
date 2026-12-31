@@ -4,19 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import com.wealth.bss.common.model.dao.IfWealthSettingDao;
 import com.wealth.bss.common.model.entity.WealthSettingEntity;
@@ -62,6 +68,92 @@ class EnvironmentSettingsTest {
 		e.setUsername(username);
 		e.setPasswordEnc(passwordEnc);
 		return e;
+	}
+
+	private static final String SAVED_SWITCHES = "{\"redis1\":false,\"redis2\":true,\"kafka\":false,\"kafkaRefreshSeconds\":30,\"standby1\":true,\"standby2\":false}";
+
+	@Test
+	void beforeThePortOpensOnlyTheRedisSettingsAreAppliedAndNotAgainAtBoot() {
+		when(redis.isSecondConfigured()).thenReturn(true);
+		when(dao.findAll()).thenReturn(List.of(row("redis", "other.example.com:6380", "alice", cipher.encrypt("pw")), row("kafka", "b1:9092", null, null), row("env_switches", SAVED_SWITCHES, null, null)));
+
+		settings.afterSingletonsInstantiated();
+
+		verify(redis).set("other.example.com", 6380, "alice", "pw");
+		verify(redis).setEnabled(false);
+		verify(redis).setSecondEnabled(true);
+		verify(kafka, never()).setEnabled(anyBoolean());
+		verify(kafka, never()).set(any(), any(), any());
+
+		settings.pickAtBoot();
+
+		verify(redis, times(1)).set(any(), anyInt(), any(), any());
+		verify(redis, times(1)).setEnabled(anyBoolean());
+		verify(redis, times(1)).setSecondEnabled(anyBoolean());
+		verify(kafka).setEnabled(false);
+		verify(kafka).set("b1:9092", null, null);
+	}
+
+	@Test
+	void beforeThePortOpensAMissingSwitchesRowChangesNothingAndIsCreatedAtBoot() {
+		when(dao.findAll()).thenReturn(List.of(row("redis", "redis.example.com:6379", null, null)));
+
+		settings.afterSingletonsInstantiated();
+
+		verify(redis, never()).setEnabled(anyBoolean());
+		verify(dao, never()).insertIfMissing(argThat(e -> "env_switches".equals(e.getSettingKey())));
+
+		settings.pickAtBoot();
+
+		verify(dao).insertIfMissing(argThat(e -> "env_switches".equals(e.getSettingKey())));
+	}
+
+	@Test
+	void aTableThatCannotBeReadBeforeThePortOpensIsReadAgainAtBoot() {
+		when(dao.findAll()).thenThrow(new IllegalStateException("no connection")).thenReturn(List.of(row("redis", "other.example.com:6380", null, null), row("env_switches", SAVED_SWITCHES, null, null)));
+
+		settings.afterSingletonsInstantiated();
+
+		verify(redis, never()).set(any(), anyInt(), any(), any());
+		verify(redis, never()).setEnabled(anyBoolean());
+
+		settings.pickAtBoot();
+
+		verify(redis).set("other.example.com", 6380, null, null);
+		verify(redis).setEnabled(false);
+	}
+
+	// The web server opens its port in a lifecycle start, as this bean starts: the Redis switch must already be done by then.
+	@Test
+	void springAppliesTheRedisSwitchBeforeAnythingIsStarted() {
+		List<String> order = new ArrayList<>();
+		doAnswer(call -> order.add("redis switch")).when(redis).setEnabled(false);
+		when(dao.findAll()).thenReturn(List.of(row("env_switches", SAVED_SWITCHES, null, null)));
+		SmartLifecycle server = new SmartLifecycle() {
+			private boolean running;
+
+			@Override
+			public void start() {
+				order.add("server start");
+				running = true;
+			}
+
+			@Override
+			public void stop() {
+				running = false;
+			}
+
+			@Override
+			public boolean isRunning() {
+				return running;
+			}
+		};
+		try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+			context.registerBean("server", SmartLifecycle.class, () -> server);
+			context.registerBean(EnvironmentSettings.class, () -> settings);
+			context.refresh();
+			assertEquals(List.of("redis switch", "server start"), order);
+		}
 	}
 
 	@Test
