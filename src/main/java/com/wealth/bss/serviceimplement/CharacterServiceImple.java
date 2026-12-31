@@ -1,7 +1,9 @@
 package com.wealth.bss.serviceimplement;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,6 +35,13 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final long PICTURE_MAX = 2L * 1024 * 1024;
 	static final long MODEL_MAX = 16L * 1024 * 1024;
 	static final long CLIP_MAX = 32L * 1024 * 1024;
+	static final int MOTIONS_MAX = 40;
+	static final int MOTION_MAX = 5 * 1024 * 1024;
+	private static final Pattern MOTION_NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 _()+.,'-]{0,59}$");
+	private static final byte[] FBX = "Kaydara FBX Binary  ".getBytes(StandardCharsets.US_ASCII);
+	static final String NOTE_MOTION = "Only binary .fbx files of at most 5 MB, with a plain name.";
+	static final String NOTE_MOTIONS_FULL = "You can keep at most 40 movement files. Remove one first.";
+	static final String NOTE_MOTION_REMOVED = "The movement is removed.";
 	static final List<String> REFERENCES = List.of("ref1", "ref2", "ref3");
 	static final List<String> RESULTS = List.of("front", "side", "face", "expressions", "model", "clip");
 	// The normal form, and at most two more such as "Power"; their files are kept as f2-front, f3-model and so on.
@@ -96,6 +105,10 @@ public class CharacterServiceImple implements IfCharacterService {
 		case "channel":
 			dao.setChannel(userId, id(data, "id"), id(data, "channelId"), Boolean.TRUE.equals(data.get("on")));
 			return list(userId, NOTE_JOBS);
+		case "motion":
+			return motion(userId, data);
+		case "unmotion":
+			return list(userId, dao.deleteMotion(userId, id(data, "id")) ? NOTE_MOTION_REMOVED : NOTE_NOT_NOW);
 		case "file":
 			return picture(userId, data);
 		case "clip":
@@ -132,8 +145,37 @@ public class CharacterServiceImple implements IfCharacterService {
 		}).toList();
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("characters", characters);
+		data.put("motions", motions(userId));
 		data.put("laptops", dao.findJobs(userId).stream().map(j -> Map.<String, Object>of("id", j.laptopId(), "render", j.render(), "design", j.design())).toList());
 		return result("list", "ok", note, data);
+	}
+
+	private List<Map<String, Object>> motions(String userId) {
+		return dao.findMotions(userId).stream().map(m -> Map.<String, Object>of("id", m.id(), "name", m.name(), "size", m.size())).toList();
+	}
+
+	// A movement file arrives in pieces; the first must start like a binary FBX file.
+	private AiCallResultDto motion(String userId, Map<String, Object> data) {
+		String name = text(data, "name").trim();
+		int size = number(data, "size");
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		byte[] bytes = bytes(data);
+		if (!MOTION_NAME.matcher(name).matches() || bytes == null || bytes.length == 0 || size > MOTION_MAX || offset < 0 || offset + bytes.length > size) {
+			return result("motion", "refused", NOTE_MOTION, new LinkedHashMap<>());
+		}
+		if (offset == 0) {
+			if (bytes.length < FBX.length || !Arrays.equals(bytes, 0, FBX.length, FBX, 0, FBX.length)) {
+				return result("motion", "refused", NOTE_MOTION, new LinkedHashMap<>());
+			}
+			List<IfWealthCharacterDao.Motion> kept = dao.findMotions(userId);
+			if (kept.size() >= MOTIONS_MAX && kept.stream().noneMatch(m -> m.name().equalsIgnoreCase(name))) {
+				return result("motion", "refused", NOTE_MOTIONS_FULL, new LinkedHashMap<>());
+			}
+			dao.saveMotion(userId, name, size, bytes);
+		} else if (!dao.appendMotion(userId, name, size, offset, bytes)) {
+			return result("motion", "refused", NOTE_MOTION, new LinkedHashMap<>());
+		}
+		return result("motion", "ok", "", map("have", offset + bytes.length));
 	}
 
 	// Kept as 'new' until "send", so a laptop cannot take it before its reference images arrived.
@@ -323,6 +365,19 @@ public class CharacterServiceImple implements IfCharacterService {
 		}
 		if (dao.findJobs(userId).stream().noneMatch(j -> j.laptopId().equals(laptopId) && j.design())) {
 			return result(call, "refused", NOTE_NOT_DESIGNER, new LinkedHashMap<>());
+		}
+		if ("design-motions".equals(call)) {
+			return result(call, "ok", "", map("motions", motions(userId)));
+		}
+		if ("design-motion".equals(call)) {
+			long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+			IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readMotion(userId, id(data, "id"), offset, CHUNK_MAX);
+			if (piece == null || offset >= piece.size()) {
+				return result(call, "refused", NOTE_FILE, new LinkedHashMap<>());
+			}
+			Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
+			answer.put("size", piece.size());
+			return result(call, "ok", "", answer);
 		}
 		if ("design-next".equals(call)) {
 			return next(userId, laptopId);

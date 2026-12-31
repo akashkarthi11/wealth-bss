@@ -146,4 +146,23 @@ class CharacterServiceImpleTest {
 		verify(dao, never()).claim(anyString(), anyString());
 		assertEquals("refused", service.laptop("user", "laptop", "design-done", Map.of("id", ID, "version", 1)).getCode());
 	}
+
+	@Test
+	void onlyABinaryFbxFileIsKeptAndItArrivesInPieces() {
+		byte[] fbx = "Kaydara FBX Binary  rest".getBytes();
+		assertEquals("ok", service.owner(ask("motion", Map.of("name", "Walking", "size", 30, "offset", 0, "bytes", Base64.getEncoder().encodeToString(fbx)))).getCode());
+		verify(dao).saveMotion(any(), eq("Walking"), eq(30), any());
+		assertEquals("refused", service.owner(ask("motion", Map.of("name", "Walking", "size", 30, "offset", 24, "bytes", "AAAA"))).getCode());
+		assertEquals("refused", service.owner(ask("motion", Map.of("name", "../x", "size", 30, "offset", 0, "bytes", Base64.getEncoder().encodeToString(fbx)))).getCode());
+		assertEquals("refused", service.owner(ask("motion", Map.of("name", "Idle", "size", 30, "offset", 0, "bytes", Base64.getEncoder().encodeToString("<script></script>not fbx".getBytes())))).getCode());
+		assertEquals("refused", service.owner(ask("motion", Map.of("name", "Idle", "size", CharacterServiceImple.MOTION_MAX + 1, "offset", 0, "bytes", Base64.getEncoder().encodeToString(fbx)))).getCode());
+		verify(dao, never()).saveMotion(any(), eq("Idle"), anyInt(), any());
+	}
+
+	@Test
+	void onlyADesignerLaptopFetchesTheMovements() {
+		when(dao.findMotions(any())).thenReturn(List.of(new IfWealthCharacterDao.Motion(ID, "Walking", 30)));
+		assertEquals(1, ((List<?>) service.laptop("user", "laptop", "design-motions", Map.of()).getData().get("motions")).size());
+		assertEquals("refused", service.laptop("user", "other", "design-motions", Map.of()).getCode());
+	}
 }

@@ -23,6 +23,20 @@ public interface IfWealthCharacterDao {
 	record Link(String characterId, String channelId) {
 	}
 
+	record Motion(String id, String name, int size) {
+	}
+
+	List<Motion> findMotions(String userId);
+
+	// A new file, or one of the same name started again.
+	void saveMotion(String userId, String name, int size, byte[] bytes);
+
+	boolean appendMotion(String userId, String name, int size, long at, byte[] bytes);
+
+	boolean deleteMotion(String userId, String motionId);
+
+	Piece readMotion(String userId, String motionId, long from, int length);
+
 	List<Jobs> findJobs(String userId);
 
 	// Which channels use which character.

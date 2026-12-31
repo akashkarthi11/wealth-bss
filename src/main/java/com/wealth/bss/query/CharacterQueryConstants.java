@@ -72,4 +72,16 @@ public final class CharacterQueryConstants {
 	public static final String READ_FILE = "SELECT f.mime AS MIME, octet_length(f.bytes) AS SIZE, substring(f.bytes FROM ?::int FOR ?::int) AS PIECE FROM wealth_character_files f "
 			+ "JOIN wealth_characters c ON c.id = f.character_id WHERE f.character_id = ?::uuid AND f.version = ? AND f.kind = ? AND c.user_id = ?::uuid";
 
+	// Movement files of the owner (migration 0176); only whole ones are listed or read.
+	public static final String FIND_MOTIONS = "SELECT id::text AS ID, name AS NAME, size AS SIZE FROM wealth_motion_files WHERE user_id = ?::uuid AND octet_length(bytes) = size ORDER BY lower(name)";
+
+	public static final String SAVE_MOTION = "INSERT INTO wealth_motion_files (user_id, name, size, bytes) VALUES (?::uuid, ?, ?, ?) "
+			+ "ON CONFLICT (user_id, lower(name)) DO UPDATE SET name = excluded.name, size = excluded.size, bytes = excluded.bytes, updated_at = now()";
+
+	public static final String APPEND_MOTION = "UPDATE wealth_motion_files SET bytes = bytes || ?, updated_at = now() WHERE user_id = ?::uuid AND lower(name) = lower(?) AND size = ? AND octet_length(bytes) = ?";
+
+	public static final String DELETE_MOTION = "DELETE FROM wealth_motion_files WHERE id = ?::uuid AND user_id = ?::uuid";
+
+	public static final String READ_MOTION = "SELECT size AS SIZE, substring(bytes FROM ?::int FOR ?::int) AS PIECE FROM wealth_motion_files WHERE id = ?::uuid AND user_id = ?::uuid AND octet_length(bytes) = size";
+
 }

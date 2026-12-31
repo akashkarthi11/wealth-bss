@@ -17,6 +17,32 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public List<Motion> findMotions(String userId) {
+		return jdbcTemplate.query(CharacterQueryConstants.FIND_MOTIONS, (rs, n) -> new Motion(rs.getString("ID"), rs.getString("NAME"), rs.getInt("SIZE")), userId);
+	}
+
+	@Override
+	public void saveMotion(String userId, String name, int size, byte[] bytes) {
+		jdbcTemplate.update(CharacterQueryConstants.SAVE_MOTION, userId, name, size, bytes);
+	}
+
+	@Override
+	public boolean appendMotion(String userId, String name, int size, long at, byte[] bytes) {
+		return jdbcTemplate.update(CharacterQueryConstants.APPEND_MOTION, bytes, userId, name, size, at) == 1;
+	}
+
+	@Override
+	public boolean deleteMotion(String userId, String motionId) {
+		return jdbcTemplate.update(CharacterQueryConstants.DELETE_MOTION, motionId, userId) == 1;
+	}
+
+	@Override
+	public Piece readMotion(String userId, String motionId, long from, int length) {
+		return jdbcTemplate.query(CharacterQueryConstants.READ_MOTION, (rs, n) -> new Piece("application/octet-stream", rs.getInt("SIZE"), rs.getBytes("PIECE")), from + 1, length, motionId, userId)
+				.stream().findFirst().orElse(null);
+	}
+
+	@Override
 	public List<Jobs> findJobs(String userId) {
 		return jdbcTemplate.query(CharacterQueryConstants.FIND_JOBS, (rs, n) -> new Jobs(rs.getString("ID"), rs.getBoolean("CAN_RENDER"), rs.getBoolean("CAN_DESIGN")), userId);
 	}
