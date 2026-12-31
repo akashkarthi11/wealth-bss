@@ -42,7 +42,7 @@ class AiBlogServiceImpleTest {
 	private static final String OTHER_CHANNEL = "22222222-2222-2222-2222-222222222222";
 	private static final String KEY = "44444444-4444-4444-4444-444444444444";
 	private static final String USER = "66666666-6666-6666-6666-666666666666";
-	private static final String URL = "https://rupeebasics.blogspot.com/2026/12/what-is-sip.html";
+	private static final String URL = "https://rupeekanakku-in.blogspot.com/2026/12/what-is-sip.html";
 	private static final String HTML = "<p>SIP என்றால் என்ன?</p><script>var made = 'up';</script>";
 	// Monday 28 December 2026, 10:00 in India.
 	private static final Instant NOW = Instant.parse("2026-12-28T04:30:00Z");
@@ -260,11 +260,11 @@ class AiBlogServiceImpleTest {
 		refusedSave("labels", List.of("x".repeat(AiBlogServiceImple.LABEL_MAX + 1)), AiBlogServiceImple.NOTE_LABELS);
 		refusedSave("labels", List.of(1, 2), AiBlogServiceImple.NOTE_LABELS);
 		refusedSave("labels", java.util.Collections.nCopies(AiBlogServiceImple.LABELS_MAX + 1, "t"), AiBlogServiceImple.NOTE_LABELS);
-		refusedSave("url", "http://rupeebasics.blogspot.com/2026/12/what-is-sip.html", AiBlogServiceImple.NOTE_URL);
-		refusedSave("url", "https://rupeebasics.blogspot.com.evil.example/2026/12/x.html", AiBlogServiceImple.NOTE_URL);
+		refusedSave("url", "http://rupeekanakku-in.blogspot.com/2026/12/what-is-sip.html", AiBlogServiceImple.NOTE_URL);
+		refusedSave("url", "https://rupeekanakku-in.blogspot.com.evil.example/2026/12/x.html", AiBlogServiceImple.NOTE_URL);
 		refusedSave("url", "https://example.com/2026/12/what-is-sip.html", AiBlogServiceImple.NOTE_URL);
-		refusedSave("url", "https://rupeebasics.blogspot.com/2026/12/x.html\" onclick=\"x", AiBlogServiceImple.NOTE_URL);
-		refusedSave("url", "https://rupeebasics.blogspot.com/", AiBlogServiceImple.NOTE_URL);
+		refusedSave("url", "https://rupeekanakku-in.blogspot.com/2026/12/x.html\" onclick=\"x", AiBlogServiceImple.NOTE_URL);
+		refusedSave("url", "https://rupeekanakku-in.blogspot.com/", AiBlogServiceImple.NOTE_URL);
 		refusedSave("url", null, AiBlogServiceImple.NOTE_URL);
 		refusedSave("videoId", "short", AiBlogServiceImple.NOTE_VIDEO);
 		refusedSave("videoId", "abcDEF_123-x", AiBlogServiceImple.NOTE_VIDEO);

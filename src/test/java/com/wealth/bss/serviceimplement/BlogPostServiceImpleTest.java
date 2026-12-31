@@ -41,7 +41,7 @@ class BlogPostServiceImpleTest {
 	private final BlogPostServiceImple service = new BlogPostServiceImple(dao, caller, Clock.fixed(NOW, ZoneId.of("Asia/Kolkata")));
 
 	private static Post post(String slug, Instant at, String html) {
-		return new Post(slug, "A title", List.of("SIP"), "https://rupeebasics.blogspot.com/" + slug, "abc", true, at, html);
+		return new Post(slug, "A title", List.of("SIP"), "https://rupeekanakku-in.blogspot.com/" + slug, "abc", true, at, html);
 	}
 
 	private static BlogPostRequestDto slug(String slug) {

@@ -48,7 +48,7 @@ public class AiBlogServiceImple implements IfAiUploadService {
 
 	// The same shapes the table checks (migration 0152), with a size on every field.
 	private static final Pattern SLUG = Pattern.compile("^[a-z0-9-]{1,100}$");
-	private static final Pattern URL = Pattern.compile("^https://rupeebasics[.]blogspot[.]com/[A-Za-z0-9/._~%-]{1,260}$");
+	private static final Pattern URL = Pattern.compile("^https://rupeekanakku-in[.]blogspot[.]com/[A-Za-z0-9/._~%-]{1,260}$");
 	private static final Pattern VIDEO_ID = Pattern.compile("^[A-Za-z0-9_-]{11}$");
 	private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
 	static final int TITLE_MAX = 200;
@@ -65,7 +65,7 @@ public class AiBlogServiceImple implements IfAiUploadService {
 	static final String NOTE_NO_POST = "The app has no post with this slug.";
 	static final String NOTE_TITLE = "Send data.title: 1 to 200 letters on one line.";
 	static final String NOTE_LABELS = "data.labels is a list of at most 20 topics of 1 to 60 letters each.";
-	static final String NOTE_URL = "data.url is the post's address on the blog: https://rupeebasics.blogspot.com/… without spaces.";
+	static final String NOTE_URL = "data.url is the post's address on the blog: https://rupeekanakku-in.blogspot.com/… without spaces.";
 	static final String NOTE_VIDEO = "data.videoId is the 11 letters of a YouTube video id, or left out.";
 	static final String NOTE_TALL = "data.videoTall is true or false.";
 	static final String NOTE_ONLINE_AT = "Send data.onlineAt: the time the post is or goes online, with its offset, like 2026-12-27T17:00:00+05:30.";
