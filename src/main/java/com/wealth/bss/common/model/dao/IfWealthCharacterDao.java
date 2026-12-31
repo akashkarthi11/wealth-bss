@@ -74,6 +74,11 @@ public interface IfWealthCharacterDao {
 
 	void updateDetails(String userId, String characterId, String details);
 
+	void updateCharacter(String userId, String characterId, String name, String details);
+
+	// One of the owner's reference images, such as "ref2".
+	boolean deleteReference(String userId, String characterId, String kind);
+
 	void insertVersion(String characterId, int version, String state, String changes);
 
 	boolean move(String userId, String characterId, int version, String from, String to);

@@ -77,6 +77,8 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_FORM_ADDED = "The form is added. A designer laptop will pick it up.";
 	static final String NOTE_FORM_KEPT = "The form is added.";
 	static final String NOTE_FORM_REMOVED = "The form is removed.";
+	static final String NOTE_EDITED = "Saved.";
+	static final String NOTE_WORKING = "A laptop is working on this character. Take it back first, or wait until it is finished.";
 
 	private static final ObjectMapper JSON = new ObjectMapper();
 	private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
@@ -106,6 +108,10 @@ public class CharacterServiceImple implements IfCharacterService {
 			return create(userId, data);
 		case "ref":
 			return reference(userId, data);
+		case "unref":
+			return unreference(userId, data);
+		case "edit":
+			return edit(userId, data);
 		case "jobs":
 			boolean saved = dao.setJobs(userId, id(data, "laptopId"), Boolean.TRUE.equals(data.get("render")), Boolean.TRUE.equals(data.get("design")));
 			return result(call, saved ? "ok" : "refused", saved ? NOTE_JOBS : NOTE_NOT_NOW, new LinkedHashMap<>());
@@ -242,15 +248,7 @@ public class CharacterServiceImple implements IfCharacterService {
 	// Kept as 'new' until "send", so a laptop cannot take it before its reference images arrived.
 	private AiCallResultDto create(String userId, Map<String, Object> data) {
 		String name = text(data, "name").replaceAll("\\s+", " ").trim();
-		Map<String, Object> details = new LinkedHashMap<>();
-		if (data.get("details") instanceof Map<?, ?> sent) {
-			sent.forEach((key, value) -> {
-				String kept = String.valueOf(value).trim();
-				if (FIELDS.contains(String.valueOf(key)) && !kept.isEmpty()) {
-					details.put(String.valueOf(key), kept.length() > 400 ? kept.substring(0, 400) : kept);
-				}
-			});
-		}
+		Map<String, Object> details = fields(data.get("details"));
 		if (data.get("details") instanceof Map<?, ?> sent && sent.get("forms") instanceof List<?> asked) {
 			List<Map<String, Object>> forms = new ArrayList<>();
 			for (Object one : asked) {
@@ -278,12 +276,73 @@ public class CharacterServiceImple implements IfCharacterService {
 		return result("create", "ok", "", map("id", id));
 	}
 
+	// The known fields only, each cut to 400 letters.
+	private static Map<String, Object> fields(Object asked) {
+		Map<String, Object> details = new LinkedHashMap<>();
+		if (asked instanceof Map<?, ?> sent) {
+			sent.forEach((key, value) -> {
+				String kept = String.valueOf(value).trim();
+				if (FIELDS.contains(String.valueOf(key)) && !kept.isEmpty()) {
+					details.put(String.valueOf(key), kept.length() > 400 ? kept.substring(0, 400) : kept);
+				}
+			});
+		}
+		return details;
+	}
+
+	private IfWealthCharacterDao.Version latest(String userId, String id) {
+		return dao.findVersions(userId).stream().filter(v -> v.characterId().equals(id)).reduce((first, second) -> second).orElse(null);
+	}
+
+	// Not while a laptop is building from them.
+	private boolean open(String userId, String id) {
+		IfWealthCharacterDao.Version latest = latest(userId, id);
+		return latest != null && !"designing".equals(latest.state());
+	}
+
+	// The words change at once and the forms stay; a built character changes only when the owner asks for a new version.
+	private AiCallResultDto edit(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		String name = text(data, "name").replaceAll("\\s+", " ").trim();
+		IfWealthCharacterDao.Character character = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+		if (character == null || !open(userId, id)) {
+			return result("edit", "refused", character == null ? NOTE_NOT_NOW : NOTE_WORKING, new LinkedHashMap<>());
+		}
+		Map<String, Object> details = fields(data.get("details"));
+		boolean shown = details.containsKey("looks") || dao.findFiles(userId).stream().anyMatch(f -> f.characterId().equals(id) && f.version() == 0);
+		if (name.isEmpty() || name.length() > 40 || !details.containsKey("kind") || !details.containsKey("age") || !shown) {
+			return result("edit", "refused", NOTE_DETAILS, new LinkedHashMap<>());
+		}
+		Object forms = read(character.details()).get("forms");
+		if (forms != null) {
+			details.put("forms", forms);
+		}
+		dao.updateCharacter(userId, id, name, write(details));
+		return list(userId, NOTE_EDITED);
+	}
+
+	// The last image stays unless the words say how the character looks.
+	private AiCallResultDto unreference(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		String kind = "ref" + number(data, "n");
+		IfWealthCharacterDao.Character character = dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+		if (character == null || !REFERENCES.contains(kind) || !open(userId, id)) {
+			return result("unref", "refused", character == null || !REFERENCES.contains(kind) ? NOTE_NOT_NOW : NOTE_WORKING, new LinkedHashMap<>());
+		}
+		boolean others = dao.findFiles(userId).stream().anyMatch(f -> f.characterId().equals(id) && f.version() == 0 && !f.kind().equals(kind));
+		if (!others && !read(character.details()).containsKey("looks")) {
+			return result("unref", "refused", NOTE_DETAILS, new LinkedHashMap<>());
+		}
+		dao.deleteReference(userId, id, kind);
+		return result("unref", "ok", "", new LinkedHashMap<>());
+	}
+
 	private AiCallResultDto reference(String userId, Map<String, Object> data) {
 		String id = id(data, "id");
 		String kind = "ref" + number(data, "n");
 		byte[] bytes = bytes(data);
 		String mime = bytes == null ? null : mime(bytes);
-		boolean fresh = dao.findVersions(userId).stream().anyMatch(v -> v.characterId().equals(id) && "new".equals(v.state()));
+		boolean fresh = open(userId, id);
 		if (!fresh || !REFERENCES.contains(kind) || mime == null || !mime.startsWith("image/") || bytes.length > PICTURE_MAX) {
 			return result("ref", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
@@ -325,7 +384,7 @@ public class CharacterServiceImple implements IfCharacterService {
 		if ("takeback".equals(call)) {
 			return list(userId, dao.takeBack(userId, id) ? NOTE_TAKEN_BACK : NOTE_NOT_NOW);
 		}
-		IfWealthCharacterDao.Version latest = dao.findVersions(userId).stream().filter(v -> v.characterId().equals(id)).reduce((first, second) -> second).orElse(null);
+		IfWealthCharacterDao.Version latest = latest(userId, id);
 		if (latest == null) {
 			return list(userId, NOTE_NOT_NOW);
 		}

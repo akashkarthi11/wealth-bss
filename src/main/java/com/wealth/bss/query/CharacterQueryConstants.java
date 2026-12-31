@@ -35,6 +35,11 @@ public final class CharacterQueryConstants {
 
 	public static final String UPDATE_DETAILS = "UPDATE wealth_characters SET details = ? WHERE id = ?::uuid AND user_id = ?::uuid";
 
+	public static final String UPDATE_CHARACTER = "UPDATE wealth_characters SET name = ?, details = ? WHERE id = ?::uuid AND user_id = ?::uuid";
+
+	// Only an image the owner gave, never a file a laptop sent back.
+	public static final String DELETE_REFERENCE = "DELETE FROM wealth_character_files WHERE character_id = ?::uuid AND version = 0 AND kind = ? AND " + MINE;
+
 	public static final String INSERT_VERSION = "INSERT INTO wealth_character_versions (character_id, version, state, changes) VALUES (?::uuid, ?, ?, ?) ON CONFLICT DO NOTHING";
 
 	public static final String MOVE_VERSION = "UPDATE wealth_character_versions SET state = ?, updated_at = now() WHERE character_id = ?::uuid AND version = ? AND state = ? AND " + MINE;

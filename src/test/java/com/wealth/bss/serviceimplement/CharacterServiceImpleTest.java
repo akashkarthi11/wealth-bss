@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -59,6 +60,50 @@ class CharacterServiceImpleTest {
 		when(dao.insertCharacter(any(), eq("Meera"), anyString(), any())).thenReturn(ID);
 		assertEquals("ok", service.owner(ask("create", Map.of("name", "Meera", "confirmed", true, "details", Map.of("kind", "Girl", "age", "10", "odd", "x")))).getCode());
 		verify(dao).insertVersion(ID, 1, "new", "");
+	}
+
+	@Test
+	void anEditKeepsTheFormsAndIsRefusedWhileALaptopWorks() {
+		when(dao.findCharacters(any())).thenReturn(List.of(new IfWealthCharacterDao.Character(ID, "Meera", "{\"kind\":\"Girl\",\"looks\":\"tall\",\"forms\":[{\"name\":\"Power\"}]}")));
+		version("approved");
+		var answer = service.owner(ask("edit", Map.of("id", ID, "name", " Meera  K ", "details", Map.of("kind", "Girl", "age", "12", "odd", "x", "forms", "y"))));
+		assertEquals(CharacterServiceImple.NOTE_DETAILS, answer.getNote());
+		Map<String, Object> words = new LinkedHashMap<>();
+		words.put("kind", "Girl");
+		words.put("age", "12");
+		words.put("looks", "short");
+		answer = service.owner(ask("edit", Map.of("id", ID, "name", " Meera  K ", "details", words)));
+		assertEquals(CharacterServiceImple.NOTE_EDITED, answer.getNote());
+		verify(dao).updateCharacter(any(), eq(ID), eq("Meera K"), eq("{\"kind\":\"Girl\",\"age\":\"12\",\"looks\":\"short\",\"forms\":[{\"name\":\"Power\"}]}"));
+		version("designing");
+		assertEquals(CharacterServiceImple.NOTE_WORKING, service.owner(ask("edit", Map.of("id", ID, "name", "Meera", "details", Map.of("kind", "Girl", "age", "12", "looks", "short")))).getNote());
+		assertEquals("refused", service.owner(ask("edit", Map.of("id", "22222222-2222-3333-4444-555555555555", "name", "x", "details", Map.of()))).getCode());
+	}
+
+	@Test
+	void anImageIsChangedOrRemovedOnlyWhenNoLaptopIsWorking() {
+		String jpeg = Base64.getEncoder().encodeToString(new byte[] { (byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 0, 0, 0, 0, 0, 0 });
+		version("approved");
+		assertEquals("ok", service.owner(ask("ref", Map.of("id", ID, "n", 2, "bytes", jpeg))).getCode());
+		verify(dao).saveFile(eq(ID), eq(0), eq("ref2"), eq("image/jpeg"), any());
+		assertEquals("refused", service.owner(ask("ref", Map.of("id", ID, "n", 4, "bytes", jpeg))).getCode());
+		assertEquals("ok", service.owner(ask("unref", Map.of("id", ID, "n", 2))).getCode());
+		verify(dao).deleteReference(any(), eq(ID), eq("ref2"));
+		version("designing");
+		assertEquals("refused", service.owner(ask("ref", Map.of("id", ID, "n", 1, "bytes", jpeg))).getCode());
+		assertEquals(CharacterServiceImple.NOTE_WORKING, service.owner(ask("unref", Map.of("id", ID, "n", 1))).getNote());
+		verify(dao, never()).deleteReference(any(), eq(ID), eq("ref1"));
+	}
+
+	@Test
+	void theLastImageStaysWhenNoWordsSayHowItLooks() {
+		when(dao.findCharacters(any())).thenReturn(List.of(new IfWealthCharacterDao.Character(ID, "Meera", "{\"kind\":\"Girl\"}")));
+		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10)));
+		version("pending");
+		assertEquals(CharacterServiceImple.NOTE_DETAILS, service.owner(ask("unref", Map.of("id", ID, "n", 1))).getNote());
+		verify(dao, never()).deleteReference(any(), anyString(), anyString());
+		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10), new IfWealthCharacterDao.FileInfo(ID, 0, "ref2", "image/jpeg", 10)));
+		assertEquals("ok", service.owner(ask("unref", Map.of("id", ID, "n", 1))).getCode());
 	}
 
 	@Test
