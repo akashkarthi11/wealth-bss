@@ -249,6 +249,24 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void agnesGetsTheFirstPictureOfAWaitingTrialOnlyWhenAKeyIsSaved() {
+		AgnesTrialRunner agnes = mock(AgnesTrialRunner.class);
+		CharacterServiceImple withAgnes = new CharacterServiceImple(dao, mock(IfRequestContextService.class), agnes);
+		assertEquals(CharacterServiceImple.NOTE_AGNES_NO_KEY, service.owner(ask("trial-agnes", Map.of("id", ID))).getNote());
+		assertEquals(CharacterServiceImple.NOTE_AGNES_NO_KEY, withAgnes.owner(ask("trial-agnes", Map.of("id", ID))).getNote());
+		when(agnes.ready()).thenReturn(true);
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_REFS, withAgnes.owner(ask("trial-agnes", Map.of("id", ID))).getNote());
+		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 3)));
+		byte[] picture = { 1, 2, 3 };
+		when(dao.readFile(any(), eq(ID), eq(0), eq("ref1"), eq(0L), anyInt())).thenReturn(new IfWealthCharacterDao.Piece("image/jpeg", 3, picture));
+		assertEquals(CharacterServiceImple.NOTE_AGNES_NONE, withAgnes.owner(ask("trial-agnes", Map.of("id", ID))).getNote());
+		verify(agnes, never()).start(anyString(), anyString(), any());
+		when(dao.claimServiceTrial(any(), eq(ID), anyString())).thenReturn(true);
+		assertEquals(CharacterServiceImple.NOTE_AGNES_STARTED, withAgnes.owner(ask("trial-agnes", Map.of("id", ID))).getNote());
+		verify(agnes).start(ID, "image/jpeg", picture);
+	}
+
+	@Test
 	void anAiTrialNeedsAReferenceImageTickedForAiVideo() {
 		assertEquals(CharacterServiceImple.NOTE_TRIAL_REFS, service.owner(ask("trial", Map.of("id", ID))).getNote());
 		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10), new IfWealthCharacterDao.FileInfo(ID, 1, "front", "image/png", 10)));

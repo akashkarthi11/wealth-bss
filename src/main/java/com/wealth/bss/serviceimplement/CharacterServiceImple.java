@@ -87,6 +87,9 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_TRIAL_SENT = "Sent. A designer laptop makes the three clips when it is told to follow the AI trial guide.";
 	static final String NOTE_TRIAL_REFS = "Add a reference image and tick it for AI video first.";
 	static final String NOTE_TRIAL_MAKING = "A laptop is making the trial now. Take it back first, or wait until it is finished.";
+	static final String NOTE_AGNES_STARTED = "Agnes AI is making one clip from the first picture ticked for AI video. It shows here when it is ready, usually in some minutes.";
+	static final String NOTE_AGNES_NO_KEY = "No Agnes AI key is saved on the server.";
+	static final String NOTE_AGNES_NONE = "No AI trial is waiting for this character. Ask for the trial first.";
 	static final String NOTE_TRIAL_REMOVED = "The trial is removed.";
 	static final String NOTE_NO_TRIAL = "No AI trial is waiting.";
 	static final String NOTE_NOT_YOUR_TRIAL = "This laptop does not hold that trial.";
@@ -99,9 +102,17 @@ public class CharacterServiceImple implements IfCharacterService {
 	private final IfWealthCharacterDao dao;
 	private final IfRequestContextService requestContextService;
 
+	private final AgnesTrialRunner agnes;
+
 	public CharacterServiceImple(IfWealthCharacterDao dao, IfRequestContextService requestContextService) {
+		this(dao, requestContextService, null);
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired
+	public CharacterServiceImple(IfWealthCharacterDao dao, IfRequestContextService requestContextService, AgnesTrialRunner agnes) {
 		this.dao = dao;
 		this.requestContextService = requestContextService;
+		this.agnes = agnes;
 	}
 
 	@Override
@@ -148,6 +159,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			return clip(userId, data);
 		case "trial":
 			return trial(userId, data);
+		case "trial-agnes":
+			return trialAgnes(userId, data);
 		case "untrial":
 			return list(userId, dao.dropTrial(userId, id(data, "id")) ? NOTE_TRIAL_REMOVED : NOTE_NOT_NOW);
 		case "trial-clip":
@@ -419,6 +432,27 @@ public class CharacterServiceImple implements IfCharacterService {
 	}
 
 	// The owner's reference images of a character that may guide an AI video.
+	// Gives the waiting trial of a character to Agnes AI: the first picture ticked for AI video goes to that service.
+	private AiCallResultDto trialAgnes(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		if (!owns(userId, id)) {
+			return list(userId, NOTE_NOT_NOW);
+		}
+		if (agnes == null || !agnes.ready()) {
+			return list(userId, NOTE_AGNES_NO_KEY);
+		}
+		IfWealthCharacterDao.FileInfo first = aiReferences(userId, id).stream().findFirst().orElse(null);
+		IfWealthCharacterDao.Piece picture = first == null ? null : dao.readFile(userId, id, 0, first.kind(), 0, (int) PICTURE_MAX);
+		if (picture == null || picture.bytes() == null || picture.bytes().length == 0) {
+			return list(userId, NOTE_TRIAL_REFS);
+		}
+		if (!dao.claimServiceTrial(userId, id, AgnesTrialRunner.MAKER + ": starting")) {
+			return list(userId, NOTE_AGNES_NONE);
+		}
+		agnes.start(id, picture.mime(), picture.bytes());
+		return list(userId, NOTE_AGNES_STARTED);
+	}
+
 	private List<IfWealthCharacterDao.FileInfo> aiReferences(String userId, String id) {
 		List<String> off = dao.findAiOff(userId);
 		return dao.findFiles(userId).stream().filter(f -> id.equals(f.characterId()) && f.version() == 0 && REFERENCES.contains(f.kind()) && !off.contains(id + ":" + f.kind())).toList();

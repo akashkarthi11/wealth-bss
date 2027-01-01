@@ -263,6 +263,21 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public boolean claimServiceTrial(String userId, String characterId, String progress) {
+		return jdbcTemplate.update(CharacterQueryConstants.CLAIM_SERVICE_TRIAL, progress, characterId, userId) == 1;
+	}
+
+	@Override
+	public void serviceTrialProgress(String characterId, String progress) {
+		jdbcTemplate.update(CharacterQueryConstants.SERVICE_TRIAL_PROGRESS, progress, characterId);
+	}
+
+	@Override
+	public boolean finishServiceTrial(String characterId, String state, String note, String result) {
+		return jdbcTemplate.update(CharacterQueryConstants.FINISH_SERVICE_TRIAL, state, note, result, characterId) == 1;
+	}
+
+	@Override
 	public void saveTrialClip(String characterId, int n, byte[] bytes) {
 		jdbcTemplate.update(CharacterQueryConstants.SAVE_TRIAL_CLIP, characterId, n, bytes);
 	}

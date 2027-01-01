@@ -133,6 +133,13 @@ public interface IfWealthCharacterDao {
 
 	boolean finishTrial(String characterId, String laptopId, String state, String note, String result);
 
+	// A waiting trial of this user's character, taken by an outside service and not a laptop; false when none waits.
+	boolean claimServiceTrial(String userId, String characterId, String progress);
+
+	void serviceTrialProgress(String characterId, String progress);
+
+	boolean finishServiceTrial(String characterId, String state, String note, String result);
+
 	void saveTrialClip(String characterId, int n, byte[] bytes);
 
 	boolean appendTrialClip(String characterId, int n, long at, byte[] bytes);

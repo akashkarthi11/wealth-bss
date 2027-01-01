@@ -140,6 +140,15 @@ public final class CharacterQueryConstants {
 	public static final String FINISH_TRIAL = "UPDATE wealth_character_trials SET state = ?, note = ?, result = ?::jsonb, progress = '', updated_at = now() "
 			+ "WHERE character_id = ?::uuid AND laptop_id = ?::uuid AND state = 'making'";
 
+	// A trial made by an outside service and not by a laptop: making with no laptop on it.
+	public static final String CLAIM_SERVICE_TRIAL = "UPDATE wealth_character_trials t SET state = 'making', laptop_id = NULL, progress = ?, updated_at = now() FROM wealth_characters c "
+			+ "WHERE c.id = t.character_id AND t.character_id = ?::uuid AND c.user_id = ?::uuid AND t.state = 'waiting'";
+
+	public static final String SERVICE_TRIAL_PROGRESS = "UPDATE wealth_character_trials SET progress = ?, updated_at = now() WHERE character_id = ?::uuid AND laptop_id IS NULL AND state = 'making'";
+
+	public static final String FINISH_SERVICE_TRIAL = "UPDATE wealth_character_trials SET state = ?, note = ?, result = ?::jsonb, progress = '', updated_at = now() "
+			+ "WHERE character_id = ?::uuid AND laptop_id IS NULL AND state = 'making'";
+
 	public static final String SAVE_TRIAL_CLIP = "INSERT INTO wealth_character_trial_clips (character_id, n, bytes) VALUES (?::uuid, ?, ?) "
 			+ "ON CONFLICT (character_id, n) DO UPDATE SET bytes = excluded.bytes, updated_at = now()";
 
