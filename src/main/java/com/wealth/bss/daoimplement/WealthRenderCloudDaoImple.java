@@ -15,15 +15,20 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 
 	private static final RowMapper<Cloud> CLOUD = (rs, n) -> new Cloud(rs.getString("ID"), rs.getString("USER_ID"), rs.getString("ACCOUNT"), rs.getString("KEY_ENC"), rs.getString("KEY_HINT"),
 			rs.getInt("HOURS_MAX"), rs.getBoolean("VIDEO"), rs.getString("STATE"), rs.getString("NOTE"), rs.getString("LAPTOP_ID"), rs.getString("CREATED_AT"), rs.getLong("USED_MINUTES"),
-			rs.getLong("RUN_SECONDS"), rs.getLong("SILENT_SECONDS"));
+			rs.getLong("RUN_SECONDS"), rs.getLong("SILENT_SECONDS"), rs.getString("PERSON"));
 
 	public WealthRenderCloudDaoImple(JdbcTemplate jdbcTemplate) {
 		super(jdbcTemplate);
 	}
 
 	@Override
-	public Cloud find(String userId) {
-		return jdbcTemplate.query(RenderCloudQueryConstants.FIND, CLOUD, userId).stream().findFirst().orElse(null);
+	public List<Cloud> findByUser(String userId) {
+		return jdbcTemplate.query(RenderCloudQueryConstants.FIND_BY_USER, CLOUD, userId);
+	}
+
+	@Override
+	public Cloud findOne(String userId, String id) {
+		return jdbcTemplate.query(RenderCloudQueryConstants.FIND_ONE, CLOUD, userId, id).stream().findFirst().orElse(null);
 	}
 
 	@Override
@@ -32,13 +37,18 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
-	public void save(String userId, String account, String keyEnc, String hint, int hoursMax, boolean video) {
-		jdbcTemplate.update(RenderCloudQueryConstants.SAVE, userId, account, keyEnc, hint, hoursMax, video);
+	public void insert(String userId, String account, String keyEnc, String hint, int hoursMax, boolean video, String person) {
+		jdbcTemplate.update(RenderCloudQueryConstants.INSERT, userId, account, keyEnc, hint, hoursMax, video, person);
 	}
 
 	@Override
-	public boolean saveSettings(String userId, int hoursMax, boolean video) {
-		return jdbcTemplate.update(RenderCloudQueryConstants.SAVE_SETTINGS, hoursMax, video, userId) == 1;
+	public boolean replace(String userId, String id, String account, String keyEnc, String hint, int hoursMax, boolean video, String person) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.REPLACE, account, keyEnc, hint, hoursMax, video, person, id, userId) == 1;
+	}
+
+	@Override
+	public boolean saveSettings(String userId, String id, int hoursMax, boolean video, String person) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.SAVE_SETTINGS, hoursMax, video, person, id, userId) == 1;
 	}
 
 	@Override
@@ -52,8 +62,8 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
-	public boolean delete(String userId) {
-		return jdbcTemplate.update(RenderCloudQueryConstants.DELETE, userId) == 1;
+	public boolean delete(String userId, String id) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.DELETE, id, userId) == 1;
 	}
 
 	@Override
@@ -79,9 +89,9 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
-	public boolean newKey(String userId, String laptopId, String keyHash, String hint) {
+	public boolean newKey(String userId, String laptopId, String name, String keyHash, String hint) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
-		return jdbcTemplate.update(RenderCloudQueryConstants.NEW_KEY, keyHash, hint, laptopId, userId) == 1;
+		return jdbcTemplate.update(RenderCloudQueryConstants.NEW_KEY, name, keyHash, hint, laptopId, userId) == 1;
 	}
 
 	@Override
