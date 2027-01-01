@@ -531,4 +531,16 @@ class VideoMakeServiceImpleTest {
 		assertFalse(result.isOk());
 		assertEquals(VideoMakeServiceImple.NOTE_UNKNOWN, result.getNote());
 	}
+
+	@Test
+	void anAiVideoNeedsNoSoundAndShowsShotsThatWaitForTheOwner() {
+		assertEquals("joining", VideoMakeServiceImple.aiState("sound", "", 0, true));
+		assertEquals("joining", VideoMakeServiceImple.aiState("collecting", "", 0, true));
+		assertEquals("join_failed", VideoMakeServiceImple.aiState("sound", "The clips could not be joined.", 0, true));
+		assertEquals("shot_failed", VideoMakeServiceImple.aiState("filming", "", 2, true));
+		assertEquals("shot_failed", VideoMakeServiceImple.aiState("device_off", "", 1, true));
+		// while a laptop still makes a shot, it is simply being made
+		assertEquals("filming", VideoMakeServiceImple.aiState("filming", "", 2, false));
+		assertEquals("joined", VideoMakeServiceImple.aiState("joined", "", 0, true));
+	}
 }

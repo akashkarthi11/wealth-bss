@@ -1,7 +1,11 @@
 package com.wealth.bss.config;
 
 import java.net.URLEncoder;
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -307,6 +311,57 @@ public class YoutubeClient {
 		public enum State {
 			WAITING, DONE, GONE
 		}
+	}
+
+	// How far a file sent to an upload address is. have: the bytes YouTube holds.
+	public record Sent(Session.State state, long have, String videoId) {
+	}
+
+	private static final Pattern RANGE = Pattern.compile("^bytes=0-(\\d+)$");
+	private static final int PIECE_SECONDS = 300;
+	private final HttpClient uploader = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
+
+	// Sends the next bytes of a file of this size to its upload address; no bytes = only asks how far it is. No sign-in is sent: the address is the proof.
+	public Sent send(String address, byte[] bytes, long offset, long total) {
+		String root = ExternalApiCaller.root(LABEL, apiRoot) + UPLOAD + "/videos?";
+		if (address == null || !address.startsWith(root) || total < 1 || offset < 0 || offset + bytes.length > total) {
+			throw new ExternalApiException(Code.CONFIG_ERROR, "The upload address is not usable");
+		}
+		HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(PIECE_SECONDS)).header("Accept", JSON_TYPE);
+		if (bytes.length == 0) {
+			request.header("Content-Range", "bytes */" + total).PUT(BodyPublishers.noBody());
+		} else {
+			request.header("Content-Range", "bytes " + offset + "-" + (offset + bytes.length - 1) + "/" + total).PUT(BodyPublishers.ofByteArray(bytes));
+		}
+		HttpResponse<String> reply;
+		try {
+			reply = uploader.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		} catch (java.io.IOException e) {
+			throw new ExternalApiException(Code.UNREACHABLE, "YouTube could not be reached for the upload");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new ExternalApiException(Code.TIMEOUT, "The upload was stopped");
+		}
+		int status = reply.statusCode();
+		if (status == RESUME_INCOMPLETE) {
+			java.util.regex.Matcher range = RANGE.matcher(reply.headers().firstValue("Range").orElse(""));
+			return new Sent(Session.State.WAITING, range.matches() ? Long.parseLong(range.group(1)) + 1 : 0, null);
+		}
+		if (status == NOT_FOUND || status == GONE) {
+			return new Sent(Session.State.GONE, 0, null);
+		}
+		if (status / 100 != 2) {
+			throw new ExternalApiException(ExternalApiCaller.codeOf(status), status, "YouTube answered HTTP " + status + " for the upload");
+		}
+		try {
+			String id = JSON.readTree(reply.body()).path("id").asText("");
+			if (VIDEO_ID.matcher(id).matches()) {
+				return new Sent(Session.State.DONE, total, id);
+			}
+		} catch (java.io.IOException e) {
+			// Falls through to the refusal below.
+		}
+		throw new ExternalApiException(Code.MAPPING_FAILED, status, "YouTube sent an answer that could not be read");
 	}
 
 	// Opens an upload for a video that is always Private, with the time YouTube makes it public. Returns the address the file is sent to.

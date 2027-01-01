@@ -424,6 +424,24 @@ public class CharacterServiceImple implements IfCharacterService {
 		return dao.findFiles(userId).stream().filter(f -> id.equals(f.characterId()) && f.version() == 0 && REFERENCES.contains(f.kind()) && !off.contains(id + ":" + f.kind())).toList();
 	}
 
+	@Override
+	public List<Map<String, Object>> aiBrief(String userId, List<String> ids) {
+		List<IfWealthCharacterDao.Character> all = dao.findCharacters(userId);
+		List<Map<String, Object>> brief = new ArrayList<>();
+		for (String id : ids) {
+			IfWealthCharacterDao.Character one = all.stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+			if (one == null) {
+				continue;
+			}
+			Map<String, Object> map = map("id", id);
+			map.put("name", one.name());
+			map.put("details", read(one.details()));
+			map.put("files", aiReferences(userId, id).stream().map(f -> Map.<String, Object>of("version", 0, "kind", f.kind(), "mime", f.mime(), "size", f.size())).toList());
+			brief.add(map);
+		}
+		return brief;
+	}
+
 	private AiCallResultDto trialClip(String userId, Map<String, Object> data) {
 		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
 		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readTrialClip(userId, id(data, "id"), number(data, "n"), offset, CHUNK_MAX);

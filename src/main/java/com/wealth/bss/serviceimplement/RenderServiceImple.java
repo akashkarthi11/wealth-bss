@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +34,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wealth.bss.common.model.dao.IfWealthCharacterDao;
 import com.wealth.bss.common.model.dao.IfWealthRenderDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoShotDao;
+import com.wealth.bss.config.VoiceClient;
 import com.wealth.bss.common.utils.security.LoginRateLimiter;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfCharacterService;
@@ -97,6 +100,16 @@ public class RenderServiceImple implements IfRenderService {
 	static final String NOTE_NO_VIDEO = "The video is not joined yet.";
 	static final String NOTE_JOINING = "The parts are being joined; the sound cannot change now.";
 	static final String NOTE_JOIN_FAILED = "The parts could not be joined in the app. The maker laptop can join them.";
+	static final String AI = "ai";
+	static final String NOTE_AI_BUSY = "An AI video is being made. Stop it in the app first, or wait until it is joined.";
+	static final String NOTE_AI_JOIN_FAILED = "The clips could not be joined. Make the shot again that a laptop sent broken, or press Join again.";
+	static final String NOTE_NO_VOICE = "The voice could not be made, so this video has no sound: ";
+	static final String NOTE_NOT_RENDER = "This laptop is not ticked to render videos.";
+	static final String NOTE_NOTHING = "Nothing is waiting.";
+	static final String NOTE_SHOT_GONE = "The shot's text is gone.";
+	// A clip a laptop sends is small; the sizes an AI video is made in, for a wide and a tall video.
+	static final int[] AI_WIDE = { 1280, 720 };
+	static final int[] AI_TALL = { 720, 1280 };
 
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -120,6 +133,15 @@ public class RenderServiceImple implements IfRenderService {
 	private final Map<String, Integer> failed = new ConcurrentHashMap<>();
 	// Runs the joining program in the job's folder; true when it ended well. Tests put their own here.
 	Runner runner = RenderServiceImple::run;
+	// The shots of AI videos and their voice; without them only cartoons are made.
+	private IfWealthVideoShotDao shots;
+	private VoiceClient voice;
+
+	@Autowired(required = false)
+	void setShots(IfWealthVideoShotDao shots, VoiceClient voice) {
+		this.shots = shots;
+		this.voice = voice;
+	}
 
 	interface Runner {
 		boolean run(List<String> command, Path folder) throws IOException, InterruptedException;
@@ -239,6 +261,9 @@ public class RenderServiceImple implements IfRenderService {
 			if (call.startsWith("design-") || call.startsWith("character-")) {
 				return characters.laptop(key.userId(), key.id(), call, data);
 			}
+			if (call.startsWith("shot-")) {
+				return shot(key, call, data == null ? Map.of() : data);
+			}
 			switch (call) {
 			case "health":
 				return health(key, data);
@@ -325,6 +350,10 @@ public class RenderServiceImple implements IfRenderService {
 		if (!ideaId.isEmpty() && (!ID.matcher(ideaId).matches() || !dao.ownsIdea(key.userId(), ideaId))) {
 			return result("job-start", "refused", NOTE_IDEA, new LinkedHashMap<>());
 		}
+		IfWealthRenderDao.Job open = dao.findOpenJob(key.userId());
+		if (open != null && ai(open.id())) {
+			return result("job-start", "refused", NOTE_AI_BUSY, new LinkedHashMap<>());
+		}
 		close(key.userId(), "cancelled");
 		tidy(key.userId(), ideaId);
 		String id = dao.insertJob(key.userId(), title, parts, width, blur, ideaId);
@@ -343,7 +372,7 @@ public class RenderServiceImple implements IfRenderService {
 
 	private AiCallResultDto claim(IfWealthRenderDao.Key key, Map<String, Object> asked) throws IOException {
 		if (characterDao.findJobs(key.userId()).stream().anyMatch(j -> j.laptopId().equals(key.id()) && !j.render())) {
-			return result("claim", "ok", "This laptop is not ticked to render videos.", new LinkedHashMap<>());
+			return result("claim", "ok", NOTE_NOT_RENDER, new LinkedHashMap<>());
 		}
 		int part = dao.claim(key.userId(), key.id(), asked != null && Boolean.TRUE.equals(asked.get("rates")));
 		IfWealthRenderDao.Job job = part == 0 ? null : dao.findOpenJob(key.userId());
@@ -361,6 +390,65 @@ public class RenderServiceImple implements IfRenderService {
 		data.put("title", job.title());
 		data.put("scene", Files.readString(root.resolve(job.id()).resolve(SCENE), StandardCharsets.UTF_8));
 		return result("claim", "ok", "", data);
+	}
+
+	// A laptop's side of an AI video: take a shot, say how far it is, or give it back as failed. The clip itself comes with chunk and part-done.
+	private AiCallResultDto shot(IfWealthRenderDao.Key key, String call, Map<String, Object> data) throws IOException {
+		if (shots == null || !List.of("shot-next", "shot-progress", "shot-fail").contains(call)) {
+			return result(call, "unknown_call", NOTE_UNKNOWN, new LinkedHashMap<>());
+		}
+		if ("shot-next".equals(call)) {
+			return shotNext(key);
+		}
+		String jobId = jobId(data);
+		int part = number(data, "part");
+		if (jobId == null || !dao.holds(jobId, part, key.id())) {
+			return result(call, "refused", NOTE_NOT_YOURS, new LinkedHashMap<>());
+		}
+		String said = String.valueOf(data.getOrDefault("shot-fail".equals(call) ? "note" : "text", "")).replaceAll("\\s+", " ").trim();
+		if ("shot-fail".equals(call)) {
+			shots.fail(jobId, part, key.id(), said.length() > 300 ? said.substring(0, 300) : said);
+			Files.deleteIfExists(partFile(jobId, part));
+		} else {
+			shots.progress(jobId, part, key.id(), said.length() > 200 ? said.substring(0, 200) : said);
+		}
+		return result(call, "ok", "", new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto shotNext(IfWealthRenderDao.Key key) throws IOException {
+		if (characterDao.findJobs(key.userId()).stream().anyMatch(j -> j.laptopId().equals(key.id()) && !j.render())) {
+			return result("shot-next", "ok", NOTE_NOT_RENDER, new LinkedHashMap<>());
+		}
+		IfWealthVideoShotDao.Claimed taken = shots.claim(key.userId(), key.id());
+		IfWealthRenderDao.Job job = taken == null ? null : dao.findJob(key.userId(), taken.jobId());
+		IfWealthVideoShotDao.Idea idea = job == null || job.ideaId().isEmpty() ? null : shots.findIdea(key.userId(), job.ideaId());
+		IfWealthVideoShotDao.Shot one = idea == null ? null : shots.findShots(idea.id()).stream().filter(each -> each.n() == taken.part()).findFirst().orElse(null);
+		if (one == null) {
+			if (taken != null) {
+				shots.fail(taken.jobId(), taken.part(), key.id(), NOTE_SHOT_GONE);
+			}
+			return result("shot-next", "ok", NOTE_NOTHING, new LinkedHashMap<>());
+		}
+		// A shot taken again starts over, so an old half-sent clip is dropped.
+		Files.deleteIfExists(partFile(job.id(), taken.part()));
+		int[] size = "short".equals(idea.format()) ? AI_TALL : AI_WIDE;
+		Map<String, Object> data = map("jobId", job.id());
+		data.put("part", taken.part());
+		data.put("parts", job.parts());
+		data.put("title", job.title());
+		data.put("fps", dao.jobFps(job.id()));
+		data.put("seconds", one.seconds());
+		data.put("width", size[0]);
+		data.put("height", size[1]);
+		data.put("action", one.action());
+		data.put("say", one.say());
+		data.put("form", one.form());
+		data.put("characters", characters.aiBrief(key.userId(), one.who()));
+		return result("shot-next", "ok", "", data);
+	}
+
+	private boolean ai(String jobId) {
+		return shots != null && AI.equals(shots.jobKind(jobId));
 	}
 
 	private AiCallResultDto beat(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
@@ -495,9 +583,54 @@ public class RenderServiceImple implements IfRenderService {
 
 	@Override
 	public Map<String, Object> videoPiece(String userId, String jobId, long offset) throws IOException {
+		Path file = videoFile(userId, jobId);
+		return file == null ? null : piece(file, offset);
+	}
+
+	@Override
+	public Path videoFile(String userId, String jobId) {
 		IfWealthRenderDao.Job job = jobId != null && ID.matcher(jobId).matches() ? dao.findJob(userId, jobId) : null;
 		Path file = job == null ? null : root.resolve(job.id()).resolve(VIDEO);
-		if (job == null || !"joined".equals(job.status()) || !Files.exists(file) || offset < 0 || offset >= Files.size(file)) {
+		return job == null || !"joined".equals(job.status()) || !Files.exists(file) ? null : file;
+	}
+
+	@Override
+	public Map<String, Object> clipPiece(String userId, String jobId, int part, long offset) throws IOException {
+		IfWealthRenderDao.Job job = jobId != null && ID.matcher(jobId).matches() ? dao.findJob(userId, jobId) : null;
+		if (job == null || !List.of("open", "joined").contains(job.status()) || !ai(job.id())
+				|| dao.findParts(job.id()).stream().noneMatch(one -> one.part() == part && "sent".equals(one.state()))) {
+			return null;
+		}
+		return piece(root.resolve(job.id()).resolve("part-" + part + ".mp4"), offset);
+	}
+
+	@Override
+	public void dropFiles(String jobId) throws IOException {
+		if (jobId != null && ID.matcher(jobId).matches()) {
+			wipe(root.resolve(jobId), "");
+		}
+	}
+
+	@Override
+	public void dropClip(String jobId, int part) throws IOException {
+		if (jobId != null && ID.matcher(jobId).matches() && part >= 1) {
+			Files.deleteIfExists(root.resolve(jobId).resolve("part-" + part + ".mp4"));
+			Files.deleteIfExists(root.resolve(jobId).resolve(VIDEO));
+			failed.remove(jobId);
+		}
+	}
+
+	@Override
+	public void joinIfReady(String userId, String jobId) {
+		if (jobId != null && ID.matcher(jobId).matches()) {
+			failed.remove(jobId);
+			joinWhenReady(dao.findJob(userId, jobId));
+		}
+	}
+
+	// Up to 2 MB of a file from this place on, as base64, and the file's size; null when the place is outside it.
+	private static Map<String, Object> piece(Path file, long offset) throws IOException {
+		if (!Files.exists(file) || offset < 0 || offset >= Files.size(file)) {
 			return null;
 		}
 		byte[] bytes = new byte[CHUNK_MAX];
@@ -511,9 +644,9 @@ public class RenderServiceImple implements IfRenderService {
 		return answer;
 	}
 
-	// Joins on its own thread once the video is to be joined in the app and every part and the sound are here.
+	// Joins on its own thread once the video is to be joined in the app and every part and the sound are here. An AI video is always joined here, and needs no sound.
 	private void joinWhenReady(IfWealthRenderDao.Job job) {
-		if (job == null || !"open".equals(job.status()) || !"app".equals(job.joinIn()) || job.soundBytes() <= 0 || failed.getOrDefault(job.id(), 0) >= JOIN_TRIES
+		if (job == null || !"open".equals(job.status()) || (!ai(job.id()) && (!"app".equals(job.joinIn()) || job.soundBytes() <= 0)) || failed.getOrDefault(job.id(), 0) >= JOIN_TRIES
 				|| !dao.findParts(job.id()).stream().allMatch(one -> "sent".equals(one.state())) || !joining.add(job.id())) {
 			return;
 		}
@@ -536,7 +669,7 @@ public class RenderServiceImple implements IfRenderService {
 	// After the last try the job says so, and the maker laptop joins the parts itself.
 	private void joinFailed(String jobId) {
 		if (failed.merge(jobId, 1, Integer::sum) >= JOIN_TRIES) {
-			dao.saveJoinNote(jobId, NOTE_JOIN_FAILED);
+			dao.saveJoinNote(jobId, ai(jobId) ? NOTE_AI_JOIN_FAILED : NOTE_JOIN_FAILED);
 		}
 	}
 
@@ -549,8 +682,13 @@ public class RenderServiceImple implements IfRenderService {
 		}
 		Files.writeString(folder.resolve(LIST), list, StandardCharsets.UTF_8);
 		Files.deleteIfExists(folder.resolve(JOINING));
-		boolean good = runner.run(List.of(ffmpeg, "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "concat", "-i", LIST, "-i", SOUND, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-				"-movflags", "+faststart", JOINING), folder);
+		boolean ai = ai(job.id());
+		String voiceNote = ai ? speak(job.id(), folder) : "";
+		// An AI video without a voice is joined silent.
+		boolean good = runner.run(!ai || Files.exists(folder.resolve(SOUND))
+				? List.of(ffmpeg, "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "concat", "-i", LIST, "-i", SOUND, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+						JOINING)
+				: List.of(ffmpeg, "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "concat", "-i", LIST, "-c:v", "copy", "-an", "-movflags", "+faststart", JOINING), folder);
 		Path made = folder.resolve(JOINING);
 		if (!good || !Files.exists(made) || Files.size(made) == 0) {
 			Files.deleteIfExists(made);
@@ -563,8 +701,37 @@ public class RenderServiceImple implements IfRenderService {
 			wipe(folder, "");
 			return true;
 		}
+		if (ai) {
+			// The clips stay, so one shot can be made again without the others.
+			Files.deleteIfExists(folder.resolve(LIST));
+			Files.deleteIfExists(folder.resolve(SOUND));
+			if (!voiceNote.isEmpty()) {
+				dao.saveJoinNote(job.id(), voiceNote);
+			}
+			return true;
+		}
 		wipe(folder, VIDEO);
 		return true;
+	}
+
+	// Writes the voice of an AI video as its sound file; the answer is empty, or why the video stays silent.
+	private String speak(String jobId, Path folder) throws IOException {
+		Files.deleteIfExists(folder.resolve(SOUND));
+		List<IfWealthVideoShotDao.Line> all = shots.findLines(jobId);
+		List<IfWealthVideoShotDao.Line> said = all.stream().filter(one -> one.voice() && !one.say().isBlank()).toList();
+		if (said.isEmpty() || voice == null) {
+			return "";
+		}
+		try {
+			List<String> lines = said.stream().map(IfWealthVideoShotDao.Line::say).toList();
+			VoiceClient.Spoken spoken = voice.speak(lines, said.get(0).language());
+			List<Integer> starts = said.stream().map(one -> all.stream().filter(each -> each.n() < one.n()).mapToInt(IfWealthVideoShotDao.Line::seconds).sum()).toList();
+			Files.write(folder.resolve(SOUND), VoiceClient.track(spoken, VoiceClient.split(spoken.samples(), spoken.rate(), lines), starts, all.stream().mapToInt(IfWealthVideoShotDao.Line::seconds).sum()));
+			return "";
+		} catch (VoiceClient.VoiceException e) {
+			String note = NOTE_NO_VOICE + e.getMessage();
+			return note.length() > 200 ? note.substring(0, 200) : note;
+		}
 	}
 
 	private static boolean run(List<String> command, Path folder) throws IOException, InterruptedException {

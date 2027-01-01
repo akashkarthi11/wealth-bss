@@ -68,13 +68,13 @@ public final class RenderQueryConstants {
 
 	public static final String INSERT_PARTS = "INSERT INTO wealth_render_parts (job_id, part_no) SELECT ?::uuid, n FROM generate_series(1, ?) n";
 
-	public static final String CLOSE_OPEN_JOBS = "UPDATE wealth_render_jobs SET status = ? WHERE user_id = ?::uuid AND status = 'open' RETURNING id::text";
+	public static final String CLOSE_OPEN_JOBS = "UPDATE wealth_render_jobs SET status = ? WHERE user_id = ?::uuid AND status = 'open' AND kind = 'cartoon' RETURNING id::text";
 
 	// One statement, so two laptops can never take the same part: the laptop's own unfinished part first, then a waiting one, then one left silent.
 	// A job tied to a planned video gives parts only from its start time and only to the laptops ticked for it.
 	// A job that is not at 60 pictures a second goes only to a laptop program that films other rates.
 	public static final String CLAIM = "UPDATE wealth_render_parts SET laptop_id = ?::uuid, state = 'rendering', updated_at = now() WHERE (job_id, part_no) = ("
-			+ "SELECT p.job_id, p.part_no FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id WHERE j.user_id = ?::uuid AND j.status = 'open' "
+			+ "SELECT p.job_id, p.part_no FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'cartoon' "
 			+ "AND (p.state = 'waiting' OR (p.state = 'rendering' AND (p.laptop_id = ?::uuid OR p.updated_at < now() - interval '10 minutes'))) "
 			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 OR ?::uuid = ANY(i.film_on)))) AND (j.fps = 60 OR ?) "
 			+ "ORDER BY (p.laptop_id = ?::uuid) DESC NULLS LAST, p.part_no LIMIT 1 FOR UPDATE OF p SKIP LOCKED) RETURNING part_no";

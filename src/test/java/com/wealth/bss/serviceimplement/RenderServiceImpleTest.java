@@ -333,4 +333,132 @@ class RenderServiceImpleTest {
 		service.tidy("user", null);
 		assertFalse(Files.exists(dir.resolve(JOB)));
 	}
+
+	private com.wealth.bss.common.model.dao.IfWealthVideoShotDao aiJob() {
+		com.wealth.bss.common.model.dao.IfWealthVideoShotDao shots = mock(com.wealth.bss.common.model.dao.IfWealthVideoShotDao.class);
+		when(shots.jobKind(JOB)).thenReturn("ai");
+		return shots;
+	}
+
+	@Test
+	void anAiVideoIsJoinedWithoutSoundAndKeepsItsClips() throws Exception {
+		service.setShots(aiJob(), mock(com.wealth.bss.config.VoiceClient.class));
+		inJob("part-1.mp4", "one");
+		inJob("part-2.mp4", "two");
+		List<List<String>> ran = new CopyOnWriteArrayList<>();
+		service.runner = (command, folder) -> {
+			ran.add(command);
+			Files.writeString(folder.resolve(command.get(command.size() - 1)), "joined video");
+			return true;
+		};
+		// joined on the maker laptop by its choices, and no sound: an AI video is joined in the app all the same
+		when(dao.findJob("user", JOB)).thenReturn(job("open", "maker", 0));
+		when(dao.findParts(JOB)).thenReturn(parts("sent", "sent"));
+		when(dao.saveJoined(JOB, 12)).thenReturn(true);
+		service.joinIfReady("user", JOB);
+		verify(dao, timeout(5000)).saveJoined(JOB, 12);
+		until(() -> !Files.exists(dir.resolve(JOB).resolve("parts.txt")));
+		assertTrue(ran.get(0).contains("-an"));
+		assertFalse(ran.get(0).contains("sound.wav"));
+		assertTrue(Files.exists(dir.resolve(JOB).resolve("part-1.mp4")));
+		assertTrue(Files.exists(dir.resolve(JOB).resolve("video.mp4")));
+		verify(dao, never()).saveJoinNote(anyString(), anyString());
+	}
+
+	@Test
+	void theVoiceOfAnAiVideoIsLaidUnderItsShotsAndAFailedVoiceLeavesItSilent() throws Exception {
+		com.wealth.bss.common.model.dao.IfWealthVideoShotDao shots = aiJob();
+		com.wealth.bss.config.VoiceClient voice = mock(com.wealth.bss.config.VoiceClient.class);
+		service.setShots(shots, voice);
+		inJob("part-1.mp4", "one");
+		inJob("part-2.mp4", "two");
+		when(shots.findLines(JOB)).thenReturn(List.of(new com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Line(1, 2, "one two three", true, "ta"),
+				new com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Line(2, 2, "", true, "ta")));
+		short[] samples = new short[24000 * 2];
+		for (int i = 4800; i < 24000; i++) {
+			samples[i] = (short) (8000 * Math.sin(i / 10.0));
+		}
+		when(voice.speak(List.of("one two three"), "ta")).thenReturn(new com.wealth.bss.config.VoiceClient.Spoken(samples, 24000));
+		List<List<String>> ran = new CopyOnWriteArrayList<>();
+		List<Long> sound = new CopyOnWriteArrayList<>();
+		service.runner = (command, folder) -> {
+			ran.add(command);
+			sound.add(Files.exists(folder.resolve("sound.wav")) ? Files.size(folder.resolve("sound.wav")) : -1L);
+			Files.writeString(folder.resolve(command.get(command.size() - 1)), "joined video");
+			return true;
+		};
+		when(dao.findJob("user", JOB)).thenReturn(job("open", "app", 0));
+		when(dao.findParts(JOB)).thenReturn(parts("sent", "sent"));
+		when(dao.saveJoined(JOB, 12)).thenReturn(true);
+		service.joinIfReady("user", JOB);
+		verify(dao, timeout(5000)).saveJoined(JOB, 12);
+		until(() -> !Files.exists(dir.resolve(JOB).resolve("parts.txt")));
+		assertTrue(ran.get(0).contains("sound.wav"));
+		// four seconds of video: a track of four seconds
+		assertEquals(44L + 4 * 24000 * 2, sound.get(0));
+		assertFalse(Files.exists(dir.resolve(JOB).resolve("sound.wav")));
+
+		when(voice.speak(any(), anyString())).thenThrow(new com.wealth.bss.config.VoiceClient.VoiceException("The voice service's free limit for today is used up."));
+		service.joinIfReady("user", JOB);
+		verify(dao, timeout(5000)).saveJoinNote(JOB, RenderServiceImple.NOTE_NO_VOICE + "The voice service's free limit for today is used up.");
+		assertEquals(-1L, sound.get(1));
+		assertTrue(ran.get(1).contains("-an"));
+	}
+
+	@Test
+	void aLaptopTakesAShotWithWhatItNeedsAndGivesAFailedOneBack() throws Exception {
+		com.wealth.bss.common.model.dao.IfWealthVideoShotDao shots = aiJob();
+		service.setShots(shots, null);
+		when(shots.claim("user", "laptop")).thenReturn(new com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Claimed(JOB, 1));
+		when(dao.findJob("user", JOB)).thenReturn(job("open", "app", 0));
+		when(dao.jobFps(JOB)).thenReturn(12);
+		when(shots.findIdea("user", IDEA)).thenReturn(new com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Idea(IDEA, "channel", "T", "", "short", "ai_video", 12, 0, false, List.of(), false, "ta", "[]", "", "C"));
+		when(shots.findShots(IDEA)).thenReturn(List.of(new com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Shot(1, 4, List.of("arun"), 2, "He walks", "line")));
+		inJob("part-1.mp4", "an old half");
+		AiCallResultDto taken = call("shot-next", Map.of());
+		assertEquals(1, taken.getData().get("part"));
+		assertEquals(4, taken.getData().get("seconds"));
+		assertEquals(720, taken.getData().get("width"));
+		assertEquals(1280, taken.getData().get("height"));
+		assertEquals(12, taken.getData().get("fps"));
+		assertEquals("He walks", taken.getData().get("action"));
+		assertEquals(2, taken.getData().get("form"));
+		assertFalse(Files.exists(dir.resolve(JOB).resolve("part-1.mp4")));
+
+		assertTrue(call("shot-progress", Map.of("jobId", JOB, "part", 1, "text", "half way")).isOk());
+		verify(shots).progress(JOB, 1, "laptop", "half way");
+		assertTrue(call("shot-fail", Map.of("jobId", JOB, "part", 1, "note", "x".repeat(400))).isOk());
+		verify(shots).fail(JOB, 1, "laptop", "x".repeat(300));
+		assertEquals(RenderServiceImple.NOTE_NOT_YOURS, call("shot-fail", Map.of("jobId", JOB, "part", 2, "note", "no")).getNote());
+		assertEquals("unknown_call", call("shot-other", Map.of()).getCode());
+
+		// a shot whose text is gone counts as failed, and nothing is handed out
+		when(shots.findShots(IDEA)).thenReturn(List.of());
+		assertEquals(RenderServiceImple.NOTE_NOTHING, call("shot-next", Map.of()).getNote());
+		verify(shots).fail(JOB, 1, "laptop", RenderServiceImple.NOTE_SHOT_GONE);
+	}
+
+	@Test
+	void aCartoonCannotBeStartedOverAnAiVideoAndWithoutAiVideosTheShotCallsAreUnknown() {
+		assertEquals("unknown_call", call("shot-next", Map.of()).getCode());
+		service.setShots(aiJob(), null);
+		when(dao.findOpenJob("user")).thenReturn(job("open", "app", 0));
+		AiCallResultDto refused = call("job-start", Map.of("title", "a/b", "scene", "<p>s</p>", "parts", 2, "width", 1920, "blur", 4));
+		assertEquals(RenderServiceImple.NOTE_AI_BUSY, refused.getNote());
+		verify(dao, never()).closeOpenJobs(anyString(), anyString());
+	}
+
+	@Test
+	void aClipIsReadOnlyFromAnAiJobOfItsOwnerAndOnlyOnceItIsHere() throws Exception {
+		service.setShots(aiJob(), null);
+		inJob("part-1.mp4", "clip one");
+		when(dao.findJob("user", JOB)).thenReturn(job("joined", "app", 0));
+		when(dao.findParts(JOB)).thenReturn(parts("sent", "rendering"));
+		assertEquals("clip one", new String(Base64.getDecoder().decode((String) service.clipPiece("user", JOB, 1, 0).get("bytes"))));
+		assertNull(service.clipPiece("user", JOB, 2, 0));
+		assertNull(service.clipPiece("other", JOB, 1, 0));
+		assertNull(service.clipPiece("user", JOB, 1, 99));
+		service.dropClip(JOB, 1);
+		assertNull(service.clipPiece("user", JOB, 1, 0));
+	}
 }

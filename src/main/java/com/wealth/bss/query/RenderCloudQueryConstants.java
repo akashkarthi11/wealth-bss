@@ -49,13 +49,13 @@ public final class RenderCloudQueryConstants {
 	// Parts of the user's open video that no laptop took for five minutes.
 	// Parts of a planned video count only from its start time, and only when an online graphics account is among its ticked devices.
 	public static final String WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
-			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'cartoon' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
 			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 "
 			+ "OR i.film_on && ARRAY(SELECT c.laptop_id FROM wealth_render_clouds c WHERE c.user_id = j.user_id AND c.laptop_id IS NOT NULL))))";
 
 	// The same count for one account: a planned video's parts count only when its ticked devices are none or include this account's laptop row.
 	public static final String WAITING_FOR = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
-			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'cartoon' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
 			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 OR ?::uuid = ANY(i.film_on))))";
 
 	// The row works again with a new key; what the last session said about itself is dropped.

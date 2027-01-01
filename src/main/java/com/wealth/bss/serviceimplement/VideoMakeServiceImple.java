@@ -25,11 +25,14 @@ import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao.Cast;
 import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao.Channel;
 import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao.Share;
 import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao.Video;
+import com.wealth.bss.common.model.dao.IfWealthVideoShotDao;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRenderCloudService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfVideoMakeService;
+import com.wealth.bss.serviceinterface.IfVideoPublishService;
+import com.wealth.bss.serviceinterface.IfVideoShotService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
@@ -93,6 +96,19 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 	private final IfRenderCloudService cloudService;
 	private final IfRequestContextService requestContextService;
 	private final Clock clock;
+	// The shots of AI videos and the upload from the app; without them the list shows cartoons as before.
+	private IfVideoShotService shots;
+	private IfVideoPublishService publish;
+
+	@Autowired(required = false)
+	void setShots(IfVideoShotService shots) {
+		this.shots = shots;
+	}
+
+	@Autowired(required = false)
+	void setPublish(IfVideoPublishService publish) {
+		this.publish = publish;
+	}
 
 	@Autowired
 	public VideoMakeServiceImple(IfWealthVideoMakeDao dao, IfWealthRenderDao renderDao, IfRenderService renderService, IfRenderCloudService cloudService, IfRequestContextService requestContextService) {
@@ -117,6 +133,12 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		}
 		String userId = RequestHeaderUtil.getUserId();
 		Map<String, Object> data = request.getData() == null ? Map.of() : request.getData();
+		if (shots != null && shots.handles(request.getCall())) {
+			return shots.owner(userId, request.getCall(), data);
+		}
+		if (publish != null && publish.handles(request.getCall())) {
+			return publish.owner(userId, request.getCall(), data);
+		}
 		switch (request.getCall()) {
 		case "make-view":
 			return view(userId, true, "");
@@ -261,10 +283,13 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		List<Device> devices = devices(userId);
 		List<Cast> cast = dao.findCast(userId);
 		List<Map<String, Object>> videos = new ArrayList<>();
+		Map<String, IfWealthVideoShotDao.Brief> briefs = shots == null ? Map.of() : shots.briefs(userId);
 		for (Video video : dao.findVideos(userId)) {
 			Channel channel = channels.stream().filter(one -> one.id().equals(video.channelId())).findFirst().orElse(null);
 			if (channel != null) {
-				videos.add(map(video, channel, devices, cast));
+				Map<String, Object> map = map(video, channel, devices, cast);
+				ai(map, video, briefs.get(video.id()));
+				videos.add(map);
 			}
 		}
 		Map<String, Object> data = new LinkedHashMap<>();
@@ -348,6 +373,40 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 			map.put("job", made);
 		}
 		return map;
+	}
+
+	// What an AI video and an upload from the app add to a video of the list: its shots, its job's kind and failed shots, and how the upload stands.
+	private void ai(Map<String, Object> map, Video video, IfWealthVideoShotDao.Brief brief) {
+		if (brief == null) {
+			return;
+		}
+		map.put("shots", brief.shots());
+		map.put("shotSeconds", brief.seconds());
+		map.put("voice", brief.voice());
+		if (map.get("job") instanceof Map<?, ?> made) {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> job = (Map<String, Object>) made;
+			job.put("kind", brief.kind());
+			job.put("failed", brief.failed());
+			job.put("note", video.joinNote());
+		}
+		if ("ai".equals(brief.kind())) {
+			map.put("state", aiState(String.valueOf(map.get("state")), video.joinNote(), brief.failed(), map.get("job") instanceof Map<?, ?> job && Integer.valueOf(0).equals(job.get("filming"))));
+		}
+		Map<String, Object> upload = new LinkedHashMap<>();
+		upload.put("state", video.uploadState());
+		upload.put("by", brief.uploadBy());
+		upload.put("note", brief.uploadNote());
+		upload.put("sending", publish != null && publish.sending(video.id()));
+		map.put("upload", upload);
+	}
+
+	// An AI video needs no sound and is always joined in the app; shots that failed three times wait for the owner.
+	static String aiState(String state, String joinNote, int failed, boolean idle) {
+		if ("sound".equals(state) || "collecting".equals(state)) {
+			return joinNote.isEmpty() ? "joining" : "join_failed";
+		}
+		return failed > 0 && idle && List.of("filming", "device_off").contains(state) ? "shot_failed" : state;
 	}
 
 	// The channel's characters for one planned video. on: ticked by the owner, else the name stands in the title or the story.
