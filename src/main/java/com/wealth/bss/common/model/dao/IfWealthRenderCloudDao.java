@@ -47,6 +47,9 @@ public interface IfWealthRenderCloudDao {
 	// How many parts of the user's open video no laptop took for five minutes.
 	int waiting(String userId);
 
+	// Those of them this account may take; laptopId is the account's laptop row, or null when it has none.
+	int waitingFor(String userId, String laptopId);
+
 	// Gives the laptop row a new key; false when the row is gone.
 	boolean newKey(String userId, String laptopId, String name, String keyHash, String hint);
 

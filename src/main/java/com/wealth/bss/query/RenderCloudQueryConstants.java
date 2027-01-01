@@ -51,6 +51,11 @@ public final class RenderCloudQueryConstants {
 			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 "
 			+ "OR i.film_on && ARRAY(SELECT c.laptop_id FROM wealth_render_clouds c WHERE c.user_id = j.user_id AND c.laptop_id IS NOT NULL))))";
 
+	// The same count for one account: a planned video's parts count only when its ticked devices are none or include this account's laptop row.
+	public static final String WAITING_FOR = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
+			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 OR ?::uuid = ANY(i.film_on))))";
+
 	// The row works again with a new key; what the last session said about itself is dropped.
 	public static final String NEW_KEY = "UPDATE wealth_render_laptops SET name = ?, key_hash = ?, key_hint = ?, revoked_at = NULL, health = NULL, last_used_at = NULL WHERE id = ?::uuid AND user_id = ?::uuid";
 

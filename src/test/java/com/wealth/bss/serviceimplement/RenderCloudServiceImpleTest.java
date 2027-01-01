@@ -34,6 +34,7 @@ import com.wealth.bss.common.model.dao.IfWealthRenderDao;
 import com.wealth.bss.config.KaggleClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
+import com.wealth.bss.serviceinterface.IfRenderCloudService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
@@ -65,6 +66,7 @@ class RenderCloudServiceImpleTest {
 		when(cipher.encrypt(KAGGLE_KEY)).thenReturn("locked");
 		when(cipher.decrypt("locked")).thenReturn(KAGGLE_KEY);
 		when(dao.openRun(anyString(), anyString())).thenReturn(true);
+		when(dao.waitingFor(anyString(), any())).thenReturn(1);
 		when(renderDao.insertLaptop(anyString(), anyString(), anyString(), anyString())).thenReturn("laptop");
 		when(kaggle.push(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(OK);
 		when(kaggle.check(anyString(), anyString())).thenReturn(OK);
@@ -426,6 +428,44 @@ class RenderCloudServiceImpleTest {
 		when(dao.waiting("user")).thenReturn(2);
 		service.tick();
 		verify(dao).openRun(MINE, "work");
+	}
+
+	@Test
+	void anAccountIsNotStartedForPartsItMayNotTake() {
+		when(dao.findAll()).thenReturn(List.of(cloud("ready", "laptop", 0, -1, -1), fathers("ready", null, 20, -1, -1)));
+		when(dao.waiting("user")).thenReturn(1);
+		// the waiting part is ticked for other devices
+		when(dao.waitingFor(anyString(), any())).thenReturn(0);
+		service.tick();
+		verify(dao, never()).openRun(anyString(), anyString());
+		// ticked for the second account only: the first, less used one is passed over
+		when(dao.waitingFor("user", null)).thenReturn(1);
+		service.tick();
+		verify(dao).openRun(FATHERS, "work");
+		verify(dao, never()).openRun(eq(MINE), anyString());
+	}
+
+	@Test
+	void theAccountsAreDevicesAPlannedVideoCanBeTickedFor() {
+		Cloud used = new Cloud(THIRD, "user", "ravi-k", "locked", "wxyz", 25, true, "ready", "", null, "", 25 * 60, -1, -1, "Ravi");
+		saved(cloud("working", "laptop", 0, 600, 20), fathers("ready", null, 0, -1, -1), used);
+		// a running session is its laptop row; one never started is the account itself; a used-up week cannot start
+		assertEquals(List.of(new IfRenderCloudService.Device("laptop", "Kaggle · Me", true, true), new IfRenderCloudService.Device(FATHERS, "Kaggle · Father", false, true),
+				new IfRenderCloudService.Device(THIRD, "Kaggle · Ravi", false, false)), service.devices("user"));
+	}
+
+	@Test
+	void anAccountNeverStartedGetsACutLaptopRowWhenItIsTicked() {
+		saved(cloud("ready", "laptop", 0, -1, -1), fathers("ready", null, 0, -1, -1));
+		assertEquals("laptop", service.deviceFor("user", "laptop"));
+		assertEquals("laptop", service.deviceFor("user", MINE));
+		verify(renderDao, never()).insertLaptop(anyString(), anyString(), anyString(), anyString());
+		when(renderDao.insertLaptop(eq("user"), eq("Kaggle · Father"), anyString(), anyString())).thenReturn("laptop-2");
+		assertEquals("laptop-2", service.deviceFor("user", FATHERS));
+		// nobody holds its key, and it is cut until a session starts
+		verify(renderDao).revokeLaptop("user", "laptop-2");
+		verify(dao).saveLaptop(FATHERS, "laptop-2");
+		assertNull(service.deviceFor("user", "not-mine"));
 	}
 
 	@Test

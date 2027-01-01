@@ -11,7 +11,8 @@ public interface IfVideoMakeService {
 	// The owner's calls: make-view, make-channel, make-save, make-video.
 	AiCallResultDto owner(AiCallRequestDto request);
 
-	// For the maker laptop: each planned video's makeAs, filmOn (laptop names), startFilming, joinIn and aiMark, by idea id.
+	// For the maker laptop: each planned video's makeAs, filmOn (device names), startFilming, joinIn and aiMark, by idea id;
+	// for a cartoon or an AI video also fps, characters (names) and characterFrom (model or reference_images).
 	Map<String, Map<String, Object>> forMaker(String userId);
 
 	// Whether this channel of the user may have AI videos.

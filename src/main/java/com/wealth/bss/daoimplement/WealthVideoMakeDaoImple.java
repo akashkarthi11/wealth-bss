@@ -47,6 +47,24 @@ public class WealthVideoMakeDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public boolean saveFps(String userId, String ideaId, int fps) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoMakeQueryConstants.SAVE_FPS, fps, userId, ideaId) == 1;
+	}
+
+	@Override
+	public boolean saveCast(String userId, String ideaId, List<String> characters, boolean set) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoMakeQueryConstants.SAVE_CAST, "{" + String.join(",", characters) + "}", set, userId, ideaId) == 1;
+	}
+
+	@Override
+	public List<Cast> findCast(String userId) {
+		return jdbcTemplate.query(VideoMakeQueryConstants.FIND_CAST,
+				(rs, n) -> new Cast(rs.getString("ID"), rs.getString("NAME"), rs.getString("CHANNEL_ID"), rs.getBoolean("BUILT"), rs.getInt("AI_REFS")), userId);
+	}
+
+	@Override
 	public List<Share> findShares(String jobId) {
 		return jdbcTemplate.query(VideoMakeQueryConstants.FIND_SHARES, (rs, n) -> new Share(rs.getString("LAPTOP"), rs.getString("STATE"), rs.getInt("PARTS")), jobId);
 	}
@@ -57,10 +75,11 @@ public class WealthVideoMakeDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	private static Video video(ResultSet rs) throws SQLException {
-		String filmOn = rs.getString("FILM_ON");
+		String filmOn = rs.getString("FILM_ON"), characters = rs.getString("CHARACTERS"), story = rs.getString("STORY");
 		return new Video(rs.getString("ID"), rs.getString("CHANNEL_ID"), rs.getString("TITLE"), rs.getString("FORMAT"), rs.getString("PLANNED_ON"), rs.getString("MAKE_AS"),
 				filmOn == null || filmOn.isEmpty() ? List.of() : Arrays.asList(filmOn.split(",")), rs.getString("FILM_AT"), rs.getBoolean("FILM_DUE"), rs.getString("JOIN_IN"), rs.getBoolean("AI_MARK"),
 				rs.getString("UPLOAD_STATE"), rs.getString("JOB_ID"), rs.getString("JOB_STATUS"), rs.getInt("PARTS"), rs.getLong("SOUND_BYTES"), rs.getLong("VIDEO_BYTES"), rs.getString("JOINED_AT"),
-				rs.getString("JOIN_NOTE"));
+				rs.getString("JOIN_NOTE"), rs.getInt("FPS"), characters == null || characters.isEmpty() ? List.of() : Arrays.asList(characters.split(",")), rs.getBoolean("CHARACTERS_SET"),
+				story == null ? "" : story);
 	}
 }

@@ -110,6 +110,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			return reference(userId, data);
 		case "unref":
 			return unreference(userId, data);
+		case "ref-ai":
+			return referenceAi(userId, data);
 		case "edit":
 			return edit(userId, data);
 		case "jobs":
@@ -142,12 +144,15 @@ public class CharacterServiceImple implements IfCharacterService {
 		List<IfWealthCharacterDao.FileInfo> files = dao.findFiles(userId);
 		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
 		List<IfWealthCharacterDao.Model> models = dao.findModels(userId);
+		List<String> aiOff = dao.findAiOff(userId);
 		List<Map<String, Object>> characters = dao.findCharacters(userId).stream().map(one -> {
 			Map<String, Object> map = new LinkedHashMap<>();
 			map.put("id", one.id());
 			map.put("name", one.name());
 			map.put("details", read(one.details()));
 			map.put("refs", files.stream().filter(f -> one.id().equals(f.characterId()) && f.version() == 0).map(IfWealthCharacterDao.FileInfo::kind).toList());
+			// Reference images the owner left out of AI video.
+			map.put("refsNoAi", aiOff.stream().filter(s -> s.startsWith(one.id() + ":")).map(s -> s.substring(one.id().length() + 1)).toList());
 			map.put("channels", links.stream().filter(l -> one.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList());
 			map.put("models", models(models, one.id()));
 			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
@@ -347,7 +352,16 @@ public class CharacterServiceImple implements IfCharacterService {
 			return result("ref", "refused", NOTE_FILE, new LinkedHashMap<>());
 		}
 		dao.saveFile(id, 0, kind, mime, bytes);
+		// A new image guides AI video until the owner unticks it.
+		dao.saveForAi(userId, id, kind, true);
 		return result("ref", "ok", "", new LinkedHashMap<>());
+	}
+
+	// Whether a reference image guides an AI video. The 3D design does not use this tick, so it can change in any state.
+	private AiCallResultDto referenceAi(String userId, Map<String, Object> data) {
+		String kind = "ref" + number(data, "n");
+		boolean saved = REFERENCES.contains(kind) && dao.saveForAi(userId, id(data, "id"), kind, Boolean.TRUE.equals(data.get("on")));
+		return list(userId, saved ? NOTE_JOBS : NOTE_NOT_NOW);
 	}
 
 	private AiCallResultDto picture(String userId, Map<String, Object> data) {

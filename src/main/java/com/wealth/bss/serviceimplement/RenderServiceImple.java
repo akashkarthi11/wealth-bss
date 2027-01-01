@@ -87,6 +87,8 @@ public class RenderServiceImple implements IfRenderService {
 	static final String NOTE_NOT_YOURS = "This laptop does not hold that part.";
 	static final String NOTE_NO_JOB = "There is no open video.";
 	static final String NOTE_JOB = "Send title, scene, parts (1 to 16), width (1920 or 3840) and blur (1 to 8).";
+	static final String NOTE_RATE = "Pictures a second can be 2, 12, 24, 30 or 60.";
+	static final List<Integer> RATES = List.of(2, 12, 24, 30, 60);
 	static final String NOTE_CHUNK = "The piece could not be kept: wrong offset, size or data.";
 	static final String NOTE_WHOLE = "The part did not arrive whole. Send it again.";
 	static final String NOTE_FAILED = "The app could not do this just now. Try again in a while.";
@@ -247,7 +249,7 @@ public class RenderServiceImple implements IfRenderService {
 			case "job":
 				return result(call, "ok", "", map("job", job(key.userId(), jobId(data))));
 			case "claim":
-				return claim(key);
+				return claim(key, data);
 			case "beat":
 				return beat(key, data);
 			case "chunk":
@@ -316,6 +318,9 @@ public class RenderServiceImple implements IfRenderService {
 				|| (width != 1920 && width != 3840) || blur < 1 || blur > 8) {
 			return result("job-start", "refused", NOTE_JOB, new LinkedHashMap<>());
 		}
+		if (data.get("fps") != null && !(data.get("fps") instanceof Number rate && RATES.contains(rate.intValue()))) {
+			return result("job-start", "refused", NOTE_RATE, new LinkedHashMap<>());
+		}
 		String ideaId = String.valueOf(data.getOrDefault("ideaId", "")).trim();
 		if (!ideaId.isEmpty() && (!ID.matcher(ideaId).matches() || !dao.ownsIdea(key.userId(), ideaId))) {
 			return result("job-start", "refused", NOTE_IDEA, new LinkedHashMap<>());
@@ -323,19 +328,24 @@ public class RenderServiceImple implements IfRenderService {
 		close(key.userId(), "cancelled");
 		tidy(key.userId(), ideaId);
 		String id = dao.insertJob(key.userId(), title, parts, width, blur, ideaId);
+		// The rate the maker asks for wins over the planned video's own.
+		if (data.get("fps") instanceof Number asked) {
+			dao.saveJobFps(id, asked.intValue());
+		}
 		Files.createDirectories(root.resolve(id));
 		Files.writeString(root.resolve(id).resolve(SCENE), scene, StandardCharsets.UTF_8);
 		IfWealthRenderDao.Job made = dao.findJob(key.userId(), id);
 		Map<String, Object> answer = map("jobId", id);
 		answer.put("joinIn", made == null ? "maker" : made.joinIn());
+		answer.put("fps", dao.jobFps(id));
 		return result("job-start", "ok", "", answer);
 	}
 
-	private AiCallResultDto claim(IfWealthRenderDao.Key key) throws IOException {
+	private AiCallResultDto claim(IfWealthRenderDao.Key key, Map<String, Object> asked) throws IOException {
 		if (characterDao.findJobs(key.userId()).stream().anyMatch(j -> j.laptopId().equals(key.id()) && !j.render())) {
 			return result("claim", "ok", "This laptop is not ticked to render videos.", new LinkedHashMap<>());
 		}
-		int part = dao.claim(key.userId(), key.id());
+		int part = dao.claim(key.userId(), key.id(), asked != null && Boolean.TRUE.equals(asked.get("rates")));
 		IfWealthRenderDao.Job job = part == 0 ? null : dao.findOpenJob(key.userId());
 		if (job == null) {
 			return result("claim", "ok", "Nothing is waiting.", new LinkedHashMap<>());
@@ -347,6 +357,7 @@ public class RenderServiceImple implements IfRenderService {
 		data.put("parts", job.parts());
 		data.put("width", job.width());
 		data.put("blur", job.blur());
+		data.put("fps", dao.jobFps(job.id()));
 		data.put("title", job.title());
 		data.put("scene", Files.readString(root.resolve(job.id()).resolve(SCENE), StandardCharsets.UTF_8));
 		return result("claim", "ok", "", data);
@@ -577,6 +588,7 @@ public class RenderServiceImple implements IfRenderService {
 		data.put("parts", job.parts());
 		data.put("width", job.width());
 		data.put("blur", job.blur());
+		data.put("fps", dao.jobFps(job.id()));
 		data.put("status", job.status());
 		data.put("joinIn", job.joinIn());
 		data.put("sound", job.soundBytes() > 0);

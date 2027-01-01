@@ -118,9 +118,19 @@ public class WealthRenderDaoImple extends WealthBaseDaoImple implements IfWealth
 
 	@Override
 	public String insertJob(String userId, String title, int parts, int width, int blur, String ideaId) {
-		String id = jdbcTemplate.queryForObject(RenderQueryConstants.INSERT_JOB, String.class, userId, title, parts, width, blur, ideaId);
+		String id = jdbcTemplate.queryForObject(RenderQueryConstants.INSERT_JOB, String.class, userId, title, parts, width, blur, ideaId, ideaId);
 		jdbcTemplate.update(RenderQueryConstants.INSERT_PARTS, id, parts);
 		return id;
+	}
+
+	@Override
+	public int jobFps(String jobId) {
+		return jdbcTemplate.queryForList(RenderQueryConstants.JOB_FPS, Integer.class, jobId).stream().findFirst().orElse(60);
+	}
+
+	@Override
+	public void saveJobFps(String jobId, int fps) {
+		jdbcTemplate.update(RenderQueryConstants.SAVE_JOB_FPS, fps, jobId);
 	}
 
 	@Override
@@ -129,8 +139,8 @@ public class WealthRenderDaoImple extends WealthBaseDaoImple implements IfWealth
 	}
 
 	@Override
-	public int claim(String userId, String laptopId) {
-		return jdbcTemplate.queryForList(RenderQueryConstants.CLAIM, Integer.class, laptopId, userId, laptopId, laptopId, laptopId).stream().findFirst().orElse(0);
+	public int claim(String userId, String laptopId, boolean anyRate) {
+		return jdbcTemplate.queryForList(RenderQueryConstants.CLAIM, Integer.class, laptopId, userId, laptopId, laptopId, anyRate, laptopId).stream().findFirst().orElse(0);
 	}
 
 	@Override

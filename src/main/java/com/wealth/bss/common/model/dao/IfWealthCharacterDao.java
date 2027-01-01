@@ -79,6 +79,12 @@ public interface IfWealthCharacterDao {
 	// One of the owner's reference images, such as "ref2".
 	boolean deleteReference(String userId, String characterId, String kind);
 
+	// Reference images that do not guide an AI video, each as "<character id>:<kind>".
+	List<String> findAiOff(String userId);
+
+	// Whether one reference image guides an AI video; false when there is no such image.
+	boolean saveForAi(String userId, String characterId, String kind, boolean on);
+
 	void insertVersion(String characterId, int version, String state, String changes);
 
 	boolean move(String userId, String characterId, int version, String from, String to);

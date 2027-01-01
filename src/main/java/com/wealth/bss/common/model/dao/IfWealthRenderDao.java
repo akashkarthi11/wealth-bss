@@ -45,8 +45,13 @@ public interface IfWealthRenderDao {
 
 	List<Part> findParts(String jobId);
 
-	// ideaId is the planned video the job is for, or empty.
+	// ideaId is the planned video the job is for, or empty; the job takes that video's pictures a second, else 60.
 	String insertJob(String userId, String title, int parts, int width, int blur, String ideaId);
+
+	// Pictures a second of a job; 60 when the job is not found.
+	int jobFps(String jobId);
+
+	void saveJobFps(String jobId, int fps);
 
 	// One job of this user, whatever its status, or null.
 	Job findJob(String userId, String jobId);
@@ -66,8 +71,8 @@ public interface IfWealthRenderDao {
 	// Closes the user's open job with this status; the ids closed.
 	List<String> closeOpenJobs(String userId, String status);
 
-	// The part number now held by the laptop, or 0 when there is none to take.
-	int claim(String userId, String laptopId);
+	// The part number now held by the laptop, or 0 when there is none to take. anyRate: its program films other rates than 60.
+	int claim(String userId, String laptopId, boolean anyRate);
 
 	boolean holds(String jobId, int part, String laptopId);
 

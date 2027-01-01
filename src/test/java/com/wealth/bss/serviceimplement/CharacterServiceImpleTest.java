@@ -86,6 +86,8 @@ class CharacterServiceImpleTest {
 		version("approved");
 		assertEquals("ok", service.owner(ask("ref", Map.of("id", ID, "n", 2, "bytes", jpeg))).getCode());
 		verify(dao).saveFile(eq(ID), eq(0), eq("ref2"), eq("image/jpeg"), any());
+		// a new image guides AI video until the owner unticks it
+		verify(dao).saveForAi(any(), eq(ID), eq("ref2"), eq(true));
 		assertEquals("refused", service.owner(ask("ref", Map.of("id", ID, "n", 4, "bytes", jpeg))).getCode());
 		assertEquals("ok", service.owner(ask("unref", Map.of("id", ID, "n", 2))).getCode());
 		verify(dao).deleteReference(any(), eq(ID), eq("ref2"));
@@ -93,6 +95,21 @@ class CharacterServiceImpleTest {
 		assertEquals("refused", service.owner(ask("ref", Map.of("id", ID, "n", 1, "bytes", jpeg))).getCode());
 		assertEquals(CharacterServiceImple.NOTE_WORKING, service.owner(ask("unref", Map.of("id", ID, "n", 1))).getNote());
 		verify(dao, never()).deleteReference(any(), eq(ID), eq("ref1"));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aReferenceImageIsLeftOutOfAiVideoInAnyState() {
+		version("designing");
+		when(dao.saveForAi(any(), eq(ID), eq("ref2"), eq(false))).thenReturn(true);
+		when(dao.findAiOff(any())).thenReturn(List.of(ID + ":ref2", "22222222-2222-3333-4444-555555555555:ref1"));
+		var answer = service.owner(ask("ref-ai", Map.of("id", ID, "n", 2, "on", false)));
+		assertEquals(CharacterServiceImple.NOTE_JOBS, answer.getNote());
+		assertEquals(List.of("ref2"), ((List<Map<String, Object>>) answer.getData().get("characters")).get(0).get("refsNoAi"));
+		// no such image, and no such place
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("ref-ai", Map.of("id", ID, "n", 3, "on", true))).getNote());
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("ref-ai", Map.of("id", ID, "n", 4, "on", true))).getNote());
+		verify(dao, never()).saveForAi(any(), anyString(), eq("ref4"), eq(true));
 	}
 
 	@Test

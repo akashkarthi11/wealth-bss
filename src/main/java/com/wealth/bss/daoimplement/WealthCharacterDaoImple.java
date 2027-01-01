@@ -140,6 +140,16 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public List<String> findAiOff(String userId) {
+		return jdbcTemplate.queryForList(CharacterQueryConstants.FIND_AI_OFF, String.class, userId);
+	}
+
+	@Override
+	public boolean saveForAi(String userId, String characterId, String kind, boolean on) {
+		return jdbcTemplate.update(CharacterQueryConstants.SAVE_FOR_AI, on, characterId, kind, userId) > 0;
+	}
+
+	@Override
 	public void insertVersion(String characterId, int version, String state, String changes) {
 		jdbcTemplate.update(CharacterQueryConstants.INSERT_VERSION, characterId, version, state, changes);
 	}

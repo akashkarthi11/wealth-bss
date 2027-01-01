@@ -389,6 +389,10 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				return;
 			}
 			try {
+				// An account is started only for parts it may take.
+				if (dao.waitingFor(userId, cloud.laptopId()) <= 0) {
+					continue;
+				}
 				need -= NOTE_STARTED.equals(start(cloud, "work")) ? 1 : 0;
 			} catch (RuntimeException e) {
 				LOGGER.error("Online graphics start failed: " + e.getClass().getSimpleName());
@@ -490,6 +494,36 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		}
 		dao.closeRun(cloud.id(), endedAs, card.length() > 120 ? card.substring(0, 120) : card);
 		dao.saveState(cloud.id(), state, note);
+	}
+
+	@Override
+	public List<Device> devices(String userId) {
+		return dao.findByUser(userId).stream().map(cloud -> new Device(cloud.laptopId() == null ? cloud.id() : cloud.laptopId(), LAPTOP_NAME + cloud.person(),
+				cloud.runSeconds() >= 0 && cloud.silentSeconds() >= 0 && cloud.silentSeconds() <= HEARD_SECONDS,
+				cloud.runSeconds() >= 0 || (READY.equals(cloud.state()) && cloud.video() && hoursLeft(cloud)))).toList();
+	}
+
+	@Override
+	public String deviceFor(String userId, String id) {
+		for (Cloud cloud : dao.findByUser(userId)) {
+			if (id.equals(cloud.laptopId())) {
+				return id;
+			}
+			if (id.equals(cloud.id())) {
+				if (cloud.laptopId() != null) {
+					return cloud.laptopId();
+				}
+				// A cut row whose key nobody holds; a session gives it a fresh key when it starts.
+				byte[] bytes = new byte[32];
+				RANDOM.nextBytes(bytes);
+				String unused = RenderServiceImple.KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+				String laptopId = renderDao.insertLaptop(userId, LAPTOP_NAME + cloud.person(), SmsServiceImple.hashOf(unused), unused.substring(unused.length() - 4));
+				renderDao.revokeLaptop(userId, laptopId);
+				dao.saveLaptop(cloud.id(), laptopId);
+				return laptopId;
+			}
+		}
+		return null;
 	}
 
 	private AiCallResultDto view(String userId, boolean ok, String note) {

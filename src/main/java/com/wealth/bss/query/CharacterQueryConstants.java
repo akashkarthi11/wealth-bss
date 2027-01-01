@@ -40,6 +40,12 @@ public final class CharacterQueryConstants {
 	// Only an image the owner gave, never a file a laptop sent back.
 	public static final String DELETE_REFERENCE = "DELETE FROM wealth_character_files WHERE character_id = ?::uuid AND version = 0 AND kind = ? AND " + MINE;
 
+	// Reference images left out of AI video (migration 0182), each as character id and kind.
+	public static final String FIND_AI_OFF = "SELECT f.character_id::text || ':' || f.kind FROM wealth_character_files f JOIN wealth_characters c ON c.id = f.character_id "
+			+ "WHERE c.user_id = ?::uuid AND f.version = 0 AND NOT f.for_ai";
+
+	public static final String SAVE_FOR_AI = "UPDATE wealth_character_files SET for_ai = ? WHERE character_id = ?::uuid AND version = 0 AND kind = ? AND " + MINE;
+
 	public static final String INSERT_VERSION = "INSERT INTO wealth_character_versions (character_id, version, state, changes) VALUES (?::uuid, ?, ?, ?) ON CONFLICT DO NOTHING";
 
 	public static final String MOVE_VERSION = "UPDATE wealth_character_versions SET state = ?, updated_at = now() WHERE character_id = ?::uuid AND version = ? AND state = ? AND " + MINE;

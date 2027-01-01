@@ -89,6 +89,12 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public int waitingFor(String userId, String laptopId) {
+		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.WAITING_FOR, Integer.class, userId, laptopId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
 	public boolean newKey(String userId, String laptopId, String name, String keyHash, String hint) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.update(RenderCloudQueryConstants.NEW_KEY, name, keyHash, hint, laptopId, userId) == 1;

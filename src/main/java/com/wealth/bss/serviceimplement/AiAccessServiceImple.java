@@ -602,7 +602,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			help(CALL_GUIDES, "The guides of a channel as the owner wrote them: creator, seo, viewer_test, lessons, restrictions, and cartoon for a cartoon channel. Read them before making anything.", "channelId; kind for one guide only.",
 					"channelId, guides (kind, version, changedAt, savedBy, text)"),
 			help(CALL_IDEAS, "The ideas the owner approved and that wait to be made, and what was made in the last 60 days so that nothing is repeated.", "channelId.",
-					"channelId, toMake (id, title, angle, whyNow, format, urgency, origin, plannedOn, publicAtIndia, publicAtUtc, sources, trend, makeAs, filmOn, filmOnChosen, startFilming, joinIn, aiMark), "
+					"channelId, toMake (id, title, angle, whyNow, format, urgency, origin, plannedOn, publicAtIndia, publicAtUtc, sources, trend, makeAs, filmOn, filmOnChosen, startFilming, joinIn, aiMark, fps, characters, characterFrom), "
 							+ "made (id, title, format, status, plannedOn, videoId)"),
 			help(CALL_REPORT, "The channel's numbers: views, likes, comments, subscribers, by day and by search.", "channelId.", "channelId, reports"),
 			help(CALL_LESSON, "Adds one lesson learned to the lessons guide, as a dated line. At most 10 a day.", "channelId and text (1 to 600 letters).", "channelId, version"));
@@ -615,6 +615,9 @@ public class AiAccessServiceImple implements IfAiAccessService {
 					+ "if this laptop's name (farm.js health says it) is not among them, do not film it here; start the render with farm.js render <folder> --idea <id> and the ticked laptops take the parts. "
 					+ "startFilming is the India time filming may begin (null = at once). joinIn app = the app joins the parts with the sound; maker = this laptop joins them. "
 					+ "aiMark true = the app tells YouTube the video is AI-made when it opens the upload.",
+			"3b. fps is the pictures a second the video is filmed at: farm.js render --idea follows it by itself. When it is not 60, get the newest kit first (node get.mjs): an older farm.js films only at 60. "
+					+ "characters names the owner's characters that are in this video: use these and no other of the owner's characters. "
+					+ "characterFrom says where a character's look comes from: model = its approved 3D model (farm.js design get <name>), reference_images = the owner's reference images, for an AI video.",
 			"4. Make the video on your own machine as the creator guide says, test the draft as the viewer test guide says, and write the title, description and tags as the SEO guide says.",
 			"5. Upload through the upload calls in the list of calls, in the order they give. The app holds the YouTube sign-in and opens the upload for you.",
 			"6. After the video is public: report to see the numbers, and lesson to add what was learned.",

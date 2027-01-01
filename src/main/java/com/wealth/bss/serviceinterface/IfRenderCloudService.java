@@ -1,5 +1,7 @@
 package com.wealth.bss.serviceinterface;
 
+import java.util.List;
+
 import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
 import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 
@@ -11,4 +13,14 @@ public interface IfRenderCloudService {
 
 	// The timed check of every key: start a session for waiting parts, and close one that ended.
 	void tick();
+
+	// An account as a device a planned video can be ticked for. id is its laptop row, or the account's own id while it has none.
+	// online: a session is working now. starts: the app can start one when parts wait.
+	record Device(String id, String name, boolean online, boolean starts) {
+	}
+
+	List<Device> devices(String userId);
+
+	// The laptop row that stands for the account among a planned video's ticked devices, made when there is none; null when the id is no account of the user.
+	String deviceFor(String userId, String id);
 }

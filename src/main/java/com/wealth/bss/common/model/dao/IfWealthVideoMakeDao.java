@@ -9,8 +9,14 @@ public interface IfWealthVideoMakeDao {
 	}
 
 	// A planned video with its choices, its upload state and its newest render job; times are India time, empty text = none.
+	// fps 0 = no rate of its own. characters count only when charactersSet. story is empty for a channel without characters.
 	record Video(String id, String channelId, String title, String format, String plannedOn, String makeAs, List<String> filmOn, String filmAt, boolean filmDue, String joinIn, boolean aiMark,
-			String uploadState, String jobId, String jobStatus, int parts, long soundBytes, long videoBytes, String joinedAt, String joinNote) {
+			String uploadState, String jobId, String jobStatus, int parts, long soundBytes, long videoBytes, String joinedAt, String joinNote, int fps, List<String> characters,
+			boolean charactersSet, String story) {
+	}
+
+	// A character on one channel it is used on. built: a 3D model exists. aiRefs: reference images that guide an AI video.
+	record Cast(String id, String name, String channelId, boolean built, int aiRefs) {
 	}
 
 	// Parts of one job that a laptop holds in one state; laptop is empty for parts nobody took.
@@ -28,6 +34,14 @@ public interface IfWealthVideoMakeDao {
 
 	// filmAt is India time as yyyy-MM-ddTHH:mm, or null; false when the video is not the user's or no longer planned.
 	boolean saveChoices(String userId, String ideaId, String makeAs, List<String> filmOn, String filmAt, String joinIn, boolean aiMark);
+
+	// fps 0 clears the video's own rate; false when the video is not the user's or no longer planned.
+	boolean saveFps(String userId, String ideaId, int fps);
+
+	// set false = the characters are found by name again.
+	boolean saveCast(String userId, String ideaId, List<String> characters, boolean set);
+
+	List<Cast> findCast(String userId);
 
 	List<Share> findShares(String jobId);
 

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -90,7 +91,7 @@ class RenderServiceImpleTest {
 	void aCutOrWrongKeyIsRefused() {
 		when(dao.findByHash(anyString())).thenReturn(new IfWealthRenderDao.Key("laptop", "user", "Laptop B", true, true, "admin"));
 		assertEquals("key_invalid", call("claim", Map.of()).getCode());
-		verify(dao, never()).claim(anyString(), anyString());
+		verify(dao, never()).claim(anyString(), anyString(), anyBoolean());
 	}
 
 	@Test
@@ -120,13 +121,33 @@ class RenderServiceImpleTest {
 	void aJobKeepsItsSceneAndAClaimReturnsIt() {
 		when(dao.insertJob("user", "Drive", 2, 3840, 4, "")).thenReturn(JOB);
 		assertTrue(call("job-start", Map.of("title", "Drive", "scene", "<p>s</p>", "parts", 2, "width", 3840, "blur", 4)).isOk());
-		when(dao.claim("user", "laptop")).thenReturn(1);
+		when(dao.claim("user", "laptop", false)).thenReturn(1);
 		when(dao.findOpenJob("user")).thenReturn(new IfWealthRenderDao.Job(JOB, "Drive", 2, 3840, 4, "open", "", "maker", 0, 0, ""));
 		assertEquals("<p>s</p>", call("claim", Map.of()).getData().get("scene"));
 		assertEquals("refused", call("job-start", Map.of("title", "x", "scene", "s", "parts", 40, "width", 3840, "blur", 4)).getCode());
 		verify(dao).closeOpenJobs(eq("user"), eq("cancelled"));
 		when(dao.findParts(JOB)).thenReturn(List.of());
 		assertEquals("refused", call("fetch", Map.of("jobId", JOB, "part", 1, "offset", 0)).getCode());
+	}
+
+	@Test
+	void aJobIsFilmedAtTheAskedRateAndOnlyAProgramThatCanTakesAnotherRate() {
+		when(dao.insertJob("user", "Drive", 2, 3840, 4, "")).thenReturn(JOB);
+		assertEquals(RenderServiceImple.NOTE_RATE, call("job-start", Map.of("title", "Drive", "scene", "<p>s</p>", "parts", 2, "width", 3840, "blur", 4, "fps", 25)).getNote());
+		assertEquals(RenderServiceImple.NOTE_RATE, call("job-start", Map.of("title", "Drive", "scene", "<p>s</p>", "parts", 2, "width", 3840, "blur", 4, "fps", "12")).getNote());
+		// a refused start leaves the open video alone
+		verify(dao, never()).closeOpenJobs(anyString(), anyString());
+		verify(dao, never()).insertJob(anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString());
+		when(dao.jobFps(JOB)).thenReturn(12);
+		assertEquals(12, call("job-start", Map.of("title", "Drive", "scene", "<p>s</p>", "parts", 2, "width", 3840, "blur", 4, "fps", 12)).getData().get("fps"));
+		// without a rate the job keeps the planned video's own
+		assertTrue(call("job-start", Map.of("title", "Drive", "scene", "<p>s</p>", "parts", 2, "width", 3840, "blur", 4)).isOk());
+		verify(dao).saveJobFps(JOB, 12);
+		when(dao.claim("user", "laptop", true)).thenReturn(1);
+		when(dao.findOpenJob("user")).thenReturn(new IfWealthRenderDao.Job(JOB, "Drive", 2, 3840, 4, "open", "", "maker", 0, 0, ""));
+		// an older laptop program films only at 60
+		assertNull(call("claim", Map.of()).getData().get("part"));
+		assertEquals(12, call("claim", Map.of("rates", true)).getData().get("fps"));
 	}
 
 	@Test
