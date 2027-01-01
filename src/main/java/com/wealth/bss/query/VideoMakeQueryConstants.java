@@ -18,7 +18,7 @@ public final class VideoMakeQueryConstants {
 			+ "coalesce(i.film_at <= now(), false) AS FILM_DUE, i.join_in AS JOIN_IN, i.ai_mark AS AI_MARK, coalesce(u.state, '') AS UPLOAD_STATE, coalesce(j.id::text, '') AS JOB_ID, "
 			+ "coalesce(j.status, '') AS JOB_STATUS, coalesce(j.parts, 0) AS PARTS, coalesce(j.sound_bytes, 0) AS SOUND_BYTES, coalesce(j.video_bytes, 0) AS VIDEO_BYTES, "
 			+ "to_char(j.joined_at AT TIME ZONE 'Asia/Kolkata', " + IST + ") AS JOINED_AT, coalesce(j.join_note, '') AS JOIN_NOTE, "
-			+ "coalesce(i.fps, 0) AS FPS, array_to_string(i.characters, ',') AS CHARACTERS, i.characters_set AS CHARACTERS_SET, "
+			+ "coalesce(i.fps, 0) AS FPS, coalesce(i.length_s, 0) AS LENGTH_S, array_to_string(i.characters, ',') AS CHARACTERS, i.characters_set AS CHARACTERS_SET, "
 			// The story is read only where a name can be looked for: a channel that has characters.
 			+ "CASE WHEN EXISTS (SELECT 1 FROM wealth_character_channels cc WHERE cc.channel_id = i.channel_id) THEN i.angle ELSE '' END AS STORY "
 			+ "FROM wealth_video_ideas i JOIN wealth_video_channels c ON c.id = i.channel_id LEFT JOIN wealth_video_uploads u ON u.idea_id = i.id AND u.state <> 'released' "
@@ -35,6 +35,10 @@ public final class VideoMakeQueryConstants {
 
 	// 0 = no rate of its own (migration 0182).
 	public static final String SAVE_FPS = "UPDATE wealth_video_ideas i SET fps = nullif(?, 0) FROM wealth_video_channels c WHERE c.id = i.channel_id AND c.user_id = ?::uuid AND i.id = ?::uuid "
+			+ "AND i.status IN ('approved', 'built')";
+
+	// 0 = as long as the story needs (migration 0183).
+	public static final String SAVE_LENGTH = "UPDATE wealth_video_ideas i SET length_s = nullif(?, 0) FROM wealth_video_channels c WHERE c.id = i.channel_id AND c.user_id = ?::uuid AND i.id = ?::uuid "
 			+ "AND i.status IN ('approved', 'built')";
 
 	// The owner's ticks, or none and "found by name".

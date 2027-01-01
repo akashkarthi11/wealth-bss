@@ -57,6 +57,11 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public void saveAccount(String id, String account) {
+		jdbcTemplate.update(RenderCloudQueryConstants.SAVE_ACCOUNT, account, id);
+	}
+
+	@Override
 	public void saveLaptop(String id, String laptopId) {
 		jdbcTemplate.update(RenderCloudQueryConstants.SAVE_LAPTOP, laptopId, id);
 	}

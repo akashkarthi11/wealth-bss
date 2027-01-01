@@ -32,6 +32,8 @@ public final class RenderCloudQueryConstants {
 
 	public static final String SAVE_STATE = "UPDATE wealth_render_clouds SET state = ?, note = ? WHERE id = ?::uuid";
 
+	public static final String SAVE_ACCOUNT = "UPDATE wealth_render_clouds SET account = ? WHERE id = ?::uuid";
+
 	public static final String SAVE_LAPTOP = "UPDATE wealth_render_clouds SET laptop_id = ?::uuid WHERE id = ?::uuid";
 
 	public static final String DELETE = "DELETE FROM wealth_render_clouds WHERE id = ?::uuid AND user_id = ?::uuid";

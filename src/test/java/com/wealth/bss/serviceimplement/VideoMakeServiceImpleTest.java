@@ -85,11 +85,15 @@ class VideoMakeServiceImpleTest {
 	}
 
 	private static Video video(String channel, String makeAs, List<String> filmOn, String filmAt, boolean due, String joinIn, boolean mark, String upload, String jobStatus, long sound, String note) {
-		return new Video(IDEA, channel, "Episode 01", "long", "2027-01-05", makeAs, filmOn, filmAt, due, joinIn, mark, upload, jobStatus.isEmpty() ? "" : JOB, jobStatus, jobStatus.isEmpty() ? 0 : 4, sound, 0, null, note, 0, List.of(), false, "");
+		return new Video(IDEA, channel, "Episode 01", "long", "2027-01-05", makeAs, filmOn, filmAt, due, joinIn, mark, upload, jobStatus.isEmpty() ? "" : JOB, jobStatus, jobStatus.isEmpty() ? 0 : 4, sound, 0, null, note, 0, List.of(), false, "", 0);
 	}
 
 	private static Video told(String makeAs, String title, String story, List<String> characters, boolean set, int fps) {
-		return new Video(IDEA, TALES, title, "long", "2027-01-05", makeAs, List.of(), null, false, "maker", false, "", "", "", 0, 0, 0, null, "", fps, characters, set, story);
+		return new Video(IDEA, TALES, title, "long", "2027-01-05", makeAs, List.of(), null, false, "maker", false, "", "", "", 0, 0, 0, null, "", fps, characters, set, story, 0);
+	}
+
+	private static Video lasting(String channel, String makeAs, int seconds) {
+		return new Video(IDEA, channel, "Episode 01", "long", "2027-01-05", makeAs, List.of(), null, false, "maker", false, "", "", "", 0, 0, 0, null, "", 0, List.of(), false, "", seconds);
 	}
 
 	// Two characters of Mythic Tales and one of another channel.
@@ -147,7 +151,7 @@ class VideoMakeServiceImpleTest {
 		// a cut laptop is not a device to pick
 		assertEquals(List.of(Map.of("id", STUDIO, "name", "studio laptop", "online", true, "cloud", false, "starts", false, "card", ""),
 				Map.of("id", HELPER, "name", "helper laptop", "online", false, "cloud", false, "starts", false, "card", "")), view.getData().get("devices"));
-		assertEquals(Map.of("cartoon", List.of(2, 12, 24, 30, 60), "ai_video", List.of(24, 30, 60)), view.getData().get("rates"));
+		assertEquals(Map.of("cartoon", List.of(2, 12, 24, 30, 60), "ai_video", List.of(2, 12, 24, 30, 60)), view.getData().get("rates"));
 		assertEquals(Map.of("cartoon", 60, "ai_video", 24), view.getData().get("ratesUsual"));
 		Map<String, Object> one = first(view);
 		assertEquals("Mythic Tales", one.get("channel"));
@@ -226,9 +230,9 @@ class VideoMakeServiceImpleTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void aJoinedVideoCanBeWatchedUnlessItIsTooLarge() {
-		Video small = new Video(IDEA, TALES, "Episode 01", "long", "2027-01-05", "", List.of(), null, false, "app", false, "", JOB, "joined", 4, 5, 41_000_000, "2027-01-01T14:10", "", 0, List.of(), false, "");
+		Video small = new Video(IDEA, TALES, "Episode 01", "long", "2027-01-05", "", List.of(), null, false, "app", false, "", JOB, "joined", 4, 5, 41_000_000, "2027-01-01T14:10", "", 0, List.of(), false, "", 0);
 		assertEquals(true, ((Map<String, Object>) viewOf(small).get("job")).get("canWatch"));
-		Video large = new Video(IDEA, TALES, "Episode 01", "long", "2027-01-05", "", List.of(), null, false, "app", false, "", JOB, "joined", 4, 5, VideoMakeServiceImple.WATCH_MAX + 1, "2027-01-01T14:10", "", 0, List.of(), false, "");
+		Video large = new Video(IDEA, TALES, "Episode 01", "long", "2027-01-05", "", List.of(), null, false, "app", false, "", JOB, "joined", 4, 5, VideoMakeServiceImple.WATCH_MAX + 1, "2027-01-01T14:10", "", 0, List.of(), false, "", 0);
 		Map<String, Object> job = (Map<String, Object>) viewOf(large).get("job");
 		assertEquals(false, job.get("canWatch"));
 		assertEquals(4, job.get("sent"));
@@ -244,8 +248,9 @@ class VideoMakeServiceImpleTest {
 		verify(dao).saveChoices("user", IDEA, "ai_video", List.of(STUDIO, HELPER), "2027-01-04T22:00", "app", true);
 		call("make-save", choices());
 		verify(dao).saveChoices("user", IDEA, "", List.of(), null, "maker", false);
-		// an older screen sends no rate and no characters: both stay as they are
+		// an older screen sends no rate, no length and no characters: they stay as they are
 		verify(dao, never()).saveFps(anyString(), anyString(), anyInt());
+		verify(dao, never()).saveLength(anyString(), anyString(), anyInt());
 		verify(dao, never()).saveCast(anyString(), anyString(), any(), anyBoolean());
 	}
 
@@ -315,8 +320,9 @@ class VideoMakeServiceImpleTest {
 	void picturesASecondFollowTheWayTheVideoIsMade() {
 		assertEquals(60, viewOf(plain()).get("fps"));
 		assertEquals(2, viewOf(told("", "Episode 01", "", List.of(), false, 2)).get("fps"));
-		// an AI video is not made at 2 or 12: it falls back to its usual rate
-		assertEquals(24, viewOf(told("ai_video", "Episode 01", "", List.of(), false, 2)).get("fps"));
+		// an AI video allows the same rates; without one of its own it has its usual 24
+		assertEquals(2, viewOf(told("ai_video", "Episode 01", "", List.of(), false, 2)).get("fps"));
+		assertEquals(24, viewOf(told("ai_video", "Episode 01", "", List.of(), false, 0)).get("fps"));
 		assertEquals(30, viewOf(told("ai_video", "Episode 01", "", List.of(), false, 30)).get("fps"));
 		assertEquals(0, viewOf(video(PLAIN, "", List.of(), null, false, "maker", false, "", "", 0, "")).get("fps"));
 	}
@@ -326,18 +332,59 @@ class VideoMakeServiceImpleTest {
 		when(dao.findVideo("user", IDEA)).thenReturn(plain());
 		when(dao.saveChoices(anyString(), anyString(), anyString(), any(), any(), anyString(), anyBoolean())).thenReturn(true);
 		assertEquals(VideoMakeServiceImple.NOTE_RATE, call("make-save", choices("fps", 25)).getNote());
-		assertEquals(VideoMakeServiceImple.NOTE_RATE, call("make-save", choices("fps", 12, "makeAs", "ai_video")).getNote());
+		assertEquals(VideoMakeServiceImple.NOTE_RATE, call("make-save", choices("fps", 25, "makeAs", "ai_video")).getNote());
 		verify(dao, never()).saveChoices(anyString(), anyString(), anyString(), any(), any(), anyString(), anyBoolean());
 		assertTrue(call("make-save", choices("fps", 12)).isOk());
 		verify(dao).saveFps("user", IDEA, 12);
 		assertTrue(call("make-save", choices("fps", 30, "makeAs", "ai_video")).isOk());
 		verify(dao).saveFps("user", IDEA, 30);
+		assertTrue(call("make-save", choices("fps", 2, "makeAs", "ai_video")).isOk());
+		verify(dao).saveFps("user", IDEA, 2);
 		// 0 = back to the usual rate
 		assertTrue(call("make-save", choices("fps", 0)).isOk());
 		verify(dao).saveFps("user", IDEA, 0);
 		// a plain explainer video has no rate to choose
 		when(dao.findVideo("user", IDEA)).thenReturn(video(PLAIN, "", List.of(), null, false, "maker", false, "", "", 0, ""));
 		assertEquals(VideoMakeServiceImple.NOTE_RATE, call("make-save", choices("fps", 60)).getNote());
+	}
+
+	@Test
+	void aLengthCountsWhileTheWayAllowsIt() {
+		assertEquals(0, viewOf(plain()).get("lengthSeconds"));
+		assertEquals(900, viewOf(lasting(TALES, "", 900)).get("lengthSeconds"));
+		assertEquals(600, viewOf(lasting(TALES, "ai_video", 600)).get("lengthSeconds"));
+		// an AI video is at most 10 minutes: a longer length set for a cartoon does not count for it
+		assertEquals(0, viewOf(lasting(TALES, "ai_video", 900)).get("lengthSeconds"));
+		assertEquals(0, viewOf(lasting(PLAIN, "", 900)).get("lengthSeconds"));
+		AiCallResultDto view = call("make-view", Map.of());
+		assertEquals(10, view.getData().get("lengthMin"));
+		assertEquals(Map.of("cartoon", 3600, "ai_video", 600), view.getData().get("lengthMax"));
+	}
+
+	@Test
+	void aLengthIsSavedOnlyWithinTheLimits() {
+		when(dao.findVideo("user", IDEA)).thenReturn(plain());
+		when(dao.saveChoices(anyString(), anyString(), anyString(), any(), any(), anyString(), anyBoolean())).thenReturn(true);
+		assertEquals(VideoMakeServiceImple.NOTE_LENGTH, call("make-save", choices("lengthSeconds", 9)).getNote());
+		assertEquals(VideoMakeServiceImple.NOTE_LENGTH, call("make-save", choices("lengthSeconds", -60)).getNote());
+		assertEquals(VideoMakeServiceImple.NOTE_LENGTH, call("make-save", choices("lengthSeconds", 3601)).getNote());
+		assertEquals(VideoMakeServiceImple.NOTE_LENGTH, call("make-save", choices("lengthSeconds", 601, "makeAs", "ai_video")).getNote());
+		verify(dao, never()).saveChoices(anyString(), anyString(), anyString(), any(), any(), anyString(), anyBoolean());
+		assertTrue(call("make-save", choices("lengthSeconds", 3600)).isOk());
+		verify(dao).saveLength("user", IDEA, 3600);
+		assertTrue(call("make-save", choices("lengthSeconds", 600, "makeAs", "ai_video")).isOk());
+		verify(dao).saveLength("user", IDEA, 600);
+		assertTrue(call("make-save", choices("lengthSeconds", 10)).isOk());
+		verify(dao).saveLength("user", IDEA, 10);
+		// 0 = back to as long as the story needs
+		assertTrue(call("make-save", choices("lengthSeconds", 0)).isOk());
+		verify(dao).saveLength("user", IDEA, 0);
+		// text is not a length: it is left alone, as if it was not sent
+		assertTrue(call("make-save", choices("lengthSeconds", "120")).isOk());
+		verify(dao, never()).saveLength("user", IDEA, 120);
+		// a plain explainer video has no length to choose
+		when(dao.findVideo("user", IDEA)).thenReturn(video(PLAIN, "", List.of(), null, false, "maker", false, "", "", 0, ""));
+		assertEquals(VideoMakeServiceImple.NOTE_LENGTH, call("make-save", choices("lengthSeconds", 60)).getNote());
 	}
 
 	@Test
@@ -460,6 +507,9 @@ class VideoMakeServiceImpleTest {
 		assertEquals(24, told.get("fps"));
 		assertEquals("reference_images", told.get("characterFrom"));
 		assertEquals(60, free.get("fps"));
+		assertEquals(0, free.get("lengthSeconds"));
+		when(dao.findVideos("user")).thenReturn(List.of(lasting(TALES, "", 120)));
+		assertEquals(120, service.forMaker("user").get(IDEA).get("lengthSeconds"));
 		assertEquals("model", free.get("characterFrom"));
 		assertEquals(List.of(), free.get("characters"));
 		cast();
@@ -469,6 +519,7 @@ class VideoMakeServiceImpleTest {
 		assertEquals(12, named.get("fps"));
 		when(dao.findVideos("user")).thenReturn(List.of(video(PLAIN, "", List.of(), null, false, "maker", false, "", "", 0, "")));
 		assertFalse(service.forMaker("user").get(IDEA).containsKey("fps"));
+		assertFalse(service.forMaker("user").get(IDEA).containsKey("lengthSeconds"));
 		assertTrue(service.aiVideo("user", TALES));
 		assertFalse(service.aiVideo("user", NOTES));
 		assertFalse(service.aiVideo("other", TALES));

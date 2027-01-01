@@ -9,10 +9,10 @@ public interface IfWealthVideoMakeDao {
 	}
 
 	// A planned video with its choices, its upload state and its newest render job; times are India time, empty text = none.
-	// fps 0 = no rate of its own. characters count only when charactersSet. story is empty for a channel without characters.
+	// fps 0 = no rate of its own. characters count only when charactersSet. story is empty without characters. lengthSeconds 0 = as long as the story needs.
 	record Video(String id, String channelId, String title, String format, String plannedOn, String makeAs, List<String> filmOn, String filmAt, boolean filmDue, String joinIn, boolean aiMark,
 			String uploadState, String jobId, String jobStatus, int parts, long soundBytes, long videoBytes, String joinedAt, String joinNote, int fps, List<String> characters,
-			boolean charactersSet, String story) {
+			boolean charactersSet, String story, int lengthSeconds) {
 	}
 
 	// A character on one channel it is used on. built: a 3D model exists. aiRefs: reference images that guide an AI video.
@@ -37,6 +37,9 @@ public interface IfWealthVideoMakeDao {
 
 	// fps 0 clears the video's own rate; false when the video is not the user's or no longer planned.
 	boolean saveFps(String userId, String ideaId, int fps);
+
+	// seconds 0 clears the video's own length; false when the video is not the user's or no longer planned.
+	boolean saveLength(String userId, String ideaId, int seconds);
 
 	// set false = the characters are found by name again.
 	boolean saveCast(String userId, String ideaId, List<String> characters, boolean set);

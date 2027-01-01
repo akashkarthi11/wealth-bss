@@ -33,6 +33,9 @@ public interface IfWealthRenderCloudDao {
 
 	void saveState(String id, String state, String note);
 
+	// The Kaggle user name the key really belongs to; fails when another of the user's rows has it.
+	void saveAccount(String id, String account);
+
 	void saveLaptop(String id, String laptopId);
 
 	boolean delete(String userId, String id);

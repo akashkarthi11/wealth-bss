@@ -71,6 +71,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String NOTE_KEY_REFUSED = "Kaggle did not accept the key.";
 	static final String NOTE_UNREACHABLE = "Kaggle could not be reached from the server. Try again in a while.";
 	static final String NOTE_SAVED = "Saved. Kaggle accepted the key.";
+	static final String NOTE_SAVED_AS = "Saved. Kaggle accepted the key. It belongs to the Kaggle user %s, so that name is kept.";
 	static final String NOTE_SETTINGS = "Saved.";
 	static final String NOTE_BUSY = "Kaggle is working. Stop it first.";
 	static final String NOTE_STARTED = "Kaggle is starting. It shows as a laptop when it is ready, in a few minutes.";
@@ -207,17 +208,27 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		if (checked.answer() != KaggleClient.Answer.OK) {
 			return view(userId, false, refusal(checked));
 		}
+		String name = ownerOf(account, key);
+		if (!name.equalsIgnoreCase(account) && twice(all, old, name, whose) != null) {
+			return view(userId, false, NOTE_ACCOUNT_TWICE);
+		}
 		String hint = key.substring(key.length() - 4);
 		try {
 			if (old == null) {
-				dao.insert(userId, account, cipher.encrypt(key), hint, hours(data), video(data), whose);
+				dao.insert(userId, name, cipher.encrypt(key), hint, hours(data), video(data), whose);
 			} else {
-				dao.replace(userId, old.id(), account, cipher.encrypt(key), hint, hours(data), video(data), whose);
+				dao.replace(userId, old.id(), name, cipher.encrypt(key), hint, hours(data), video(data), whose);
 			}
 		} catch (DuplicateKeyException e) {
 			return view(userId, false, NOTE_TWICE);
 		}
-		return view(userId, true, NOTE_SAVED);
+		return view(userId, true, name.equalsIgnoreCase(account) ? NOTE_SAVED : String.format(NOTE_SAVED_AS, name));
+	}
+
+	// The Kaggle user a key belongs to as Kaggle says it, else the name given. The notebook lives under the real name only.
+	private String ownerOf(String account, String key) {
+		String real = kaggle.owner(account, key);
+		return real != null && ACCOUNT.matcher(real).matches() ? real : account;
 	}
 
 	// The row a save is for: the one named, else the one with that account, else the only one when no person is named (the screen before several accounts).
@@ -465,7 +476,16 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			dao.saveLaptop(cloud.id(), laptopId);
 		}
 		String script = WORKER.replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES));
-		KaggleClient.Result pushed = kaggle.push(cloud.account(), key, SLUG, TITLE, script);
+		// A name saved wrongly is put right here; when another row already has the real name, only this start uses it.
+		String account = ownerOf(cloud.account(), key);
+		if (!account.equalsIgnoreCase(cloud.account())) {
+			try {
+				dao.saveAccount(cloud.id(), account);
+			} catch (DuplicateKeyException e) {
+				LOGGER.warn("Kaggle account name not corrected: another row has it");
+			}
+		}
+		KaggleClient.Result pushed = kaggle.push(account, key, SLUG, TITLE, script);
 		if (pushed.answer() == KaggleClient.Answer.OK) {
 			dao.saveState(cloud.id(), STARTING, "");
 			return NOTE_STARTED;

@@ -239,6 +239,49 @@ class RenderCloudServiceImpleTest {
 	}
 
 	@Test
+	void theAccountIsKeptUnderTheNameKaggleGivesForTheKey() {
+		// a new-style key is accepted with any name: the typed one is only a guess
+		when(kaggle.owner("my-account", KAGGLE_KEY)).thenReturn("Meera-K");
+		AiCallResultDto result = call("save", Map.of("account", "my-account", "key", KAGGLE_KEY));
+		assertTrue(result.isOk());
+		assertEquals(String.format(RenderCloudServiceImple.NOTE_SAVED_AS, "Meera-K"), result.getNote());
+		verify(dao).insert("user", "Meera-K", "locked", "wxyz", 25, true, "Me");
+		// Kaggle says nothing, or something that is no user name: the typed name stays
+		when(kaggle.owner("gopal-k", KAGGLE_KEY)).thenReturn("<html>");
+		assertEquals(RenderCloudServiceImple.NOTE_SAVED, call("save", Map.of("account", "gopal-k", "key", KAGGLE_KEY, "person", "Father")).getNote());
+		verify(dao).insert("user", "gopal-k", "locked", "wxyz", 25, true, "Father");
+	}
+
+	@Test
+	void aKeyOfAnAccountAlreadyAddedIsNotSavedUnderAnotherName() {
+		saved(cloud("ready", null, 0, -1, -1));
+		when(kaggle.owner("some-name", KAGGLE_KEY)).thenReturn("meera-k");
+		AiCallResultDto result = call("save", Map.of("account", "some-name", "key", KAGGLE_KEY, "person", "Father"));
+		assertFalse(result.isOk());
+		assertEquals(RenderCloudServiceImple.NOTE_ACCOUNT_TWICE, result.getNote());
+		neverSaved();
+	}
+
+	@Test
+	void aStartUsesTheNameKaggleGivesAndPutsTheSavedOneRight() {
+		saved(cloud("ready", null, 0, -1, -1));
+		when(kaggle.owner("meera-k", KAGGLE_KEY)).thenReturn("meera-real");
+		assertTrue(call("test", Map.of()).isOk());
+		verify(dao).saveAccount(MINE, "meera-real");
+		verify(kaggle).push(eq("meera-real"), eq(KAGGLE_KEY), anyString(), anyString(), anyString());
+		verify(kaggle, never()).push(eq("meera-k"), anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void aStartKeepsTheSavedNameWhenKaggleDoesNotSayWhoseTheKeyIs() {
+		saved(cloud("ready", null, 0, -1, -1));
+		when(kaggle.owner("meera-k", KAGGLE_KEY)).thenReturn("");
+		assertTrue(call("test", Map.of()).isOk());
+		verify(dao, never()).saveAccount(anyString(), anyString());
+		verify(kaggle).push(eq("meera-k"), eq(KAGGLE_KEY), anyString(), anyString(), anyString());
+	}
+
+	@Test
 	void aKeyKaggleRefusesIsNotSaved() {
 		when(kaggle.check("meera-k", KAGGLE_KEY)).thenReturn(new KaggleClient.Result(KaggleClient.Answer.KEY_REFUSED, ""));
 		AiCallResultDto result = call("save", Map.of("account", "meera-k", "key", KAGGLE_KEY));

@@ -52,11 +52,15 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 	static final int DEVICES_MAX = 10;
 	static final int CAST_MAX = 12;
 	static final int DAYS_AHEAD = 366;
-	// Pictures a second: a cartoon is filmed at any of these; an AI video is made at 24 and smoothed to 30 or 60.
+	// Pictures a second: both ways of making allow the same rates; only the usual one differs.
 	static final List<Integer> RATES_CARTOON = List.of(2, 12, 24, 30, 60);
-	static final List<Integer> RATES_AI = List.of(24, 30, 60);
+	static final List<Integer> RATES_AI = List.of(2, 12, 24, 30, 60);
 	static final int RATE_CARTOON = 60;
 	static final int RATE_AI = 24;
+	// A video's wanted total length in seconds: the shortest, and the longest for each way of making.
+	static final int LENGTH_MIN = 10;
+	static final int LENGTH_CARTOON = 3600;
+	static final int LENGTH_AI = 600;
 	// A larger video is not played or saved from the screen: it would fill a phone's memory.
 	static final long WATCH_MAX = 200L * 1024 * 1024;
 
@@ -69,6 +73,7 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 	static final String NOTE_TIME = "The start time is not a usable day and time.";
 	static final String NOTE_JOIN = "Join the parts in the app or on the maker laptop.";
 	static final String NOTE_RATE = "That number of pictures a second cannot be used for this way of making the video. Nothing was changed.";
+	static final String NOTE_LENGTH = "A video can be from 10 seconds to 60 minutes long, and an AI video to 10 minutes. Nothing was changed.";
 	static final String NOTE_CAST = "One of the characters is not used on this channel. Nothing was changed.";
 	static final String NOTE_CAST_MAX = "Tick at most 12 characters.";
 	static final String NOTE_CHANNEL = "This channel was not found.";
@@ -135,7 +140,7 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		return view(userId, true, on ? NOTE_AI_ON : NOTE_AI_OFF);
 	}
 
-	// Everything is checked before anything is written. fps and characters change only when they are sent, so an older screen leaves them alone.
+	// Everything is checked before anything is written. fps, the length and characters change only when they are sent, so an older screen leaves them alone.
 	private AiCallResultDto save(String userId, Map<String, Object> data) {
 		String ideaId = text(data, "ideaId");
 		if (!ID.matcher(ideaId).matches()) {
@@ -181,6 +186,12 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		if (fps != 0 && !rates(way(channel, makeAs)).contains(fps)) {
 			return view(userId, false, NOTE_RATE);
 		}
+		// 0 = as long as the story needs.
+		boolean lengthSent = data.get("lengthSeconds") instanceof Number;
+		int length = lengthSent ? ((Number) data.get("lengthSeconds")).intValue() : 0;
+		if (length != 0 && (length < LENGTH_MIN || length > longest(way(channel, makeAs)))) {
+			return view(userId, false, NOTE_LENGTH);
+		}
 		List<String> cast = null;
 		if (data.get("characters") instanceof List<?> list) {
 			Set<String> known = new LinkedHashSet<>();
@@ -210,6 +221,9 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		boolean saved = dao.saveChoices(userId, ideaId, makeAs, filmOn, filmAt.isEmpty() ? null : filmAt, joinIn, Boolean.TRUE.equals(data.get("aiMark")));
 		if (saved && rateSent) {
 			dao.saveFps(userId, ideaId, fps);
+		}
+		if (saved && lengthSent) {
+			dao.saveLength(userId, ideaId, length);
 		}
 		if (saved && Boolean.TRUE.equals(data.get("charactersByName"))) {
 			dao.saveCast(userId, ideaId, List.of(), false);
@@ -282,6 +296,11 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		usual.put(CARTOON, RATE_CARTOON);
 		usual.put(AI_VIDEO, RATE_AI);
 		data.put("ratesUsual", usual);
+		Map<String, Object> longest = new LinkedHashMap<>();
+		longest.put(CARTOON, LENGTH_CARTOON);
+		longest.put(AI_VIDEO, LENGTH_AI);
+		data.put("lengthMin", LENGTH_MIN);
+		data.put("lengthMax", longest);
 		return result(ok, note, data);
 	}
 
@@ -308,6 +327,7 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 		map.put("aiMark", video.aiMark() || AI_VIDEO.equals(way));
 		map.put("aiMarkFixed", AI_VIDEO.equals(way));
 		map.put("fps", rate(way, video.fps()));
+		map.put("lengthSeconds", length(way, video.lengthSeconds()));
 		map.put("characters", people(video, cast));
 		map.put("charactersBy", video.charactersSet() ? "you" : "name");
 		boolean job = !video.jobId().isEmpty();
@@ -412,6 +432,7 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 			one.put("aiMark", video.aiMark() || AI_VIDEO.equals(way));
 			if (!EXPLAINER.equals(way)) {
 				one.put("fps", rate(way, video.fps()));
+				one.put("lengthSeconds", length(way, video.lengthSeconds()));
 				one.put("characters", people(video, cast).stream().filter(each -> Boolean.TRUE.equals(each.get("on"))).map(each -> each.get("name")).toList());
 				// An AI video takes a character from its reference images, a cartoon from its 3D model.
 				one.put("characterFrom", AI_VIDEO.equals(way) ? "reference_images" : "model");
@@ -475,6 +496,16 @@ public class VideoMakeServiceImple implements IfVideoMakeService {
 	// The video's own rate while its way allows it, else that way's usual one; 0 for a plain explainer video.
 	static int rate(String way, int own) {
 		return rates(way).contains(own) ? own : CARTOON.equals(way) ? RATE_CARTOON : AI_VIDEO.equals(way) ? RATE_AI : 0;
+	}
+
+	// The longest video a way of making allows, in seconds; 0 for a plain explainer video, whose maker sets its own.
+	static int longest(String way) {
+		return CARTOON.equals(way) ? LENGTH_CARTOON : AI_VIDEO.equals(way) ? LENGTH_AI : 0;
+	}
+
+	// The video's own length while its way allows it, else 0 = as long as the story needs.
+	static int length(String way, int own) {
+		return own >= LENGTH_MIN && own <= longest(way) ? own : 0;
 	}
 
 	private boolean usable(String filmAt) {

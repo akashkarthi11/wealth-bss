@@ -48,6 +48,19 @@ public class KaggleClient {
 		return send("check", true, () -> request(account, key, "/kernels/list?user=" + encode(account) + "&pageSize=1").GET().build());
 	}
 
+	// The Kaggle user name a key belongs to, or empty when Kaggle does not say. A new-style key is accepted with any name, so the typed one proves nothing.
+	public String owner(String account, String key) {
+		try {
+			HttpRequest request = request(account, key, "/hello").GET().build();
+			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, "hello", request, true), reply -> {
+				JsonNode json = reply.json();
+				return answerOf(reply.status()) == Answer.OK ? cut(json.path("userName").asText(json.path("username").asText(""))) : "";
+			});
+		} catch (ExternalApiException | IllegalArgumentException e) {
+			return "";
+		}
+	}
+
 	// Saves the script as the user's private kernel <account>/<slug> and runs it with a graphics card and internet.
 	public Result push(String account, String key, String slug, String title, String script) {
 		ObjectNode body = mapper.createObjectNode();

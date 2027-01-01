@@ -53,6 +53,12 @@ public class WealthVideoMakeDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public boolean saveLength(String userId, String ideaId, int seconds) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoMakeQueryConstants.SAVE_LENGTH, seconds, userId, ideaId) == 1;
+	}
+
+	@Override
 	public boolean saveCast(String userId, String ideaId, List<String> characters, boolean set) {
 		setActor(WealthServiceConstants.ACTOR_OWNER);
 		return jdbcTemplate.update(VideoMakeQueryConstants.SAVE_CAST, "{" + String.join(",", characters) + "}", set, userId, ideaId) == 1;
@@ -80,6 +86,6 @@ public class WealthVideoMakeDaoImple extends WealthBaseDaoImple implements IfWea
 				filmOn == null || filmOn.isEmpty() ? List.of() : Arrays.asList(filmOn.split(",")), rs.getString("FILM_AT"), rs.getBoolean("FILM_DUE"), rs.getString("JOIN_IN"), rs.getBoolean("AI_MARK"),
 				rs.getString("UPLOAD_STATE"), rs.getString("JOB_ID"), rs.getString("JOB_STATUS"), rs.getInt("PARTS"), rs.getLong("SOUND_BYTES"), rs.getLong("VIDEO_BYTES"), rs.getString("JOINED_AT"),
 				rs.getString("JOIN_NOTE"), rs.getInt("FPS"), characters == null || characters.isEmpty() ? List.of() : Arrays.asList(characters.split(",")), rs.getBoolean("CHARACTERS_SET"),
-				story == null ? "" : story);
+				story == null ? "" : story, rs.getInt("LENGTH_S"));
 	}
 }
