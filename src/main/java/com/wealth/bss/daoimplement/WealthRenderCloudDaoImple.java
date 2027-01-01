@@ -115,4 +115,27 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 		return jdbcTemplate.query(RenderCloudQueryConstants.WORKING_ON, (rs, n) -> new Work(rs.getString("TITLE"), rs.getInt("PART_NO"), rs.getInt("PARTS")), laptopId).stream().findFirst()
 				.orElse(null);
 	}
+
+	@Override
+	public int trialsWaiting(String userId) {
+		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.TRIALS_WAITING, Integer.class, userId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
+	public void setDesign(String laptopId, boolean design) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(RenderCloudQueryConstants.SET_DESIGN, design, laptopId);
+	}
+
+	@Override
+	public boolean trialHeld(String laptopId) {
+		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.TRIAL_HELD, Integer.class, laptopId);
+		return count != null && count > 0;
+	}
+
+	@Override
+	public void closeHeldTrial(String laptopId, String note) {
+		jdbcTemplate.update(RenderCloudQueryConstants.CLOSE_HELD_TRIAL, note, laptopId);
+	}
 }

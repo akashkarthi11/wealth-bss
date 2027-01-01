@@ -652,6 +652,82 @@ class RenderCloudServiceImpleTest {
 	}
 
 	@Test
+	void anAiTrialStartsTheLeastUsedFreeAccountWithTheTrialScript() {
+		saved(cloud("ready", null, 50, -1, -1), fathers("ready", null, 10, -1, -1));
+		when(dao.trialsWaiting("user")).thenReturn(1);
+		AiCallResultDto result = call("trial", Map.of());
+		assertTrue(result.isOk());
+		assertEquals(RenderCloudServiceImple.NOTE_TRIAL_STARTED, result.getNote());
+		ArgumentCaptor<String> script = ArgumentCaptor.forClass(String.class);
+		verify(dao).openRun(FATHERS, "test");
+		verify(dao).setDesign("laptop", true);
+		verify(kaggle).push(eq("gopal-k"), eq(KAGGLE_KEY), eq(RenderCloudServiceImple.SLUG), anyString(), script.capture());
+		assertTrue(script.getValue().contains("Wealth AI video trial"));
+		assertTrue(script.getValue().contains("SITE = \"https://wealth.example\""));
+		assertTrue(java.util.regex.Pattern.compile("RENDER_KEY=\"rk_[A-Za-z0-9_-]{43}\"").matcher(script.getValue()).find());
+		assertTrue(script.getValue().contains("farm(\"trial next\""));
+		assertFalse(script.getValue().contains("work --until-idle"));
+		assertFalse(script.getValue().contains("@@"));
+		assertFalse(script.getValue().contains(KAGGLE_KEY));
+	}
+
+	@Test
+	void anAiTrialCanBeSentToTheAccountNamed() {
+		saved(cloud("ready", null, 50, -1, -1), fathers("ready", null, 10, -1, -1));
+		when(dao.trialsWaiting("user")).thenReturn(1);
+		assertTrue(call("trial", Map.of("id", MINE)).isOk());
+		verify(dao).openRun(MINE, "test");
+		verify(dao, never()).openRun(eq(FATHERS), anyString());
+	}
+
+	@Test
+	void noAiTrialStartsWhenNoneIsWaiting() {
+		saved(cloud("ready", null, 0, -1, -1));
+		AiCallResultDto result = call("trial", Map.of());
+		assertFalse(result.isOk());
+		assertEquals(RenderCloudServiceImple.NOTE_NO_TRIAL, result.getNote());
+		verify(kaggle, never()).push(anyString(), anyString(), anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void noAiTrialStartsWithoutAFreeAccount() {
+		when(dao.trialsWaiting("user")).thenReturn(1);
+		assertEquals(RenderCloudServiceImple.NOTE_NO_KEY, call("trial", Map.of()).getNote());
+		saved(cloud("working", "laptop", 0, 600, 20), fathers("problem", null, 0, -1, -1));
+		AiCallResultDto result = call("trial", Map.of());
+		assertFalse(result.isOk());
+		assertEquals(RenderCloudServiceImple.NOTE_NONE_FREE, result.getNote());
+		saved(cloud("ready", null, 25 * 60, -1, -1));
+		assertEquals(RenderCloudServiceImple.NOTE_NONE_FREE, call("trial", Map.of()).getNote());
+		verify(dao, never()).openRun(anyString(), anyString());
+	}
+
+	@Test
+	void aRenderSessionMayNotTakeCharacterWork() {
+		saved(cloud("ready", null, 0, -1, -1));
+		call("test", Map.of());
+		verify(dao).setDesign("laptop", false);
+		verify(dao, never()).setDesign("laptop", true);
+	}
+
+	@Test
+	void anEndedSessionClosesItsUnfinishedTrialAndMayNoLongerTakeCharacterWork() {
+		saved(cloud("working", "laptop", 40, 2400, 20));
+		assertTrue(call("stop", Map.of()).isOk());
+		verify(dao).setDesign("laptop", false);
+		verify(dao).closeHeldTrial("laptop", RenderCloudServiceImple.NOTE_TRIAL_CUT);
+	}
+
+	@Test
+	void aSessionMakingAnAiTrialIsNotCountedForAWaitingPart() {
+		when(dao.waiting("user")).thenReturn(1);
+		when(dao.trialHeld("laptop")).thenReturn(true);
+		when(dao.findAll()).thenReturn(List.of(cloud("working", "laptop", 0, 600, 20), fathers("ready", null, 0, -1, -1)));
+		service.tick();
+		verify(dao).openRun(FATHERS, "work");
+	}
+
+	@Test
 	void anUnknownCallIsRefused() {
 		assertFalse(call("anything", Map.of()).isOk());
 		verify(dao, never()).findByUser(any());

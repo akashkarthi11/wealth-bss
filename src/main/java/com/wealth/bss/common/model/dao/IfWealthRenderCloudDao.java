@@ -60,4 +60,16 @@ public interface IfWealthRenderCloudDao {
 
 	// The part the laptop row renders now, or null.
 	Work workingOn(String laptopId);
+
+	// How many AI video trials of the user's characters wait for a device.
+	int trialsWaiting(String userId);
+
+	// Lets the laptop row take character work (an AI video trial), or not.
+	void setDesign(String laptopId, boolean design);
+
+	// True while the laptop row makes an AI video trial.
+	boolean trialHeld(String laptopId);
+
+	// Closes a trial the laptop row did not finish: done when a clip arrived, else failed, with the note.
+	void closeHeldTrial(String laptopId, String note);
 }

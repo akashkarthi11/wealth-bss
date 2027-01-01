@@ -1,5 +1,8 @@
 package com.wealth.bss.serviceimplement;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -50,6 +53,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String LAPTOP_NAME = "Kaggle · ";
 	static final String PERSON_DEFAULT = "Me";
 	static final String ENDED_BY_OWNER = "stopped by you";
+	// A session that makes an AI video trial; the run is kept as a test.
+	static final String WHY_TRIAL = "trial";
+	static final String WHY_TEST = "test";
 	static final int MOST = 3;
 	static final String DEFAULT_SITE = "https://wealthapp-pro.vercel.app";
 	static final int HOURS_DEFAULT = 25;
@@ -90,6 +96,11 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String NOTE_ACCOUNT_TWICE = "That Kaggle account is already added.";
 	static final String NOTE_PERSON_TWICE = "You already have a Kaggle account for that person. Each account must belong to a different person.";
 	static final String NOTE_TWICE = "That Kaggle account or that person is already added.";
+	static final String NOTE_NO_TRIAL = "No AI video trial is waiting. Ask for the trial clips on the character first.";
+	static final String NOTE_NONE_FREE = "No Kaggle account is free now. Try again when one has stopped, or when its week has hours left.";
+	static final String NOTE_TRIAL_STARTED = "Kaggle is starting. It gets three AI models first, then makes one clip with each. The clips show on the character's sheet.";
+	static final String NOTE_TRIAL_CUT = "Kaggle stopped before the trial was finished.";
+	static final String NOTE_NO_SCRIPT = "The AI trial cannot be started from this server.";
 
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -117,6 +128,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			sh("node cartoon/farm.js setup " + SITE)
 			subprocess.run("node cartoon/farm.js work --until-idle @@IDLE@@", shell=True)
 			""";
+
+	// Runs on Kaggle for an AI video trial, with the same two places to fill as the worker.
+	private static final String TRIAL = script("kaggle/ai-trial.py");
 
 	private final IfWealthRenderCloudDao dao;
 	private final IfWealthRenderDao renderDao;
@@ -168,6 +182,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return settings(userId, data);
 		case "test":
 			return test(userId, data);
+		case "trial":
+			return trial(userId, data);
 		case "stop":
 			return stop(userId, data);
 		case "remove":
@@ -299,8 +315,31 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		if (cloud == null) {
 			return none(userId);
 		}
-		String note = start(cloud, "test");
+		String note = start(cloud, WHY_TEST);
 		return view(userId, NOTE_STARTED.equals(note), note);
+	}
+
+	// Starts a session that makes the waiting AI video trial: on the account named, else on the least used one that is free.
+	private AiCallResultDto trial(String userId, Map<String, Object> data) {
+		List<Cloud> all = dao.findByUser(userId);
+		if (all.isEmpty()) {
+			return view(userId, false, NOTE_NO_KEY);
+		}
+		if (TRIAL.isEmpty()) {
+			return view(userId, false, NOTE_NO_SCRIPT);
+		}
+		if (dao.trialsWaiting(userId) <= 0) {
+			return view(userId, false, NOTE_NO_TRIAL);
+		}
+		String id = text(data, "id");
+		List<Cloud> free = all.stream().filter(cloud -> id.isEmpty() || cloud.id().equals(id))
+				.filter(cloud -> cloud.runSeconds() < 0 && !PROBLEM.equals(cloud.state()) && hoursLeft(cloud)).sorted(Comparator.comparingLong(Cloud::usedMinutes)).toList();
+		if (free.isEmpty()) {
+			return view(userId, false, NOTE_NONE_FREE);
+		}
+		String note = start(free.get(0), WHY_TRIAL);
+		boolean started = NOTE_STARTED.equals(note);
+		return view(userId, started, started ? NOTE_TRIAL_STARTED : note);
 	}
 
 	private AiCallResultDto stop(String userId, Map<String, Object> data) {
@@ -378,7 +417,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		for (Cloud cloud : mine) {
 			try {
 				if (cloud.runSeconds() >= 0) {
-					spare += watch(cloud) && !rendering(cloud) ? 1 : 0;
+					// A session that makes an AI trial takes no part.
+					spare += watch(cloud) && !rendering(cloud) && !(cloud.laptopId() != null && dao.trialHeld(cloud.laptopId())) ? 1 : 0;
 				} else if (STARTING.equals(cloud.state()) || WORKING.equals(cloud.state())) {
 					dao.saveState(cloud.id(), READY, cloud.note());
 				} else if (READY.equals(cloud.state()) && cloud.video() && hoursLeft(cloud)) {
@@ -463,7 +503,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			dao.saveState(cloud.id(), PROBLEM, NOTE_UNREADABLE);
 			return NOTE_UNREADABLE;
 		}
-		if (!dao.openRun(cloud.id(), why)) {
+		boolean trial = WHY_TRIAL.equals(why);
+		if (!dao.openRun(cloud.id(), trial ? WHY_TEST : why)) {
 			return NOTE_RUNNING;
 		}
 		byte[] bytes = new byte[32];
@@ -475,7 +516,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			laptopId = renderDao.insertLaptop(cloud.userId(), name, hash, hint);
 			dao.saveLaptop(cloud.id(), laptopId);
 		}
-		String script = WORKER.replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES));
+		// Only a trial session may take character work, and only until it ends.
+		dao.setDesign(laptopId, trial);
+		String script = (trial ? TRIAL : WORKER).replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES));
 		// A name saved wrongly is put right here; when another row already has the real name, only this start uses it.
 		String account = ownerOf(cloud.account(), key);
 		if (!account.equalsIgnoreCase(cloud.account())) {
@@ -511,6 +554,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			renderDao.revokeLaptop(cloud.userId(), cloud.laptopId());
 			renderDao.releaseParts(cloud.userId(), cloud.laptopId());
 			characterDao.release(cloud.userId(), cloud.laptopId());
+			dao.setDesign(cloud.laptopId(), false);
+			dao.closeHeldTrial(cloud.laptopId(), NOTE_TRIAL_CUT);
 		}
 		dao.closeRun(cloud.id(), endedAs, card.length() > 120 ? card.substring(0, 120) : card);
 		dao.saveState(cloud.id(), state, note);
@@ -586,6 +631,15 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		}
 		map.put("run", run == null ? null : last);
 		return map;
+	}
+
+	// A script kept beside the code; empty when it is not there.
+	private static String script(String path) {
+		try (InputStream in = RenderCloudServiceImple.class.getClassLoader().getResourceAsStream(path)) {
+			return in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			return "";
+		}
 	}
 
 	private static boolean hoursLeft(Cloud cloud) {

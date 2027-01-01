@@ -65,4 +65,16 @@ public final class RenderCloudQueryConstants {
 
 	public static final String WORKING_ON = "SELECT j.title AS TITLE, p.part_no AS PART_NO, j.parts AS PARTS FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id "
 			+ "WHERE p.laptop_id = ?::uuid AND p.state = 'rendering' AND j.status = 'open' ORDER BY p.part_no LIMIT 1";
+
+	// AI video trials of characters (migration 0184) that an online graphics session can make.
+	public static final String TRIALS_WAITING = "SELECT count(*) FROM wealth_character_trials t JOIN wealth_characters c ON c.id = t.character_id WHERE c.user_id = ?::uuid AND t.state = 'waiting'";
+
+	public static final String SET_DESIGN = "UPDATE wealth_render_laptops SET can_design = ? WHERE id = ?::uuid";
+
+	public static final String TRIAL_HELD = "SELECT count(*) FROM wealth_character_trials WHERE laptop_id = ?::uuid AND state = 'making'";
+
+	// A trial the session left unfinished: done when a clip arrived, else failed. The note goes first.
+	public static final String CLOSE_HELD_TRIAL = "UPDATE wealth_character_trials t SET state = CASE WHEN EXISTS (SELECT 1 FROM wealth_character_trial_clips k WHERE k.character_id = t.character_id) "
+			+ "THEN 'done' ELSE 'failed' END, note = left(? || CASE WHEN t.note = '' THEN '' ELSE ' ' || t.note END, 1000), progress = '', updated_at = now() "
+			+ "WHERE t.laptop_id = ?::uuid AND t.state = 'making'";
 }
