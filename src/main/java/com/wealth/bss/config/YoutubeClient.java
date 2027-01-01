@@ -312,6 +312,11 @@ public class YoutubeClient {
 	// Opens an upload for a video that is always Private, with the time YouTube makes it public. Returns the address the file is sent to.
 	// Sending to that address needs no sign-in (seen 2026-12-28): the address itself is the proof, so it is handed out and never logged.
 	public String openVideo(String token, NewVideo video) {
+		return openVideo(token, video, false);
+	}
+
+	// aiMark tells YouTube the video has AI-made content that looks real; YouTube then shows its own label.
+	public String openVideo(String token, NewVideo video, boolean aiMark) {
 		if (video == null || video.publishAt() == null || blank(video.title()) || blank(video.description()) || !language(video.language()) || !VIDEO_TYPES.contains(video.fileType())) {
 			throw new ExternalApiException(Code.CONFIG_ERROR, "The video's details are not complete");
 		}
@@ -320,7 +325,10 @@ public class YoutubeClient {
 				.put("defaultLanguage", video.language()).put("defaultAudioLanguage", video.language());
 		ArrayNode tags = snippet.putArray("tags");
 		(video.tags() == null ? List.<String>of() : video.tags()).forEach(tags::add);
-		body.putObject("status").put("privacyStatus", "private").put("selfDeclaredMadeForKids", false).put("publishAt", video.publishAt().truncatedTo(ChronoUnit.SECONDS).toString());
+		ObjectNode status = body.putObject("status").put("privacyStatus", "private").put("selfDeclaredMadeForKids", false).put("publishAt", video.publishAt().truncatedTo(ChronoUnit.SECONDS).toString());
+		if (aiMark) {
+			status.put("containsSyntheticMedia", true);
+		}
 		boolean translated = video.texts() != null && !video.texts().isEmpty();
 		if (translated) {
 			ObjectNode texts = body.putObject("localizations");

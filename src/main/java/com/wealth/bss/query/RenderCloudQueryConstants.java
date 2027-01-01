@@ -45,8 +45,11 @@ public final class RenderCloudQueryConstants {
 			+ "coalesce(ended_as, '') AS ENDED_AS FROM wealth_render_cloud_runs WHERE cloud_id = ?::uuid ORDER BY started_at DESC LIMIT 1";
 
 	// Parts of the user's open video that no laptop took for five minutes.
-	public static final String WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id "
-			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes'";
+	// Parts of a planned video count only from its start time, and only when an online graphics account is among its ticked devices.
+	public static final String WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
+			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 "
+			+ "OR i.film_on && ARRAY(SELECT c.laptop_id FROM wealth_render_clouds c WHERE c.user_id = j.user_id AND c.laptop_id IS NOT NULL))))";
 
 	// The row works again with a new key; what the last session said about itself is dropped.
 	public static final String NEW_KEY = "UPDATE wealth_render_laptops SET name = ?, key_hash = ?, key_hint = ?, revoked_at = NULL, health = NULL, last_used_at = NULL WHERE id = ?::uuid AND user_id = ?::uuid";

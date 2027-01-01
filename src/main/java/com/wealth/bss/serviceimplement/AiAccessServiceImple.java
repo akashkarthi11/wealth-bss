@@ -38,6 +38,7 @@ import com.wealth.bss.serviceinterface.IfAiUploadService;
 import com.wealth.bss.serviceinterface.IfChannelReportService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.bss.serviceinterface.IfVideoGuideService;
+import com.wealth.bss.serviceinterface.IfVideoMakeService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
@@ -125,6 +126,13 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	private final LoginRateLimiter rateLimiter;
 	private final Clock clock;
 	private volatile Instant nextPrune = Instant.EPOCH;
+	// Set by Spring; absent in tests that do not need it.
+	private IfVideoMakeService making;
+
+	@Autowired(required = false)
+	void setMaking(IfVideoMakeService making) {
+		this.making = making;
+	}
 
 	@Autowired
 	public AiAccessServiceImple(IfWealthAiKeyDao dao, IfWealthVideoChannelDao channelDao, IfWealthVideoIdeaDao ideaDao, IfVideoGuideService guides, IfChannelReportService reports,
@@ -260,7 +268,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			case CALL_GUIDES:
 				return guides(key, channel, request);
 			case CALL_IDEAS:
-				return ideas(channel);
+				return ideas(key, channel);
 			case CALL_REPORT:
 				return report(channel);
 			case CALL_LESSON:
@@ -323,13 +331,16 @@ public class AiAccessServiceImple implements IfAiAccessService {
 		return ok(CALL_GUIDES, kind.isEmpty() ? "Read the guides" : "Read the " + kind + " guide", data);
 	}
 
-	private AiCallResultDto ideas(VideoChannelDto channel) {
+	private AiCallResultDto ideas(IfWealthAiKeyDao.Key key, VideoChannelDto channel) {
 		LocalDate since = LocalDate.now(clock).minusDays(MADE_DAYS);
+		Map<String, Map<String, Object>> choices = making == null ? Map.of() : making.forMaker(key.userId());
 		List<Map<String, Object>> toMake = new ArrayList<>();
 		List<Map<String, Object>> made = new ArrayList<>();
 		for (VideoIdeaDto idea : ideaDao.findIdeas(channel.getId(), since, IDEAS_MAX)) {
 			if ("approved".equals(idea.getStatus())) {
-				toMake.add(toMake(idea, channel));
+				Map<String, Object> one = toMake(idea, channel);
+				one.putAll(choices.getOrDefault(idea.getId(), Map.of()));
+				toMake.add(one);
 			} else if ("built".equals(idea.getStatus()) || "uploaded".equals(idea.getStatus())) {
 				String day = idea.getPlannedOn() == null ? idea.getFoundOn() : idea.getPlannedOn();
 				if (day == null || day.compareTo(since.toString()) >= 0) {
@@ -443,7 +454,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 	}
 
 	// The channels the key may work for, paused ones too (marked), as the AI gets them.
-	private static List<Map<String, Object>> channels(IfWealthAiKeyDao.Key key, List<VideoChannelDto> mine) {
+	private List<Map<String, Object>> channels(IfWealthAiKeyDao.Key key, List<VideoChannelDto> mine) {
 		List<Map<String, Object>> list = new ArrayList<>();
 		for (VideoChannelDto channel : mine) {
 			if (!allowed(key, channel)) {
@@ -462,6 +473,7 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			one.put("shortDays", channel.getShortDays());
 			one.put("shortTime", channel.getShortTime());
 			one.put("cartoon", channel.isCartoon());
+			one.put("aiVideo", making != null && making.aiVideo(key.userId(), channel.getId()));
 			one.put("paused", !channel.isActive());
 			one.put("youtubeSignin", channel.getYoutubeSignin() == null ? "none" : channel.getYoutubeSignin());
 			one.put("youtubeRights", channel.getYoutubeRights());
@@ -590,7 +602,8 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			help(CALL_GUIDES, "The guides of a channel as the owner wrote them: creator, seo, viewer_test, lessons, restrictions, and cartoon for a cartoon channel. Read them before making anything.", "channelId; kind for one guide only.",
 					"channelId, guides (kind, version, changedAt, savedBy, text)"),
 			help(CALL_IDEAS, "The ideas the owner approved and that wait to be made, and what was made in the last 60 days so that nothing is repeated.", "channelId.",
-					"channelId, toMake (id, title, angle, whyNow, format, urgency, origin, plannedOn, publicAtIndia, publicAtUtc, sources, trend), made (id, title, format, status, plannedOn, videoId)"),
+					"channelId, toMake (id, title, angle, whyNow, format, urgency, origin, plannedOn, publicAtIndia, publicAtUtc, sources, trend, makeAs, filmOn, filmOnChosen, startFilming, joinIn, aiMark), "
+							+ "made (id, title, format, status, plannedOn, videoId)"),
 			help(CALL_REPORT, "The channel's numbers: views, likes, comments, subscribers, by day and by search.", "channelId.", "channelId, reports"),
 			help(CALL_LESSON, "Adds one lesson learned to the lessons guide, as a dated line. At most 10 a day.", "channelId and text (1 to 600 letters).", "channelId, version"));
 
@@ -598,6 +611,10 @@ public class AiAccessServiceImple implements IfAiAccessService {
 			"1. start: see the channels and the calls.",
 			"2. guides: read all the guides of the channel and follow them exactly, the restrictions first. A cartoon channel (cartoon true) also has a cartoon guide: its video is an animation made as that guide says.",
 			"3. ideas: take the first idea in toMake (the list is in order of plannedOn, earliest first). Do not make a title that is in made.",
+			"3a. The owner's choices for an idea: makeAs (cartoon, ai_video or explainer) is how it is made. filmOn names the render laptops that may film it when filmOnChosen is true: "
+					+ "if this laptop's name (farm.js health says it) is not among them, do not film it here; start the render with farm.js render <folder> --idea <id> and the ticked laptops take the parts. "
+					+ "startFilming is the India time filming may begin (null = at once). joinIn app = the app joins the parts with the sound; maker = this laptop joins them. "
+					+ "aiMark true = the app tells YouTube the video is AI-made when it opens the upload.",
 			"4. Make the video on your own machine as the creator guide says, test the draft as the viewer test guide says, and write the title, description and tags as the SEO guide says.",
 			"5. Upload through the upload calls in the list of calls, in the order they give. The app holds the YouTube sign-in and opens the upload for you.",
 			"6. After the video is public: report to see the numbers, and lesson to add what was learned.",

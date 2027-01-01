@@ -10,6 +10,7 @@ import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfCharacterService;
 import com.wealth.bss.serviceinterface.IfRenderCloudService;
 import com.wealth.bss.serviceinterface.IfRenderService;
+import com.wealth.bss.serviceinterface.IfVideoMakeService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfVideoGuideService;
 import com.wealth.bss.serviceinterface.IfVideoIdeaService;
@@ -40,6 +41,7 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfAiAccessService aiAccessService;
 	private final IfRenderService renderService;
 	private final IfRenderCloudService renderCloudService;
+	private final IfVideoMakeService videoMakeService;
 	private final IfCharacterService characterService;
 	private final IfVideoGuideService videoGuideService;
 	private final IfChannelBlogService channelBlogService;
@@ -48,7 +50,8 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
 			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService, IfChannelBlogService channelBlogService,
-			IfChannelBlogSeoService channelBlogSeoService, IfRenderCloudService renderCloudService) {
+			IfChannelBlogSeoService channelBlogSeoService, IfRenderCloudService renderCloudService, IfVideoMakeService videoMakeService) {
+		this.videoMakeService = videoMakeService;
 		this.renderCloudService = renderCloudService;
 		this.channelBlogService = channelBlogService;
 		this.channelBlogSeoService = channelBlogSeoService;
@@ -250,6 +253,8 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 
 	@Override
 	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderCloud(com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException {
-		return responseTemplate.apires(renderCloudService.owner(request), BaseError.Success);
+		// The same route carries the calls about how and where a planned video is made.
+		boolean making = request != null && request.getCall() != null && request.getCall().startsWith("make-");
+		return responseTemplate.apires(making ? videoMakeService.owner(request) : renderCloudService.owner(request), BaseError.Success);
 	}
 }

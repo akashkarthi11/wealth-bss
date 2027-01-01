@@ -1,0 +1,19 @@
+package com.wealth.bss.serviceinterface;
+
+import java.util.Map;
+
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
+
+// How and where each planned video is made: the owner's choices, the list of videos waiting, and what the maker laptop is told.
+public interface IfVideoMakeService {
+
+	// The owner's calls: make-view, make-channel, make-save, make-video.
+	AiCallResultDto owner(AiCallRequestDto request);
+
+	// For the maker laptop: each planned video's makeAs, filmOn (laptop names), startFilming, joinIn and aiMark, by idea id.
+	Map<String, Map<String, Object>> forMaker(String userId);
+
+	// Whether this channel of the user may have AI videos.
+	boolean aiVideo(String userId, String channelId);
+}

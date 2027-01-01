@@ -32,6 +32,7 @@ import org.mockito.ArgumentCaptor;
 
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoIdeaDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoUploadDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoUploadDao.Upload;
 import com.wealth.bss.config.ExternalApiException;
@@ -833,5 +834,55 @@ class AiUploadServiceImpleTest {
 		when(uploads.findLive(IDEA)).thenReturn(upload("checked"));
 		when(uploads.release(UPLOAD)).thenReturn(false);
 		refused(AiUploadServiceImple.NOTE_CHANGED, run("release"));
+	}
+
+	@Test
+	void anAiMadeVideoIsOpenedWithTheAiMark() {
+		IfWealthVideoMakeDao making = mock(IfWealthVideoMakeDao.class);
+		when(making.aiMark(IDEA)).thenReturn(true);
+		service.setMaking(making);
+		when(uploads.findLive(IDEA)).thenReturn(upload("checked"));
+		when(youtube.openVideo(eq(TOKEN), any(), eq(true))).thenReturn(ADDRESS);
+		when(uploads.saveSession(eq(UPLOAD), anyString(), eq(OWN_SLOT))).thenReturn(true);
+
+		AiCallResultDto result = run("open-upload", Map.of("bytes", 1048576));
+
+		assertTrue(result.isOk());
+		assertEquals(Boolean.TRUE, result.getData().get("aiMark"));
+		assertEquals(ADDRESS, result.getData().get("uploadAddress"));
+		verify(youtube, never()).openVideo(eq(TOKEN), any());
+	}
+
+	@Test
+	void whenYouTubeRefusesTheAiMarkTheUploadOpensWithoutItAndSaysSo() {
+		IfWealthVideoMakeDao making = mock(IfWealthVideoMakeDao.class);
+		when(making.aiMark(IDEA)).thenReturn(true);
+		service.setMaking(making);
+		when(uploads.findLive(IDEA)).thenReturn(upload("checked"));
+		when(youtube.openVideo(eq(TOKEN), any(), eq(true))).thenThrow(new ExternalApiException(Code.CONFIG_ERROR, 400, "YouTube did not take the video's details"));
+		when(youtube.openVideo(eq(TOKEN), any())).thenReturn(ADDRESS);
+		when(uploads.saveSession(eq(UPLOAD), anyString(), eq(OWN_SLOT))).thenReturn(true);
+
+		AiCallResultDto result = run("open-upload", Map.of("bytes", 1048576));
+
+		assertTrue(result.isOk());
+		assertEquals(Boolean.FALSE, result.getData().get("aiMark"));
+		assertTrue(result.getNote().contains("Altered content"));
+		assertEquals(ADDRESS, result.getData().get("uploadAddress"));
+	}
+
+	@Test
+	void aVideoWithoutTheAiMarkIsOpenedAsBefore() {
+		IfWealthVideoMakeDao making = mock(IfWealthVideoMakeDao.class);
+		service.setMaking(making);
+		when(uploads.findLive(IDEA)).thenReturn(upload("checked"));
+		when(youtube.openVideo(eq(TOKEN), any())).thenReturn(ADDRESS);
+		when(uploads.saveSession(eq(UPLOAD), anyString(), eq(OWN_SLOT))).thenReturn(true);
+
+		AiCallResultDto result = run("open-upload", Map.of("bytes", 1048576));
+
+		assertTrue(result.isOk());
+		assertEquals(Boolean.FALSE, result.getData().get("aiMark"));
+		verify(youtube, never()).openVideo(eq(TOKEN), any(), eq(true));
 	}
 }

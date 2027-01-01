@@ -6,6 +6,7 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,6 +18,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -61,6 +67,13 @@ public class RenderServiceImple implements IfRenderService {
 	static final long KEY_HOUR_LIMIT = 6000;
 	static final long WINDOW_SECONDS = 3600;
 	private static final String SCENE = "scene.html";
+	private static final String SOUND = "sound.wav";
+	private static final String VIDEO = "video.mp4";
+	private static final String JOINING = "joining.mp4";
+	private static final String LIST = "parts.txt";
+	static final long SOUND_MAX = 400L * 1024 * 1024;
+	static final int JOIN_MINUTES = 20;
+	static final int JOIN_TRIES = 3;
 
 	static final String NOTE_NAME = "Give the laptop a name of 1 to 40 letters.";
 	static final String NOTE_NAME_TAKEN = "You already have a laptop with this name.";
@@ -78,6 +91,10 @@ public class RenderServiceImple implements IfRenderService {
 	static final String NOTE_WHOLE = "The part did not arrive whole. Send it again.";
 	static final String NOTE_FAILED = "The app could not do this just now. Try again in a while.";
 	static final String NOTE_UNKNOWN = "There is no such call.";
+	static final String NOTE_IDEA = "This planned video is not yours, or it is no longer waiting to be made.";
+	static final String NOTE_NO_VIDEO = "The video is not joined yet.";
+	static final String NOTE_JOINING = "The parts are being joined; the sound cannot change now.";
+	static final String NOTE_JOIN_FAILED = "The parts could not be joined in the app. The maker laptop can join them.";
 
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -90,9 +107,25 @@ public class RenderServiceImple implements IfRenderService {
 	private final Path root;
 	private final IfCharacterService characters;
 	private final IfWealthCharacterDao characterDao;
+	private final String ffmpeg;
+	// Joining runs on its own thread, one video at a time, so no call waits for it.
+	private final ExecutorService joiner = Executors.newSingleThreadExecutor(work -> {
+		Thread thread = new Thread(work, "render-join");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private final Set<String> joining = ConcurrentHashMap.newKeySet();
+	private final Map<String, Integer> failed = new ConcurrentHashMap<>();
+	// Runs the joining program in the job's folder; true when it ended well. Tests put their own here.
+	Runner runner = RenderServiceImple::run;
+
+	interface Runner {
+		boolean run(List<String> command, Path folder) throws IOException, InterruptedException;
+	}
 
 	public RenderServiceImple(IfWealthRenderDao dao, IfRequestContextService requestContextService, LoginRateLimiter rateLimiter, IfCharacterService characters, IfWealthCharacterDao characterDao,
-			@Value("${WEALTH_RENDER_DIR:}") String dir) {
+			@Value("${WEALTH_RENDER_DIR:}") String dir, @Value("${WEALTH_FFMPEG:ffmpeg}") String ffmpeg) {
+		this.ffmpeg = ffmpeg == null || ffmpeg.isBlank() ? "ffmpeg" : ffmpeg;
 		this.characters = characters;
 		this.characterDao = characterDao;
 		this.dao = dao;
@@ -182,7 +215,7 @@ public class RenderServiceImple implements IfRenderService {
 		}).toList();
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("laptops", laptops);
-		data.put("job", job(userId));
+		data.put("job", job(userId, null));
 		return result("view", "ok", note, data);
 	}
 
@@ -212,7 +245,7 @@ public class RenderServiceImple implements IfRenderService {
 			case "job-start":
 				return start(key, data);
 			case "job":
-				return result(call, "ok", "", map("job", job(key.userId())));
+				return result(call, "ok", "", map("job", job(key.userId(), jobId(data))));
 			case "claim":
 				return claim(key);
 			case "beat":
@@ -223,6 +256,12 @@ public class RenderServiceImple implements IfRenderService {
 				return partDone(key, data);
 			case "fetch":
 				return fetch(key, data);
+			case "sound-chunk":
+				return soundChunk(key, data);
+			case "sound-done":
+				return soundDone(key, data);
+			case "fetch-video":
+				return fetchVideo(key, data);
 			case "job-done":
 				close(key.userId(), "done");
 				return result(call, "ok", "", new LinkedHashMap<>());
@@ -277,11 +316,19 @@ public class RenderServiceImple implements IfRenderService {
 				|| (width != 1920 && width != 3840) || blur < 1 || blur > 8) {
 			return result("job-start", "refused", NOTE_JOB, new LinkedHashMap<>());
 		}
+		String ideaId = String.valueOf(data.getOrDefault("ideaId", "")).trim();
+		if (!ideaId.isEmpty() && (!ID.matcher(ideaId).matches() || !dao.ownsIdea(key.userId(), ideaId))) {
+			return result("job-start", "refused", NOTE_IDEA, new LinkedHashMap<>());
+		}
 		close(key.userId(), "cancelled");
-		String id = dao.insertJob(key.userId(), title, parts, width, blur);
+		tidy(key.userId(), ideaId);
+		String id = dao.insertJob(key.userId(), title, parts, width, blur, ideaId);
 		Files.createDirectories(root.resolve(id));
 		Files.writeString(root.resolve(id).resolve(SCENE), scene, StandardCharsets.UTF_8);
-		return result("job-start", "ok", "", map("jobId", id));
+		IfWealthRenderDao.Job made = dao.findJob(key.userId(), id);
+		Map<String, Object> answer = map("jobId", id);
+		answer.put("joinIn", made == null ? "maker" : made.joinIn());
+		return result("job-start", "ok", "", answer);
 	}
 
 	private AiCallResultDto claim(IfWealthRenderDao.Key key) throws IOException {
@@ -356,6 +403,7 @@ public class RenderServiceImple implements IfRenderService {
 			return result("part-done", "refused", NOTE_WHOLE, new LinkedHashMap<>());
 		}
 		dao.sent(jobId, part, key.id(), sha, Files.size(file));
+		joinWhenReady(dao.findJob(key.userId(), jobId));
 		return result("part-done", "ok", "", new LinkedHashMap<>());
 	}
 
@@ -382,16 +430,158 @@ public class RenderServiceImple implements IfRenderService {
 		return result("fetch", "ok", "", answer);
 	}
 
-	private Map<String, Object> job(String userId) {
-		IfWealthRenderDao.Job job = dao.findOpenJob(userId);
+	// The sound of a video that is joined in the app, sent in pieces by a laptop of the same user.
+	private AiCallResultDto soundChunk(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String jobId = jobId(data);
+		IfWealthRenderDao.Job job = jobId == null ? null : dao.findJob(key.userId(), jobId);
+		if (job == null || !"open".equals(job.status())) {
+			return result("sound-chunk", "refused", NOTE_NO_JOB, new LinkedHashMap<>());
+		}
+		if (joining.contains(jobId)) {
+			return result("sound-chunk", "refused", NOTE_JOINING, new LinkedHashMap<>());
+		}
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		byte[] bytes;
+		try {
+			bytes = Base64.getDecoder().decode(String.valueOf(data.getOrDefault("bytes", "")));
+		} catch (IllegalArgumentException e) {
+			return result("sound-chunk", "refused", NOTE_CHUNK, new LinkedHashMap<>());
+		}
+		Path file = root.resolve(jobId).resolve(SOUND);
+		long have = Files.exists(file) ? Files.size(file) : 0;
+		if (bytes.length == 0 || bytes.length > CHUNK_MAX || offset < 0 || offset > have || offset + bytes.length > SOUND_MAX || used(jobId) - have + offset + bytes.length > JOB_MAX) {
+			return result("sound-chunk", "refused", NOTE_CHUNK, new LinkedHashMap<>());
+		}
+		Files.createDirectories(root.resolve(jobId));
+		try (RandomAccessFile out = new RandomAccessFile(file.toFile(), "rw")) {
+			out.setLength(offset);
+			out.seek(offset);
+			out.write(bytes);
+		}
+		return result("sound-chunk", "ok", "", map("have", offset + bytes.length));
+	}
+
+	private AiCallResultDto soundDone(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		String jobId = jobId(data);
+		String sha = String.valueOf(data.getOrDefault("sha256", ""));
+		IfWealthRenderDao.Job job = jobId == null ? null : dao.findJob(key.userId(), jobId);
+		if (job == null || !"open".equals(job.status())) {
+			return result("sound-done", "refused", NOTE_NO_JOB, new LinkedHashMap<>());
+		}
+		Path file = root.resolve(jobId).resolve(SOUND);
+		if (!SHA.matcher(sha).matches() || !Files.exists(file) || !sha.equals(sha256(file))) {
+			return result("sound-done", "refused", NOTE_WHOLE, new LinkedHashMap<>());
+		}
+		dao.saveSound(jobId, Files.size(file));
+		joinWhenReady(dao.findJob(key.userId(), jobId));
+		return result("sound-done", "ok", "", new LinkedHashMap<>());
+	}
+
+	private AiCallResultDto fetchVideo(IfWealthRenderDao.Key key, Map<String, Object> data) throws IOException {
+		Map<String, Object> piece = videoPiece(key.userId(), String.valueOf(data.getOrDefault("jobId", "")), data.get("offset") instanceof Number n ? n.longValue() : -1);
+		return piece == null ? result("fetch-video", "refused", NOTE_NO_VIDEO, new LinkedHashMap<>()) : result("fetch-video", "ok", "", piece);
+	}
+
+	@Override
+	public Map<String, Object> videoPiece(String userId, String jobId, long offset) throws IOException {
+		IfWealthRenderDao.Job job = jobId != null && ID.matcher(jobId).matches() ? dao.findJob(userId, jobId) : null;
+		Path file = job == null ? null : root.resolve(job.id()).resolve(VIDEO);
+		if (job == null || !"joined".equals(job.status()) || !Files.exists(file) || offset < 0 || offset >= Files.size(file)) {
+			return null;
+		}
+		byte[] bytes = new byte[CHUNK_MAX];
+		int read;
+		try (RandomAccessFile in = new RandomAccessFile(file.toFile(), "r")) {
+			in.seek(offset);
+			read = in.read(bytes);
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, Math.max(0, read))));
+		answer.put("size", Files.size(file));
+		return answer;
+	}
+
+	// Joins on its own thread once the video is to be joined in the app and every part and the sound are here.
+	private void joinWhenReady(IfWealthRenderDao.Job job) {
+		if (job == null || !"open".equals(job.status()) || !"app".equals(job.joinIn()) || job.soundBytes() <= 0 || failed.getOrDefault(job.id(), 0) >= JOIN_TRIES
+				|| !dao.findParts(job.id()).stream().allMatch(one -> "sent".equals(one.state())) || !joining.add(job.id())) {
+			return;
+		}
+		joiner.execute(() -> {
+			try {
+				if (!join(job)) {
+					joinFailed(job.id());
+				}
+			} catch (IOException | RuntimeException e) {
+				LOGGER.error("Render join failed: " + e.getClass().getSimpleName());
+				joinFailed(job.id());
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			} finally {
+				joining.remove(job.id());
+			}
+		});
+	}
+
+	// After the last try the job says so, and the maker laptop joins the parts itself.
+	private void joinFailed(String jobId) {
+		if (failed.merge(jobId, 1, Integer::sum) >= JOIN_TRIES) {
+			dao.saveJoinNote(jobId, NOTE_JOIN_FAILED);
+		}
+	}
+
+	// Puts the parts in a row and adds the sound, without filming the picture again; the parts and the sound go when the video is kept.
+	private boolean join(IfWealthRenderDao.Job job) throws IOException, InterruptedException {
+		Path folder = root.resolve(job.id());
+		StringBuilder list = new StringBuilder();
+		for (int part = 1; part <= job.parts(); part++) {
+			list.append("file 'part-").append(part).append(".mp4'\n");
+		}
+		Files.writeString(folder.resolve(LIST), list, StandardCharsets.UTF_8);
+		Files.deleteIfExists(folder.resolve(JOINING));
+		boolean good = runner.run(List.of(ffmpeg, "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "concat", "-i", LIST, "-i", SOUND, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+				"-movflags", "+faststart", JOINING), folder);
+		Path made = folder.resolve(JOINING);
+		if (!good || !Files.exists(made) || Files.size(made) == 0) {
+			Files.deleteIfExists(made);
+			return false;
+		}
+		long size = Files.size(made);
+		Files.move(made, folder.resolve(VIDEO), StandardCopyOption.REPLACE_EXISTING);
+		if (!dao.saveJoined(job.id(), size)) {
+			// The video was replaced while it was being joined.
+			wipe(folder, "");
+			return true;
+		}
+		wipe(folder, VIDEO);
+		return true;
+	}
+
+	private static boolean run(List<String> command, Path folder) throws IOException, InterruptedException {
+		Process process = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+		if (!process.waitFor(JOIN_MINUTES, TimeUnit.MINUTES)) {
+			process.destroyForcibly();
+			return false;
+		}
+		return process.exitValue() == 0;
+	}
+
+	// The open job, or the job named; a job joined in the app says so, and asking starts a join that is due.
+	private Map<String, Object> job(String userId, String jobId) {
+		IfWealthRenderDao.Job job = jobId == null ? dao.findOpenJob(userId) : dao.findJob(userId, jobId);
 		if (job == null) {
 			return null;
 		}
+		joinWhenReady(job);
 		Map<String, Object> data = map("id", job.id());
 		data.put("title", job.title());
 		data.put("parts", job.parts());
 		data.put("width", job.width());
 		data.put("blur", job.blur());
+		data.put("status", job.status());
+		data.put("joinIn", job.joinIn());
+		data.put("sound", job.soundBytes() > 0);
+		data.put("videoBytes", job.videoBytes());
+		data.put("joinNote", job.joinNote());
 		data.put("list", dao.findParts(job.id()).stream()
 				.map(one -> Map.<String, Object>of("part", one.part(), "laptop", one.laptop(), "state", one.state(), "bytes", one.bytes(), "sha256", one.sha256())).toList());
 		return data;
@@ -400,15 +590,31 @@ public class RenderServiceImple implements IfRenderService {
 	// Closes the open job and removes its files.
 	private void close(String userId, String status) throws IOException {
 		for (String id : dao.closeOpenJobs(userId, status)) {
-			Path folder = root.resolve(id);
-			if (Files.isDirectory(folder)) {
-				try (Stream<Path> files = Files.list(folder)) {
-					for (Path file : files.toList()) {
-						Files.delete(file);
-					}
+			wipe(root.resolve(id), "");
+		}
+	}
+
+	@Override
+	public void tidy(String userId, String ideaId) throws IOException {
+		for (String id : dao.closeJoined(userId, ideaId == null ? "" : ideaId)) {
+			wipe(root.resolve(id), "");
+		}
+	}
+
+	// Removes a job's files but the one named; the folder goes too when nothing is kept.
+	private static void wipe(Path folder, String keep) throws IOException {
+		if (!Files.isDirectory(folder)) {
+			return;
+		}
+		try (Stream<Path> files = Files.list(folder)) {
+			for (Path file : files.toList()) {
+				if (!file.getFileName().toString().equals(keep)) {
+					Files.deleteIfExists(file);
 				}
-				Files.delete(folder);
 			}
+		}
+		if (keep.isEmpty()) {
+			Files.deleteIfExists(folder);
 		}
 	}
 

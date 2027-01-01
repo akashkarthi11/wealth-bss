@@ -326,4 +326,16 @@ class YoutubeClientUploadTest {
 		answers = one -> new Answer(200, "{}", null);
 		assertEquals(Code.MAPPING_FAILED, assertThrows(ExternalApiException.class, () -> client.comment(TOKEN, VIDEO, "Which PF step is unclear?")).code());
 	}
+
+	@Test
+	void theAiMarkIsSentOnlyWhenItIsAskedFor() throws IOException {
+		answers = one -> new Answer(200, "", sessionAddress());
+		client.openVideo(TOKEN, video(new LinkedHashMap<>(), 0), true);
+		client.openVideo(TOKEN, video(new LinkedHashMap<>(), 0), false);
+		client.openVideo(TOKEN, video(new LinkedHashMap<>(), 0));
+		assertTrue(JSON.readTree(seen.get(0).body()).path("status").path("containsSyntheticMedia").asBoolean(false));
+		assertEquals("private", JSON.readTree(seen.get(0).body()).path("status").path("privacyStatus").asText());
+		assertFalse(JSON.readTree(seen.get(1).body()).path("status").has("containsSyntheticMedia"));
+		assertFalse(JSON.readTree(seen.get(2).body()).path("status").has("containsSyntheticMedia"));
+	}
 }

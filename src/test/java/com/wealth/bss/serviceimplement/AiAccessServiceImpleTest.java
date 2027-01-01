@@ -605,4 +605,24 @@ class AiAccessServiceImpleTest {
 		assertEquals(AiAccessServiceImple.NOTE_FAILED, result.getNote());
 		verify(dao).insertCall(KEY_ID, FIRST, null, "ideas", false, AiAccessServiceImple.NOTE_FAILED);
 	}
+
+	@Test
+	void anIdeaToMakeCarriesTheOwnersChoicesAndAChannelSaysWhetherItMakesAiVideos() {
+		known(true);
+		com.wealth.bss.serviceinterface.IfVideoMakeService making = mock(com.wealth.bss.serviceinterface.IfVideoMakeService.class);
+		when(making.forMaker(any())).thenReturn(Map.of("i1", Map.of("makeAs", "ai_video", "filmOn", List.of("helper laptop"), "filmOnChosen", true, "joinIn", "app", "aiMark", true)));
+		when(making.aiVideo(any(), eq(FIRST))).thenReturn(true);
+		service.setMaking(making);
+		when(ideaDao.findIdeas(eq(FIRST), any(), anyInt())).thenReturn(List.of(idea("i1", "What is a SIP", "approved", "long", "2026-12-29", null), idea("i2", "PPF in 50 seconds", "approved", "short", "2026-12-30", null)));
+		List<Map<String, Object>> toMake = list(service.call(ask("ideas", FIRST)), "toMake");
+		assertEquals("ai_video", toMake.get(0).get("makeAs"));
+		assertEquals(List.of("helper laptop"), toMake.get(0).get("filmOn"));
+		assertEquals("app", toMake.get(0).get("joinIn"));
+		assertEquals(true, toMake.get(0).get("aiMark"));
+		assertEquals("What is a SIP", toMake.get(0).get("title"));
+		// an idea with no choices kept is given as before
+		assertFalse(toMake.get(1).containsKey("makeAs"));
+		List<Map<String, Object>> channels = list(service.call(ask("channels", null)), "channels");
+		assertEquals(true, channels.stream().filter(one -> FIRST.equals(one.get("id"))).findFirst().orElseThrow().get("aiVideo"));
+	}
 }

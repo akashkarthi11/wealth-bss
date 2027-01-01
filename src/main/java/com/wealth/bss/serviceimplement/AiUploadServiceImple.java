@@ -33,6 +33,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.wealth.bss.common.model.dao.IfWealthVideoChannelDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoIdeaDao;
+import com.wealth.bss.common.model.dao.IfWealthVideoMakeDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoUploadDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoUploadDao.Upload;
 import com.wealth.bss.config.ExternalApiException;
@@ -157,6 +158,13 @@ public class AiUploadServiceImple implements IfAiUploadService {
 	private final SettingsCipher cipher;
 	private final YoutubeClient youtube;
 	private final Clock clock;
+	// Set by Spring; absent in tests that do not need it.
+	private IfWealthVideoMakeDao making;
+
+	@Autowired(required = false)
+	void setMaking(IfWealthVideoMakeDao making) {
+		this.making = making;
+	}
 
 	@Autowired
 	public AiUploadServiceImple(IfWealthVideoUploadDao uploads, IfWealthVideoIdeaDao ideas, IfWealthVideoChannelDao channels, SettingsCipher cipher, YoutubeClient youtube) {
@@ -373,12 +381,28 @@ public class AiUploadServiceImple implements IfAiUploadService {
 			VideoIdeaDto idea = ideas.findIdea(ideaId);
 			publishAt = publicTime(channel, upload.format(), idea == null ? null : idea.getPlannedOn(), ideaId);
 		}
-		String opened = youtube.openVideo(token, new YoutubeClient.NewVideo(upload.title(), upload.description(), words(upload.tags()), upload.language(), publishAt, storedTexts(upload.texts()),
-				number(data.get("bytes")), fileType));
+		YoutubeClient.NewVideo video = new YoutubeClient.NewVideo(upload.title(), upload.description(), words(upload.tags()), upload.language(), publishAt, storedTexts(upload.texts()),
+				number(data.get("bytes")), fileType);
+		boolean marked = making != null && making.aiMark(ideaId);
+		String markNote = "";
+		String opened;
+		try {
+			opened = marked ? youtube.openVideo(token, video, true) : youtube.openVideo(token, video);
+		} catch (ExternalApiException e) {
+			if (!marked) {
+				throw e;
+			}
+			// YouTube refused the upload with the AI mark: open it without, and say the mark is to be set by hand.
+			opened = youtube.openVideo(token, video);
+			marked = false;
+			markNote = " The AI mark could not be set from here: in YouTube Studio, set Altered content to Yes for this video.";
+		}
 		if (!uploads.saveSession(upload.id(), cipher.encrypt(opened), publishAt)) {
 			throw new Refusal(NOTE_CHANGED);
 		}
-		return ok(CALL_OPEN, "The upload is open. Send the file, then call finish.", openData(opened, fileType, publishAt, moved));
+		Map<String, Object> out = openData(opened, fileType, publishAt, moved);
+		out.put("aiMark", marked);
+		return ok(CALL_OPEN, "The upload is open. Send the file, then call finish." + markNote, out);
 	}
 
 	private Map<String, Object> openData(String address, String fileType, Instant publishAt, boolean moved) {

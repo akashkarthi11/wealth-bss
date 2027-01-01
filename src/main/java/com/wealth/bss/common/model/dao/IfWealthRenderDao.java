@@ -11,7 +11,7 @@ public interface IfWealthRenderDao {
 	record Key(String id, String userId, String name, boolean cut, boolean userActive, String userRole) {
 	}
 
-	record Job(String id, String title, int parts, int width, int blur) {
+	record Job(String id, String title, int parts, int width, int blur, String status, String ideaId, String joinIn, long soundBytes, long videoBytes, String joinNote) {
 	}
 
 	record Part(int part, String laptopId, String laptop, String state, long bytes, String sha256) {
@@ -45,7 +45,23 @@ public interface IfWealthRenderDao {
 
 	List<Part> findParts(String jobId);
 
-	String insertJob(String userId, String title, int parts, int width, int blur);
+	// ideaId is the planned video the job is for, or empty.
+	String insertJob(String userId, String title, int parts, int width, int blur, String ideaId);
+
+	// One job of this user, whatever its status, or null.
+	Job findJob(String userId, String jobId);
+
+	boolean ownsIdea(String userId, String ideaId);
+
+	void saveSound(String jobId, long bytes);
+
+	// The open job becomes joined; false when it was no longer open.
+	boolean saveJoined(String jobId, long bytes);
+
+	void saveJoinNote(String jobId, String note);
+
+	// Ends joined videos that are no longer needed, and any of this planned video (may be empty); the ids ended.
+	List<String> closeJoined(String userId, String ideaId);
 
 	// Closes the user's open job with this status; the ids closed.
 	List<String> closeOpenJobs(String userId, String status);

@@ -1,5 +1,7 @@
 package com.wealth.bss.daoimplement;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -69,8 +71,43 @@ public class WealthRenderDaoImple extends WealthBaseDaoImple implements IfWealth
 
 	@Override
 	public Job findOpenJob(String userId) {
-		return jdbcTemplate.query(RenderQueryConstants.FIND_OPEN_JOB, (rs, n) -> new Job(rs.getString("ID"), rs.getString("TITLE"), rs.getInt("PARTS"), rs.getInt("WIDTH"), rs.getInt("BLUR")),
-				userId).stream().findFirst().orElse(null);
+		return jdbcTemplate.query(RenderQueryConstants.FIND_OPEN_JOB, (rs, n) -> job(rs), userId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public Job findJob(String userId, String jobId) {
+		return jdbcTemplate.query(RenderQueryConstants.FIND_JOB, (rs, n) -> job(rs), jobId, userId).stream().findFirst().orElse(null);
+	}
+
+	private static Job job(ResultSet rs) throws SQLException {
+		return new Job(rs.getString("ID"), rs.getString("TITLE"), rs.getInt("PARTS"), rs.getInt("WIDTH"), rs.getInt("BLUR"), rs.getString("STATUS"), rs.getString("IDEA_ID"), rs.getString("JOIN_IN"),
+				rs.getLong("SOUND_BYTES"), rs.getLong("VIDEO_BYTES"), rs.getString("JOIN_NOTE"));
+	}
+
+	@Override
+	public boolean ownsIdea(String userId, String ideaId) {
+		Integer count = jdbcTemplate.queryForObject(RenderQueryConstants.OWNS_IDEA, Integer.class, ideaId, userId);
+		return count != null && count == 1;
+	}
+
+	@Override
+	public void saveSound(String jobId, long bytes) {
+		jdbcTemplate.update(RenderQueryConstants.SAVE_SOUND, bytes, jobId);
+	}
+
+	@Override
+	public boolean saveJoined(String jobId, long bytes) {
+		return jdbcTemplate.update(RenderQueryConstants.SAVE_JOINED, bytes, jobId) == 1;
+	}
+
+	@Override
+	public void saveJoinNote(String jobId, String note) {
+		jdbcTemplate.update(RenderQueryConstants.SAVE_JOIN_NOTE, note, jobId);
+	}
+
+	@Override
+	public List<String> closeJoined(String userId, String ideaId) {
+		return jdbcTemplate.queryForList(RenderQueryConstants.CLOSE_JOINED, String.class, userId, ideaId);
 	}
 
 	@Override
@@ -80,8 +117,8 @@ public class WealthRenderDaoImple extends WealthBaseDaoImple implements IfWealth
 	}
 
 	@Override
-	public String insertJob(String userId, String title, int parts, int width, int blur) {
-		String id = jdbcTemplate.queryForObject(RenderQueryConstants.INSERT_JOB, String.class, userId, title, parts, width, blur);
+	public String insertJob(String userId, String title, int parts, int width, int blur, String ideaId) {
+		String id = jdbcTemplate.queryForObject(RenderQueryConstants.INSERT_JOB, String.class, userId, title, parts, width, blur, ideaId);
 		jdbcTemplate.update(RenderQueryConstants.INSERT_PARTS, id, parts);
 		return id;
 	}
@@ -93,7 +130,7 @@ public class WealthRenderDaoImple extends WealthBaseDaoImple implements IfWealth
 
 	@Override
 	public int claim(String userId, String laptopId) {
-		return jdbcTemplate.queryForList(RenderQueryConstants.CLAIM, Integer.class, laptopId, userId, laptopId, laptopId).stream().findFirst().orElse(0);
+		return jdbcTemplate.queryForList(RenderQueryConstants.CLAIM, Integer.class, laptopId, userId, laptopId, laptopId, laptopId).stream().findFirst().orElse(0);
 	}
 
 	@Override
