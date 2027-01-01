@@ -118,6 +118,14 @@ public class KaggleClient {
 		}
 	}
 
+	// Removes the user's kernel <account>/<slug> together with every session Kaggle still holds for it. The next push makes it again.
+	public Result delete(String account, String key, String slug) {
+		String path = "/kernels/delete/" + encode(account) + "/" + encode(slug);
+		Result result = send("delete", false, () -> request(account, key, path).POST(HttpRequest.BodyPublishers.noBody()).build());
+		// Some of Kaggle's addresses take the same path as a DELETE.
+		return result.answer() == Answer.REFUSED ? send("delete", false, () -> request(account, key, path).DELETE().build()) : result;
+	}
+
 	private Result send(String endpoint, boolean retry, Supplier<HttpRequest> request) {
 		try {
 			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, endpoint, request.get(), retry), reply -> {

@@ -624,7 +624,17 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				LOGGER.warn("Kaggle account name not corrected: another row has it");
 			}
 		}
-		return started(cloud, laptopId, kaggle.push(account, key, SLUG, TITLE, script));
+		KaggleClient.Result pushed = kaggle.push(account, key, SLUG, TITLE, script);
+		if (full(pushed) && kaggle.delete(account, key, SLUG).answer() == KaggleClient.Answer.OK) {
+			// Kaggle still held old sessions of this notebook in its queue: they went with the notebook, and the start is tried once more.
+			pushed = kaggle.push(account, key, SLUG, TITLE, script);
+		}
+		return started(cloud, laptopId, pushed);
+	}
+
+	// True when Kaggle refuses a start because the account already has its two graphics sessions.
+	private static boolean full(KaggleClient.Result pushed) {
+		return pushed.answer() == KaggleClient.Answer.REFUSED && pushed.note().toLowerCase().contains("session count");
 	}
 
 	// What a start came to: the session goes on, or its key is cut and the reason is kept.
@@ -664,6 +674,12 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			String key = cipher.decrypt(cloud.keyEnc());
 			if (key == null || modal.stop(cloud.account(), key).answer() != KaggleClient.Answer.OK) {
 				LOGGER.warn("Modal was not told to stop; its session ends by itself when its key is refused");
+			}
+		} else if (!"done".equals(endedAs)) {
+			// A session that did not finish may still sit in Kaggle's queue and hold one of the account's two places: the notebook is removed with it.
+			String key = cipher.decrypt(cloud.keyEnc());
+			if (key != null) {
+				kaggle.delete(cloud.account(), key, SLUG);
 			}
 		}
 	}
