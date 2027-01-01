@@ -5,9 +5,16 @@ import java.util.List;
 // Online graphics (Kaggle): a user's keys, one per person's Kaggle account, kept encrypted, and the sessions the app started with each.
 public interface IfWealthRenderCloudDao {
 
+	// provider: kaggle or modal. monthMinutes: this calendar month, India time. moneyMax: most dollars a month, Modal only.
 	// usedMinutes: the last 7 days. runSeconds: the open session's age, -1 when none. silentSeconds: since its laptop row last called, -1 when never.
 	record Cloud(String id, String userId, String account, String keyEnc, String hint, int hoursMax, boolean video, String state, String note, String laptopId, String createdAt,
-			long usedMinutes, long runSeconds, long silentSeconds, String person) {
+			long usedMinutes, long runSeconds, long silentSeconds, String person, String provider, int moneyMax, long monthMinutes) {
+
+		// A Kaggle key.
+		public Cloud(String id, String userId, String account, String keyEnc, String hint, int hoursMax, boolean video, String state, String note, String laptopId, String createdAt,
+				long usedMinutes, long runSeconds, long silentSeconds, String person) {
+			this(id, userId, account, keyEnc, hint, hoursMax, video, state, note, laptopId, createdAt, usedMinutes, runSeconds, silentSeconds, person, "kaggle", 0, 0);
+		}
 	}
 
 	record Run(String startedAt, String endedAt, String why, String card, String endedAs) {
@@ -19,7 +26,10 @@ public interface IfWealthRenderCloudDao {
 	// The user's Kaggle keys, oldest first.
 	List<Cloud> findByUser(String userId);
 
-	// One of the user's keys, or null.
+	// The user's Modal worker keys, oldest first.
+	List<Cloud> findModal(String userId);
+
+	// One of the user's keys of either service, or null.
 	Cloud findOne(String userId, String id);
 
 	// Every active user's key, for the timed check.
@@ -30,6 +40,12 @@ public interface IfWealthRenderCloudDao {
 	boolean replace(String userId, String id, String account, String keyEnc, String hint, int hoursMax, boolean video, String person);
 
 	boolean saveSettings(String userId, String id, int hoursMax, boolean video, String person);
+
+	void insertModal(String userId, String account, String keyEnc, String hint, int moneyMax, boolean video);
+
+	boolean replaceModal(String userId, String id, String account, String keyEnc, String hint, int moneyMax, boolean video);
+
+	boolean saveMoney(String userId, String id, int moneyMax, boolean video);
 
 	void saveState(String id, String state, String note);
 

@@ -26,6 +26,7 @@ import com.wealth.bss.common.model.dao.IfWealthRenderCloudDao;
 import com.wealth.bss.common.model.dao.IfWealthRenderCloudDao.Cloud;
 import com.wealth.bss.common.model.dao.IfWealthRenderDao;
 import com.wealth.bss.config.KaggleClient;
+import com.wealth.bss.config.ModalClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRenderCloudService;
@@ -39,6 +40,7 @@ import com.wealth.common.utils.generic.RequestHeaderUtil;
 
 // Kaggle works as one more render laptop: the app starts a private Kaggle script with a render key made for that session, and cuts the key when the session ends.
 // A user may keep a few Kaggle accounts, each a different person's; waiting parts are shared between them.
+// Modal is the same with one account: its worker is started over the web, costs credit, and so comes after Kaggle and stops at a money limit.
 @Service
 public class RenderCloudServiceImple implements IfRenderCloudService {
 
@@ -52,6 +54,13 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String TITLE = "Wealth render worker";
 	static final String LAPTOP_NAME = "Kaggle · ";
 	static final String PERSON_DEFAULT = "Me";
+	static final String MODAL = "modal";
+	static final String MODAL_NAME = "Modal";
+	static final String KAGGLE_NAME = "Kaggle";
+	static final long MODAL_START_SECONDS = 3 * 60;
+	static final int MONEY_DEFAULT = 25;
+	// Under Modal's free 30 dollars a month.
+	static final int MONEY_MAX = 25;
 	static final String ENDED_BY_OWNER = "stopped by you";
 	// A session that makes an AI video trial; the run is kept as a test.
 	static final String WHY_TRIAL = "trial";
@@ -106,6 +115,10 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String NOTE_NONE_FREE = "No Kaggle account is free now. Try again when one has stopped, or when its week has hours left.";
 	static final String NOTE_TRIAL_STARTED = "Kaggle is starting. It gets three AI models first, then makes one clip with each. The clips show on the character's sheet.";
 	static final String NOTE_TRIAL_CUT = "Kaggle stopped before the trial was finished.";
+	static final String NOTE_MODAL_FIELDS = "Give your Modal workspace name and the worker key.";
+	static final String NOTE_MODAL_MOST = "You can keep one Modal account.";
+	static final String NOTE_MODAL_SAVED = "Saved. The Modal worker accepted the key.";
+	static final String NOTE_MONEY = "This month's money limit is used up.";
 	static final String NOTE_NO_SCRIPT = "The AI trial cannot be started from this server.";
 
 	private static final SecureRandom RANDOM = new SecureRandom();
@@ -142,6 +155,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	private final IfWealthRenderDao renderDao;
 	private final IfWealthCharacterDao characterDao;
 	private final KaggleClient kaggle;
+	private final ModalClient modal;
+	// What an hour of a Modal session costs, in cents, rounded up.
+	private final int centsHour;
 	private final SettingsCipher cipher;
 	private final IfRequestContextService requestContextService;
 	private final String site;
@@ -149,17 +165,19 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	private final AtomicBoolean checking = new AtomicBoolean();
 
 	@Autowired
-	public RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, SettingsCipher cipher,
-			IfRequestContextService requestContextService, @Value("${WEALTH_PUBLIC_URL:}") String publicUrl) {
-		this(dao, renderDao, characterDao, kaggle, cipher, requestContextService, publicUrl, Executors.newSingleThreadExecutor(runnable -> {
+	public RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, ModalClient modal, SettingsCipher cipher,
+			IfRequestContextService requestContextService, @Value("${WEALTH_PUBLIC_URL:}") String publicUrl, @Value("${WEALTH_MODAL_CENTS_HOUR:100}") int centsHour) {
+		this(dao, renderDao, characterDao, kaggle, modal, centsHour, cipher, requestContextService, publicUrl, Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "render-cloud");
 			thread.setDaemon(true);
 			return thread;
 		}));
 	}
 
-	RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, SettingsCipher cipher,
+	RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, ModalClient modal, int centsHour, SettingsCipher cipher,
 			IfRequestContextService requestContextService, String publicUrl, Executor worker) {
+		this.modal = modal;
+		this.centsHour = Math.max(1, centsHour);
 		this.worker = worker;
 		this.dao = dao;
 		this.renderDao = renderDao;
@@ -186,6 +204,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return save(userId, data);
 		case "settings":
 			return settings(userId, data);
+		case "modalSave":
+			return modalSave(userId, data);
 		case "test":
 			return test(userId, data);
 		case "trial":
@@ -293,10 +313,48 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		return view(userId, false, dao.findByUser(userId).isEmpty() ? NOTE_NO_KEY : NOTE_WHICH);
 	}
 
+	// One Modal account: its workspace name and the worker key of the render worker put on it.
+	private AiCallResultDto modalSave(String userId, Map<String, Object> data) {
+		String account = text(data, "account"), key = text(data, "key"), id = text(data, "id");
+		if (!ACCOUNT.matcher(account).matches() || !KEY.matcher(key).matches()) {
+			return view(userId, false, NOTE_MODAL_FIELDS);
+		}
+		List<Cloud> all = dao.findModal(userId);
+		Cloud old = all.stream().filter(cloud -> id.isEmpty() || cloud.id().equals(id)).findFirst().orElse(null);
+		if (old == null && !all.isEmpty()) {
+			return view(userId, false, NOTE_MODAL_MOST);
+		}
+		if (old != null && old.runSeconds() >= 0) {
+			return view(userId, false, say(old, NOTE_BUSY));
+		}
+		if (!cipher.isConfigured()) {
+			return view(userId, false, NOTE_LOCK);
+		}
+		KaggleClient.Result checked = modal.check(account, key);
+		if (checked.answer() != KaggleClient.Answer.OK) {
+			return view(userId, false, refusal(checked).replace(KAGGLE_NAME, MODAL_NAME));
+		}
+		String hint = key.substring(key.length() - 4);
+		try {
+			if (old == null) {
+				dao.insertModal(userId, account, cipher.encrypt(key), hint, money(data), video(data));
+			} else {
+				dao.replaceModal(userId, old.id(), account, cipher.encrypt(key), hint, money(data), video(data));
+			}
+		} catch (DuplicateKeyException e) {
+			return view(userId, false, NOTE_MODAL_MOST);
+		}
+		return view(userId, true, NOTE_MODAL_SAVED);
+	}
+
 	private AiCallResultDto settings(String userId, Map<String, Object> data) {
 		Cloud cloud = pick(userId, data);
 		if (cloud == null) {
 			return none(userId);
+		}
+		if (isModal(cloud)) {
+			dao.saveMoney(userId, cloud.id(), money(data), video(data));
+			return view(userId, true, NOTE_SETTINGS);
 		}
 		String person = text(data, "person");
 		if (person.isEmpty()) {
@@ -322,7 +380,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return none(userId);
 		}
 		String note = start(cloud, WHY_TEST);
-		return view(userId, NOTE_STARTED.equals(note), note);
+		return view(userId, NOTE_STARTED.equals(note), say(cloud, note));
 	}
 
 	// Starts a session that makes the waiting AI video trial: on the account named, else on the least used one that is free.
@@ -354,7 +412,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return none(userId);
 		}
 		if (cloud.runSeconds() < 0) {
-			return view(userId, false, NOTE_NOT_RUNNING);
+			return view(userId, false, say(cloud, NOTE_NOT_RUNNING));
 		}
 		end(cloud, READY, "", ENDED_BY_OWNER);
 		return view(userId, true, NOTE_STOPPED);
@@ -372,7 +430,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			renderDao.deleteLaptop(userId, cloud.laptopId());
 		}
 		dao.delete(userId, cloud.id());
-		return view(userId, true, NOTE_REMOVED);
+		return view(userId, true, say(cloud, NOTE_REMOVED));
 	}
 
 	// Called every minute by the video tick. Kaggle is asked on a thread of its own, and a check still running is not started twice.
@@ -440,7 +498,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return;
 		}
 		long need = dao.waiting(userId) - spare;
-		free.sort(Comparator.comparingLong(Cloud::usedMinutes));
+		// Kaggle is free of charge, so it goes first; Modal takes what is left.
+		free.sort(Comparator.comparing(RenderCloudServiceImple::isModal).thenComparingLong(Cloud::usedMinutes));
 		for (Cloud cloud : free) {
 			if (need <= 0) {
 				return;
@@ -464,7 +523,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	// Looks after an open session; false when it was ended here.
 	private boolean watch(Cloud cloud) {
 		if (!hoursLeft(cloud)) {
-			end(cloud, READY, NOTE_HOURS, NOTE_HOURS);
+			String used = isModal(cloud) ? NOTE_MONEY : NOTE_HOURS;
+			end(cloud, READY, used, used);
 			return false;
 		}
 		long silent = cloud.silentSeconds();
@@ -473,6 +533,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				dao.saveState(cloud.id(), WORKING, "");
 			}
 			return true;
+		}
+		if (isModal(cloud)) {
+			return watchModal(cloud, silent);
 		}
 		if (silent < 0 && cloud.runSeconds() < START_LIMIT_SECONDS) {
 			return true;
@@ -505,13 +568,28 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		return false;
 	}
 
+	// A Modal session that is not calling: the worker says whether a machine is still on. One that is off is closed at once, so its minutes stop counting.
+	private boolean watchModal(Cloud cloud, long silent) {
+		if (silent < 0 && cloud.runSeconds() < MODAL_START_SECONDS) {
+			return true;
+		}
+		String key = cipher.decrypt(cloud.keyEnc());
+		boolean idle = key != null && modal.idle(cloud.account(), key);
+		if (!idle && (silent < 0 ? cloud.runSeconds() < START_LIMIT_SECONDS : silent <= SILENT_LIMIT_SECONDS)) {
+			return true;
+		}
+		String note = idle && silent >= 0 ? "" : say(cloud, silent < 0 ? NOTE_NOT_STARTED : NOTE_SILENT);
+		end(cloud, READY, note, note.isEmpty() ? "done" : note);
+		return false;
+	}
+
 	// Starts a session; the note says what happened. Only NOTE_STARTED means it started.
 	private String start(Cloud cloud, String why) {
 		if (cloud.runSeconds() >= 0) {
 			return NOTE_RUNNING;
 		}
 		if (!hoursLeft(cloud)) {
-			return NOTE_HOURS;
+			return isModal(cloud) ? NOTE_MONEY : NOTE_HOURS;
 		}
 		String key = cipher.decrypt(cloud.keyEnc());
 		if (key == null) {
@@ -526,13 +604,16 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		RANDOM.nextBytes(bytes);
 		String renderKey = RenderServiceImple.KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 		String hash = SmsServiceImple.hashOf(renderKey), hint = renderKey.substring(renderKey.length() - 4);
-		String laptopId = cloud.laptopId(), name = LAPTOP_NAME + cloud.person();
+		String laptopId = cloud.laptopId(), name = name(cloud);
 		if (laptopId == null || !dao.newKey(cloud.userId(), laptopId, name, hash, hint)) {
 			laptopId = renderDao.insertLaptop(cloud.userId(), name, hash, hint);
 			dao.saveLaptop(cloud.id(), laptopId);
 		}
 		// Only a trial session may take character work, and only until it ends.
 		dao.setDesign(laptopId, trial);
+		if (isModal(cloud)) {
+			return started(cloud, laptopId, modal.start(cloud.account(), key, site, renderKey, IDLE_MINUTES));
+		}
 		String script = (trial ? TRIAL : WORKER).replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES));
 		// A name saved wrongly is put right here; when another row already has the real name, only this start uses it.
 		String account = ownerOf(cloud.account(), key);
@@ -543,12 +624,16 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				LOGGER.warn("Kaggle account name not corrected: another row has it");
 			}
 		}
-		KaggleClient.Result pushed = kaggle.push(account, key, SLUG, TITLE, script);
+		return started(cloud, laptopId, kaggle.push(account, key, SLUG, TITLE, script));
+	}
+
+	// What a start came to: the session goes on, or its key is cut and the reason is kept.
+	private String started(Cloud cloud, String laptopId, KaggleClient.Result pushed) {
 		if (pushed.answer() == KaggleClient.Answer.OK) {
 			dao.saveState(cloud.id(), STARTING, "");
 			return NOTE_STARTED;
 		}
-		String note = refusal(pushed);
+		String note = say(cloud, refusal(pushed));
 		renderDao.revokeLaptop(cloud.userId(), laptopId);
 		dao.closeRun(cloud.id(), note, "");
 		// A refused key needs the owner; anything else may work at the next try.
@@ -574,18 +659,25 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		}
 		dao.closeRun(cloud.id(), endedAs, card.length() > 120 ? card.substring(0, 120) : card);
 		dao.saveState(cloud.id(), state, note);
+		if (isModal(cloud)) {
+			// The machine is switched off at once; it costs credit while it is on.
+			String key = cipher.decrypt(cloud.keyEnc());
+			if (key == null || modal.stop(cloud.account(), key).answer() != KaggleClient.Answer.OK) {
+				LOGGER.warn("Modal was not told to stop; its session ends by itself when its key is refused");
+			}
+		}
 	}
 
 	@Override
 	public List<Device> devices(String userId) {
-		return dao.findByUser(userId).stream().map(cloud -> new Device(cloud.laptopId() == null ? cloud.id() : cloud.laptopId(), LAPTOP_NAME + cloud.person(),
+		return both(userId).stream().map(cloud -> new Device(cloud.laptopId() == null ? cloud.id() : cloud.laptopId(), name(cloud),
 				cloud.runSeconds() >= 0 && cloud.silentSeconds() >= 0 && cloud.silentSeconds() <= HEARD_SECONDS,
 				cloud.runSeconds() >= 0 || (READY.equals(cloud.state()) && cloud.video() && hoursLeft(cloud)))).toList();
 	}
 
 	@Override
 	public String deviceFor(String userId, String id) {
-		for (Cloud cloud : dao.findByUser(userId)) {
+		for (Cloud cloud : both(userId)) {
 			if (id.equals(cloud.laptopId())) {
 				return id;
 			}
@@ -597,7 +689,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				byte[] bytes = new byte[32];
 				RANDOM.nextBytes(bytes);
 				String unused = RenderServiceImple.KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-				String laptopId = renderDao.insertLaptop(userId, LAPTOP_NAME + cloud.person(), SmsServiceImple.hashOf(unused), unused.substring(unused.length() - 4));
+				String laptopId = renderDao.insertLaptop(userId, name(cloud), SmsServiceImple.hashOf(unused), unused.substring(unused.length() - 4));
 				renderDao.revokeLaptop(userId, laptopId);
 				dao.saveLaptop(cloud.id(), laptopId);
 				return laptopId;
@@ -616,6 +708,12 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		data.put("hoursLimit", HOURS_MAX);
 		data.put("most", MOST);
 		data.put("clouds", clouds);
+		List<Map<String, Object>> modals = new ArrayList<>();
+		for (Cloud cloud : dao.findModal(userId)) {
+			modals.add(map(cloud));
+		}
+		data.put("modal", modals);
+		data.put("moneyLimit", MONEY_MAX);
 		// The first one alone, for the screen before several accounts.
 		data.put("cloud", clouds.isEmpty() ? null : clouds.get(0));
 		return result(ok, note, data);
@@ -633,6 +731,10 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		map.put("state", cloud.runSeconds() >= 0 && READY.equals(cloud.state()) ? STARTING : cloud.state());
 		map.put("note", cloud.note());
 		map.put("usedMinutes", cloud.usedMinutes());
+		map.put("provider", cloud.provider());
+		map.put("moneyMax", cloud.moneyMax());
+		map.put("monthMinutes", cloud.monthMinutes());
+		map.put("usedCents", cents(cloud));
 		IfWealthRenderCloudDao.Work work = cloud.laptopId() == null || cloud.runSeconds() < 0 ? null : dao.workingOn(cloud.laptopId());
 		map.put("work", work == null ? null : Map.of("title", work.title(), "part", work.part(), "parts", work.parts()));
 		IfWealthRenderCloudDao.Run run = dao.lastRun(cloud.id());
@@ -675,8 +777,38 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		}
 	}
 
-	private static boolean hoursLeft(Cloud cloud) {
-		return cloud.usedMinutes() < cloud.hoursMax() * 60L;
+	// Kaggle: hours in 7 days. Modal: this month's money, counted from the minutes its sessions were on.
+	private boolean hoursLeft(Cloud cloud) {
+		return isModal(cloud) ? cents(cloud) < cloud.moneyMax() * 100L : cloud.usedMinutes() < cloud.hoursMax() * 60L;
+	}
+
+	private long cents(Cloud cloud) {
+		return (cloud.monthMinutes() * centsHour + 59) / 60;
+	}
+
+	private static boolean isModal(Cloud cloud) {
+		return MODAL.equals(cloud.provider());
+	}
+
+	// The laptop row's name.
+	private static String name(Cloud cloud) {
+		return isModal(cloud) ? MODAL_NAME : LAPTOP_NAME + cloud.person();
+	}
+
+	// A note written for Kaggle, said for the service the account is on.
+	private static String say(Cloud cloud, String note) {
+		return isModal(cloud) && note != null ? note.replace(KAGGLE_NAME, MODAL_NAME) : note;
+	}
+
+	private List<Cloud> both(String userId) {
+		List<Cloud> all = new ArrayList<>(dao.findByUser(userId));
+		all.addAll(dao.findModal(userId));
+		return all;
+	}
+
+	private static int money(Map<String, Object> data) {
+		int money = data.get("moneyMax") instanceof Number n ? n.intValue() : MONEY_DEFAULT;
+		return Math.max(1, Math.min(MONEY_MAX, money));
 	}
 
 	private static String refusal(KaggleClient.Result result) {

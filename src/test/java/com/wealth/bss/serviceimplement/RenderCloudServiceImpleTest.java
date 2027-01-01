@@ -32,6 +32,7 @@ import com.wealth.bss.common.model.dao.IfWealthRenderCloudDao;
 import com.wealth.bss.common.model.dao.IfWealthRenderCloudDao.Cloud;
 import com.wealth.bss.common.model.dao.IfWealthRenderDao;
 import com.wealth.bss.config.KaggleClient;
+import com.wealth.bss.config.ModalClient;
 import com.wealth.bss.config.SettingsCipher;
 import com.wealth.bss.constants.WealthServiceConstants;
 import com.wealth.bss.serviceinterface.IfRenderCloudService;
@@ -55,6 +56,7 @@ class RenderCloudServiceImpleTest {
 	private final IfWealthRenderDao renderDao = mock(IfWealthRenderDao.class);
 	private final IfWealthCharacterDao characterDao = mock(IfWealthCharacterDao.class);
 	private final KaggleClient kaggle = mock(KaggleClient.class);
+	private final ModalClient modal = mock(ModalClient.class);
 	private final SettingsCipher cipher = mock(SettingsCipher.class);
 	private final IfRequestContextService context = mock(IfRequestContextService.class);
 	private RenderCloudServiceImple service;
@@ -70,7 +72,7 @@ class RenderCloudServiceImpleTest {
 		when(renderDao.insertLaptop(anyString(), anyString(), anyString(), anyString())).thenReturn("laptop");
 		when(kaggle.push(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(OK);
 		when(kaggle.check(anyString(), anyString())).thenReturn(OK);
-		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, cipher, context, "https://wealth.example", Runnable::run);
+		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, modal, 100, cipher, context, "https://wealth.example", Runnable::run);
 	}
 
 	@AfterEach
@@ -668,7 +670,7 @@ class RenderCloudServiceImpleTest {
 
 	@Test
 	void anAddressThatIsNotAPlainHttpsSiteFallsBackToTheLiveSite() {
-		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, cipher, context, "http://bad.example/\"; rm", Runnable::run);
+		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, modal, 100, cipher, context, "http://bad.example/\"; rm", Runnable::run);
 		saved(cloud("ready", null, 0, -1, -1));
 		call("test", new LinkedHashMap<>());
 		ArgumentCaptor<String> script = ArgumentCaptor.forClass(String.class);
@@ -761,7 +763,7 @@ class RenderCloudServiceImpleTest {
 	@Test
 	void aCheckStillRunningIsNotStartedTwiceAndTheNextOneRunsAfterIt() {
 		List<Runnable> queued = new ArrayList<>();
-		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, cipher, context, "https://wealth.example", queued::add);
+		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, modal, 100, cipher, context, "https://wealth.example", queued::add);
 		when(dao.findAll()).thenReturn(List.of());
 		service.tick();
 		service.tick();

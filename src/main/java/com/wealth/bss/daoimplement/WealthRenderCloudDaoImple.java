@@ -15,7 +15,7 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 
 	private static final RowMapper<Cloud> CLOUD = (rs, n) -> new Cloud(rs.getString("ID"), rs.getString("USER_ID"), rs.getString("ACCOUNT"), rs.getString("KEY_ENC"), rs.getString("KEY_HINT"),
 			rs.getInt("HOURS_MAX"), rs.getBoolean("VIDEO"), rs.getString("STATE"), rs.getString("NOTE"), rs.getString("LAPTOP_ID"), rs.getString("CREATED_AT"), rs.getLong("USED_MINUTES"),
-			rs.getLong("RUN_SECONDS"), rs.getLong("SILENT_SECONDS"), rs.getString("PERSON"));
+			rs.getLong("RUN_SECONDS"), rs.getLong("SILENT_SECONDS"), rs.getString("PERSON"), rs.getString("PROVIDER"), rs.getInt("MONEY_MAX"), rs.getLong("MONTH_MINUTES"));
 
 	public WealthRenderCloudDaoImple(JdbcTemplate jdbcTemplate) {
 		super(jdbcTemplate);
@@ -49,6 +49,26 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	@Override
 	public boolean saveSettings(String userId, String id, int hoursMax, boolean video, String person) {
 		return jdbcTemplate.update(RenderCloudQueryConstants.SAVE_SETTINGS, hoursMax, video, person, id, userId) == 1;
+	}
+
+	@Override
+	public List<Cloud> findModal(String userId) {
+		return jdbcTemplate.query(RenderCloudQueryConstants.FIND_MODAL, CLOUD, userId);
+	}
+
+	@Override
+	public void insertModal(String userId, String account, String keyEnc, String hint, int moneyMax, boolean video) {
+		jdbcTemplate.update(RenderCloudQueryConstants.INSERT_MODAL, userId, account, keyEnc, hint, moneyMax, video);
+	}
+
+	@Override
+	public boolean replaceModal(String userId, String id, String account, String keyEnc, String hint, int moneyMax, boolean video) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.REPLACE_MODAL, account, keyEnc, hint, moneyMax, video, id, userId) == 1;
+	}
+
+	@Override
+	public boolean saveMoney(String userId, String id, int moneyMax, boolean video) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.SAVE_MONEY, moneyMax, video, id, userId) == 1;
 	}
 
 	@Override

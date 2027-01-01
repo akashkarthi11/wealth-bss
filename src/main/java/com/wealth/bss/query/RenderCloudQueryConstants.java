@@ -1,6 +1,6 @@
 package com.wealth.bss.query;
 
-// SQL for online graphics (Kaggle) that render waiting video parts (migrations 0179 and 0180).
+// SQL for online graphics (Kaggle, Modal) that render waiting video parts (migrations 0179, 0180 and 0186).
 public final class RenderCloudQueryConstants {
 
 	private RenderCloudQueryConstants() {
@@ -10,17 +10,21 @@ public final class RenderCloudQueryConstants {
 
 	// USED_MINUTES: the sessions of the last 7 days. RUN_SECONDS: the open session's age, -1 when none. SILENT_SECONDS: since its laptop row last called, -1 when never.
 	private static final String COLUMNS = "c.id::text AS ID, c.user_id::text AS USER_ID, c.account AS ACCOUNT, c.key_enc AS KEY_ENC, c.key_hint AS KEY_HINT, c.hours_max AS HOURS_MAX, c.video AS VIDEO, "
-			+ "c.state AS STATE, coalesce(c.note, '') AS NOTE, c.laptop_id::text AS LAPTOP_ID, c.person AS PERSON, to_char(c.created_at" + IST + " AS CREATED_AT, "
+			+ "c.state AS STATE, coalesce(c.note, '') AS NOTE, c.laptop_id::text AS LAPTOP_ID, c.person AS PERSON, c.provider AS PROVIDER, c.money_max AS MONEY_MAX, to_char(c.created_at" + IST + " AS CREATED_AT, "
 			+ "coalesce((SELECT round(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at)) / 60) FROM wealth_render_cloud_runs r "
 			+ "WHERE r.cloud_id = c.id AND r.started_at > now() - interval '7 days'), 0)::bigint AS USED_MINUTES, "
+			+ "coalesce((SELECT ceil(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at)) / 60) FROM wealth_render_cloud_runs r "
+			+ "WHERE r.cloud_id = c.id AND r.started_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)::bigint AS MONTH_MINUTES, "
 			+ "coalesce((SELECT round(extract(epoch FROM now() - r.started_at)) FROM wealth_render_cloud_runs r WHERE r.cloud_id = c.id AND r.ended_at IS NULL), -1)::bigint AS RUN_SECONDS, "
 			+ "coalesce((SELECT round(extract(epoch FROM now() - l.last_used_at)) FROM wealth_render_laptops l WHERE l.id = c.laptop_id AND l.revoked_at IS NULL), -1)::bigint AS SILENT_SECONDS ";
 
 	public static final String FIND_BY_USER = "SELECT " + COLUMNS + "FROM wealth_render_clouds c WHERE c.user_id = ?::uuid AND c.provider = 'kaggle' ORDER BY c.created_at, c.id";
 
-	public static final String FIND_ONE = "SELECT " + COLUMNS + "FROM wealth_render_clouds c WHERE c.user_id = ?::uuid AND c.provider = 'kaggle' AND c.id = ?::uuid";
+	public static final String FIND_MODAL = "SELECT " + COLUMNS + "FROM wealth_render_clouds c WHERE c.user_id = ?::uuid AND c.provider = 'modal' ORDER BY c.created_at, c.id";
 
-	public static final String FIND_ALL = "SELECT " + COLUMNS + "FROM wealth_render_clouds c JOIN wealth_users u ON u.id = c.user_id WHERE c.provider = 'kaggle' AND u.active ORDER BY c.user_id, c.created_at, c.id";
+	public static final String FIND_ONE = "SELECT " + COLUMNS + "FROM wealth_render_clouds c WHERE c.user_id = ?::uuid AND c.id = ?::uuid";
+
+	public static final String FIND_ALL = "SELECT " + COLUMNS + "FROM wealth_render_clouds c JOIN wealth_users u ON u.id = c.user_id WHERE u.active ORDER BY c.user_id, c.provider, c.created_at, c.id";
 
 	public static final String INSERT = "INSERT INTO wealth_render_clouds (user_id, provider, account, key_enc, key_hint, hours_max, video, person) VALUES (?::uuid, 'kaggle', ?, ?, ?, ?, ?, ?)";
 
@@ -29,6 +33,13 @@ public final class RenderCloudQueryConstants {
 			+ "WHERE id = ?::uuid AND user_id = ?::uuid";
 
 	public static final String SAVE_SETTINGS = "UPDATE wealth_render_clouds SET hours_max = ?, video = ?, person = ? WHERE id = ?::uuid AND user_id = ?::uuid";
+
+	public static final String INSERT_MODAL = "INSERT INTO wealth_render_clouds (user_id, provider, account, key_enc, key_hint, money_max, video, person) VALUES (?::uuid, 'modal', ?, ?, ?, ?, ?, 'Me')";
+
+	public static final String REPLACE_MODAL = "UPDATE wealth_render_clouds SET account = ?, key_enc = ?, key_hint = ?, money_max = ?, video = ?, state = 'ready', note = NULL "
+			+ "WHERE id = ?::uuid AND user_id = ?::uuid AND provider = 'modal'";
+
+	public static final String SAVE_MONEY = "UPDATE wealth_render_clouds SET money_max = ?, video = ? WHERE id = ?::uuid AND user_id = ?::uuid AND provider = 'modal'";
 
 	public static final String SAVE_STATE = "UPDATE wealth_render_clouds SET state = ?, note = ? WHERE id = ?::uuid";
 
