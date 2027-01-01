@@ -34,6 +34,7 @@ public class KaggleClient {
 	private static final String LABEL = "Kaggle";
 	private static final String NEW_KEY_PREFIX = "KGAT_";
 	private static final int NOTE_MAX = 200;
+	private static final int LOG_MAX = 200;
 
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final ExternalApiCaller caller;
@@ -85,6 +86,35 @@ public class KaggleClient {
 			});
 		} catch (ExternalApiException | IllegalArgumentException e) {
 			return new Status(Answer.UNREACHABLE, "", "");
+		}
+	}
+
+	// The last lines the script printed on Kaggle, in one line; empty when Kaggle gives none. Anything that looks like a render key is hidden.
+	public String log(String account, String key, String slug) {
+		try {
+			HttpRequest request = request(account, key, "/kernels/output?userName=" + encode(account) + "&kernelSlug=" + encode(slug)).GET().build();
+			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, "log", request, true), reply -> {
+				if (answerOf(reply.status()) != Answer.OK) {
+					return "";
+				}
+				String raw = reply.json().path("log").asText("");
+				StringBuilder text = new StringBuilder();
+				try {
+					// The log comes as a list of pieces, each with its text in "data".
+					JsonNode pieces = mapper.readTree(raw);
+					if (pieces.isArray()) {
+						pieces.forEach(piece -> text.append(piece.path("data").asText("")));
+					} else {
+						text.append(raw);
+					}
+				} catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+					text.append(raw);
+				}
+				String clean = text.toString().replaceAll("rk_[A-Za-z0-9_-]{8,}", "rk_(hidden)").replaceAll("\\s+", " ").trim();
+				return clean.length() > LOG_MAX ? clean.substring(clean.length() - LOG_MAX) : clean;
+			});
+		} catch (ExternalApiException | IllegalArgumentException e) {
+			return "";
 		}
 	}
 

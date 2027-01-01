@@ -589,8 +589,20 @@ class RenderCloudServiceImpleTest {
 		when(kaggle.status("meera-k", KAGGLE_KEY, RenderCloudServiceImple.SLUG)).thenReturn(new KaggleClient.Status(KaggleClient.Answer.OK, "error", "No GPU left this week"));
 		service.tick();
 		verify(renderDao).revokeLaptop("user", "laptop");
-		verify(dao).closeRun(MINE, RenderCloudServiceImple.NOTE_NOT_STARTED + " No GPU left this week", "");
-		verify(dao).saveState(MINE, "ready", RenderCloudServiceImple.NOTE_NOT_STARTED + " No GPU left this week");
+		verify(dao).closeRun(MINE, RenderCloudServiceImple.NOTE_NOT_STARTED + " Kaggle says: error, No GPU left this week.", "");
+		verify(dao).saveState(MINE, "ready", RenderCloudServiceImple.NOTE_NOT_STARTED + " Kaggle says: error, No GPU left this week.");
+	}
+
+	@Test
+	void aSessionThatNeverCalledIsClosedWithTheScriptsLastLines() {
+		when(dao.findAll()).thenReturn(List.of(cloud("starting", "laptop", 0, 1300, -1)));
+		when(kaggle.status("meera-k", KAGGLE_KEY, RenderCloudServiceImple.SLUG)).thenReturn(new KaggleClient.Status(KaggleClient.Answer.OK, "complete", ""));
+		when(kaggle.log("meera-k", KAGGLE_KEY, RenderCloudServiceImple.SLUG)).thenReturn("The trial stopped: curl failed " + "x".repeat(400));
+		service.tick();
+		ArgumentCaptor<String> note = ArgumentCaptor.forClass(String.class);
+		verify(dao).saveState(eq(MINE), eq("ready"), note.capture());
+		assertTrue(note.getValue().startsWith(RenderCloudServiceImple.NOTE_NOT_STARTED + " Kaggle says: complete. Its last lines: The trial stopped: curl failed"));
+		assertEquals(300, note.getValue().length());
 	}
 
 	@Test
@@ -610,7 +622,7 @@ class RenderCloudServiceImpleTest {
 		verify(dao, never()).closeRun(anyString(), anyString(), anyString());
 		when(dao.findAll()).thenReturn(List.of(cloud("working", "laptop", 0, 3000, 901)));
 		service.tick();
-		verify(dao).closeRun(MINE, RenderCloudServiceImple.NOTE_SILENT, "");
+		verify(dao).closeRun(MINE, RenderCloudServiceImple.NOTE_SILENT + " Kaggle says: running.", "");
 	}
 
 	@Test

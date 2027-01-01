@@ -64,6 +64,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	// A laptop row that called in this long ago is at work.
 	static final long HEARD_SECONDS = 150;
 	static final long START_LIMIT_SECONDS = 20 * 60;
+	// The note columns hold 300 characters.
+	private static final int NOTE_MAX = 300;
 	static final long SILENT_LIMIT_SECONDS = 15 * 60;
 
 	static final String READY = "ready";
@@ -475,9 +477,9 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		String key = cipher.decrypt(cloud.keyEnc());
 		KaggleClient.Status status = key == null ? null : kaggle.status(cloud.account(), key, SLUG);
 		boolean alive = status != null && status.answer() == KaggleClient.Answer.OK && ("running".equals(status.status()) || "queued".equals(status.status()));
-		String failure = status == null || status.failure().isEmpty() ? "" : " " + status.failure();
+		String failure = alive && silent >= 0 && silent <= SILENT_LIMIT_SECONDS ? "" : said(status, key == null ? "" : kaggle.log(cloud.account(), key, SLUG));
 		if (silent < 0) {
-			String note = NOTE_NOT_STARTED + failure;
+			String note = cut(NOTE_NOT_STARTED + failure);
 			end(cloud, READY, note, note);
 			return false;
 		}
@@ -485,7 +487,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return true;
 		}
 		boolean finished = status != null && "complete".equals(status.status());
-		String note = finished ? "" : alive ? NOTE_SILENT : NOTE_SILENT + failure;
+		String note = finished ? "" : cut(NOTE_SILENT + failure);
 		end(cloud, READY, note, finished ? "done" : note);
 		return false;
 	}
@@ -631,6 +633,24 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		}
 		map.put("run", run == null ? null : last);
 		return map;
+	}
+
+	// What Kaggle itself says about a script that failed: its word, its message and the script's last printed lines.
+	private static String said(KaggleClient.Status status, String log) {
+		StringBuilder text = new StringBuilder();
+		if (status != null && !status.status().isEmpty()) {
+			text.append(" Kaggle says: ").append(status.status()).append(status.failure().isEmpty() ? "" : ", " + status.failure()).append('.');
+		} else if (status != null && !status.failure().isEmpty()) {
+			text.append(' ').append(status.failure());
+		}
+		if (log != null && !log.isEmpty()) {
+			text.append(" Its last lines: ").append(log);
+		}
+		return text.toString();
+	}
+
+	private static String cut(String note) {
+		return note.length() > NOTE_MAX ? note.substring(0, NOTE_MAX) : note;
 	}
 
 	// A script kept beside the code; empty when it is not there.

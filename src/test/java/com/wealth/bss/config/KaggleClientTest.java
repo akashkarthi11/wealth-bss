@@ -117,6 +117,18 @@ class KaggleClientTest {
 	}
 
 	@Test
+	void theLogGivesTheLastLinesAndHidesARenderKey() {
+		answer = "{\"files\":[],\"log\":\"[{\\\"stream_name\\\":\\\"stdout\\\",\\\"time\\\":1.5,\\\"data\\\":\\\"start rk_ABCDEFGHIJKLMNOP\\\\n\\\"},{\\\"data\\\":\\\"The trial stopped: no disk\\\\n\\\"}]\"}";
+		String log = client.log("meera-k", OLD_KEY, "wealth-render-worker");
+		assertEquals("/api/v1/kernels/output?userName=meera-k&kernelSlug=wealth-render-worker", path.get());
+		assertEquals("start rk_(hidden) The trial stopped: no disk", log);
+		answer = "{\"log\":\"plain words\"}";
+		assertEquals("plain words", client.log("meera-k", OLD_KEY, "wealth-render-worker"));
+		code = 404;
+		assertEquals("", client.log("meera-k", OLD_KEY, "wealth-render-worker"));
+	}
+
+	@Test
 	void aLongAnswerIsCutShort() {
 		code = 400;
 		answer = "{\"message\":\"" + "x".repeat(500) + "\"}";
