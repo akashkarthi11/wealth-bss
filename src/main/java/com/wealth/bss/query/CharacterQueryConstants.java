@@ -113,4 +113,42 @@ public final class CharacterQueryConstants {
 
 	public static final String MODEL_PART = "SELECT bytes FROM wealth_character_models WHERE character_id = ?::uuid AND form = ? AND part = ?";
 
+	// An AI video trial of a character (migration 0184): one row a character, up to three clips. CLIPS lists the clips that arrived, as "1,2,3".
+	public static final String FIND_TRIALS = "SELECT t.character_id::text AS CHARACTER_ID, t.state AS STATE, t.progress AS PROGRESS, t.note AS NOTE, t.result::text AS RESULT, coalesce(l.name, '') AS LAPTOP, "
+			+ "to_char(t.updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD\"T\"HH24:MI') AS AT, "
+			+ "coalesce((SELECT string_agg(k.n::text, ',' ORDER BY k.n) FROM wealth_character_trial_clips k WHERE k.character_id = t.character_id), '') AS CLIPS "
+			+ "FROM wealth_character_trials t JOIN wealth_characters c ON c.id = t.character_id LEFT JOIN wealth_render_laptops l ON l.id = t.laptop_id WHERE c.user_id = ?::uuid";
+
+	// A new trial replaces the one before, unless a laptop is making it.
+	public static final String START_TRIAL = "INSERT INTO wealth_character_trials (character_id) SELECT c.id FROM wealth_characters c WHERE c.id = ?::uuid AND c.user_id = ?::uuid "
+			+ "ON CONFLICT (character_id) DO UPDATE SET state = 'waiting', progress = '', note = '', result = '{}', laptop_id = NULL, updated_at = now() WHERE wealth_character_trials.state <> 'making'";
+
+	public static final String DROP_TRIAL_CLIPS = "DELETE FROM wealth_character_trial_clips k USING wealth_character_trials t, wealth_characters c WHERE t.character_id = k.character_id AND c.id = k.character_id "
+			+ "AND k.character_id = ?::uuid AND c.user_id = ?::uuid AND t.state <> 'making'";
+
+	public static final String DROP_TRIAL = "DELETE FROM wealth_character_trials t USING wealth_characters c WHERE c.id = t.character_id AND t.character_id = ?::uuid AND c.user_id = ?::uuid";
+
+	// One statement, so two laptops never take the same trial: the laptop's own unfinished one first, then the oldest waiting one.
+	public static final String CLAIM_TRIAL = "UPDATE wealth_character_trials SET state = 'making', laptop_id = ?::uuid, updated_at = now() WHERE character_id = ("
+			+ "SELECT t.character_id FROM wealth_character_trials t JOIN wealth_characters c ON c.id = t.character_id WHERE c.user_id = ?::uuid "
+			+ "AND ((t.state = 'making' AND t.laptop_id = ?::uuid) OR t.state = 'waiting') ORDER BY (t.state = 'making') DESC, t.updated_at LIMIT 1 FOR UPDATE OF t SKIP LOCKED) RETURNING character_id::text";
+
+	public static final String HOLDS_TRIAL = "SELECT count(*) FROM wealth_character_trials WHERE character_id = ?::uuid AND laptop_id = ?::uuid AND state = 'making'";
+
+	public static final String TRIAL_PROGRESS = "UPDATE wealth_character_trials SET progress = ?, updated_at = now() WHERE character_id = ?::uuid AND laptop_id = ?::uuid AND state = 'making'";
+
+	public static final String FINISH_TRIAL = "UPDATE wealth_character_trials SET state = ?, note = ?, result = ?::jsonb, progress = '', updated_at = now() "
+			+ "WHERE character_id = ?::uuid AND laptop_id = ?::uuid AND state = 'making'";
+
+	public static final String SAVE_TRIAL_CLIP = "INSERT INTO wealth_character_trial_clips (character_id, n, bytes) VALUES (?::uuid, ?, ?) "
+			+ "ON CONFLICT (character_id, n) DO UPDATE SET bytes = excluded.bytes, updated_at = now()";
+
+	// Appends only when the clip is exactly as long as the piece's place says.
+	public static final String APPEND_TRIAL_CLIP = "UPDATE wealth_character_trial_clips SET bytes = bytes || ?, updated_at = now() WHERE character_id = ?::uuid AND n = ? AND octet_length(bytes) = ?";
+
+	public static final String TRIAL_CLIP_SIZE = "SELECT coalesce((SELECT octet_length(bytes) FROM wealth_character_trial_clips WHERE character_id = ?::uuid AND n = ?), 0)";
+
+	public static final String READ_TRIAL_CLIP = "SELECT 'video/mp4' AS MIME, octet_length(k.bytes) AS SIZE, substring(k.bytes FROM ?::int FOR ?::int) AS PIECE FROM wealth_character_trial_clips k "
+			+ "JOIN wealth_characters c ON c.id = k.character_id WHERE k.character_id = ?::uuid AND k.n = ? AND c.user_id = ?::uuid";
+
 }

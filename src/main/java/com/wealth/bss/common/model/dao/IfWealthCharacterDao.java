@@ -112,4 +112,33 @@ public interface IfWealthCharacterDao {
 
 	// A piece of one file of this user's character, or null.
 	Piece readFile(String userId, String characterId, int version, String kind, long from, int length);
+
+	// An AI video trial of a character. result is the JSON the laptop measured; clips are the numbers of the clips that arrived.
+	record Trial(String characterId, String state, String progress, String note, String result, String laptop, String at, List<Integer> clips) {
+	}
+
+	List<Trial> findTrials(String userId);
+
+	// A fresh waiting trial, its old clips gone; false when the character is not the user's or a laptop is making its trial.
+	boolean startTrial(String userId, String characterId);
+
+	boolean dropTrial(String userId, String characterId);
+
+	// The character whose trial this laptop now makes, or null when none waits.
+	String claimTrial(String userId, String laptopId);
+
+	boolean holdsTrial(String characterId, String laptopId);
+
+	void trialProgress(String characterId, String laptopId, String progress);
+
+	boolean finishTrial(String characterId, String laptopId, String state, String note, String result);
+
+	void saveTrialClip(String characterId, int n, byte[] bytes);
+
+	boolean appendTrialClip(String characterId, int n, long at, byte[] bytes);
+
+	long trialClipSize(String characterId, int n);
+
+	// A piece of one trial clip of this user's character, or null.
+	Piece readTrialClip(String userId, String characterId, int n, long from, int length);
 }

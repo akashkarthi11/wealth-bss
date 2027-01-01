@@ -1,5 +1,6 @@
 package com.wealth.bss.daoimplement;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -216,6 +217,71 @@ public class WealthCharacterDaoImple extends WealthBaseDaoImple implements IfWea
 	public Piece readFile(String userId, String characterId, int version, String kind, long from, int length) {
 		return jdbcTemplate.query(CharacterQueryConstants.READ_FILE, (rs, n) -> new Piece(rs.getString("MIME"), rs.getInt("SIZE"), rs.getBytes("PIECE")),
 				from + 1, length, characterId, version, kind, userId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public List<Trial> findTrials(String userId) {
+		return jdbcTemplate.query(CharacterQueryConstants.FIND_TRIALS, (rs, n) -> {
+			String clips = rs.getString("CLIPS");
+			return new Trial(rs.getString("CHARACTER_ID"), rs.getString("STATE"), rs.getString("PROGRESS"), rs.getString("NOTE"), rs.getString("RESULT"), rs.getString("LAPTOP"), rs.getString("AT"),
+					clips == null || clips.isEmpty() ? List.of() : Arrays.stream(clips.split(",")).map(Integer::valueOf).toList());
+		}, userId);
+	}
+
+	@Override
+	public boolean startTrial(String userId, String characterId) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(CharacterQueryConstants.DROP_TRIAL_CLIPS, characterId, userId);
+		return jdbcTemplate.update(CharacterQueryConstants.START_TRIAL, characterId, userId) == 1;
+	}
+
+	@Override
+	public boolean dropTrial(String userId, String characterId) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(CharacterQueryConstants.DROP_TRIAL, characterId, userId) == 1;
+	}
+
+	@Override
+	public String claimTrial(String userId, String laptopId) {
+		return jdbcTemplate.queryForList(CharacterQueryConstants.CLAIM_TRIAL, String.class, laptopId, userId, laptopId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public boolean holdsTrial(String characterId, String laptopId) {
+		Long count = jdbcTemplate.queryForObject(CharacterQueryConstants.HOLDS_TRIAL, Long.class, characterId, laptopId);
+		return count != null && count > 0;
+	}
+
+	@Override
+	public void trialProgress(String characterId, String laptopId, String progress) {
+		jdbcTemplate.update(CharacterQueryConstants.TRIAL_PROGRESS, progress, characterId, laptopId);
+	}
+
+	@Override
+	public boolean finishTrial(String characterId, String laptopId, String state, String note, String result) {
+		return jdbcTemplate.update(CharacterQueryConstants.FINISH_TRIAL, state, note, result, characterId, laptopId) == 1;
+	}
+
+	@Override
+	public void saveTrialClip(String characterId, int n, byte[] bytes) {
+		jdbcTemplate.update(CharacterQueryConstants.SAVE_TRIAL_CLIP, characterId, n, bytes);
+	}
+
+	@Override
+	public boolean appendTrialClip(String characterId, int n, long at, byte[] bytes) {
+		return jdbcTemplate.update(CharacterQueryConstants.APPEND_TRIAL_CLIP, bytes, characterId, n, at) == 1;
+	}
+
+	@Override
+	public long trialClipSize(String characterId, int n) {
+		Long size = jdbcTemplate.queryForObject(CharacterQueryConstants.TRIAL_CLIP_SIZE, Long.class, characterId, n);
+		return size == null ? 0 : size;
+	}
+
+	@Override
+	public Piece readTrialClip(String userId, String characterId, int n, long from, int length) {
+		return jdbcTemplate.query(CharacterQueryConstants.READ_TRIAL_CLIP, (rs, row) -> new Piece(rs.getString("MIME"), rs.getInt("SIZE"), rs.getBytes("PIECE")),
+				from + 1, length, characterId, n, userId).stream().findFirst().orElse(null);
 	}
 
 }

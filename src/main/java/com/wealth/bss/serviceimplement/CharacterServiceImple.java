@@ -35,6 +35,12 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final long PICTURE_MAX = 2L * 1024 * 1024;
 	static final long MODEL_MAX = 16L * 1024 * 1024;
 	static final long CLIP_MAX = 32L * 1024 * 1024;
+	static final long TRIAL_CLIP_MAX = 16L * 1024 * 1024;
+	static final int TRIAL_CLIPS = 3;
+	// What a laptop may report about a trial: short texts and plain numbers, by name. Anything else it sends is dropped.
+	static final List<String> TRIAL_TEXTS = List.of("model", "software", "card", "memory", "ram", "size", "fewerPictures");
+	static final List<String> TRIAL_NUMBERS = List.of("installMinutes", "diskGb");
+	static final List<String> CLIP_NUMBERS = List.of("n", "seconds", "pictures", "picturesASecond", "minutes", "peakMemoryGb");
 	static final int MOTIONS_MAX = 40;
 	static final int MOTION_MAX = 5 * 1024 * 1024;
 	private static final Pattern MOTION_NAME = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 _()+.,'-]{0,59}$");
@@ -78,6 +84,12 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_FORM_KEPT = "The form is added.";
 	static final String NOTE_FORM_REMOVED = "The form is removed.";
 	static final String NOTE_EDITED = "Saved.";
+	static final String NOTE_TRIAL_SENT = "Sent. A designer laptop makes the three clips when it is told to follow the AI trial guide.";
+	static final String NOTE_TRIAL_REFS = "Add a reference image and tick it for AI video first.";
+	static final String NOTE_TRIAL_MAKING = "A laptop is making the trial now. Take it back first, or wait until it is finished.";
+	static final String NOTE_TRIAL_REMOVED = "The trial is removed.";
+	static final String NOTE_NO_TRIAL = "No AI trial is waiting.";
+	static final String NOTE_NOT_YOUR_TRIAL = "This laptop does not hold that trial.";
 	static final String NOTE_WORKING = "A laptop is working on this character. Take it back first, or wait until it is finished.";
 
 	private static final ObjectMapper JSON = new ObjectMapper();
@@ -134,6 +146,12 @@ public class CharacterServiceImple implements IfCharacterService {
 			return picture(userId, data);
 		case "clip":
 			return clip(userId, data);
+		case "trial":
+			return trial(userId, data);
+		case "untrial":
+			return list(userId, dao.dropTrial(userId, id(data, "id")) ? NOTE_TRIAL_REMOVED : NOTE_NOT_NOW);
+		case "trial-clip":
+			return trialClip(userId, data);
 		default:
 			return decide(userId, call, data);
 		}
@@ -145,6 +163,7 @@ public class CharacterServiceImple implements IfCharacterService {
 		List<IfWealthCharacterDao.Link> links = dao.findChannels(userId);
 		List<IfWealthCharacterDao.Model> models = dao.findModels(userId);
 		List<String> aiOff = dao.findAiOff(userId);
+		List<IfWealthCharacterDao.Trial> trials = dao.findTrials(userId);
 		List<Map<String, Object>> characters = dao.findCharacters(userId).stream().map(one -> {
 			Map<String, Object> map = new LinkedHashMap<>();
 			map.put("id", one.id());
@@ -155,6 +174,18 @@ public class CharacterServiceImple implements IfCharacterService {
 			map.put("refsNoAi", aiOff.stream().filter(s -> s.startsWith(one.id() + ":")).map(s -> s.substring(one.id().length() + 1)).toList());
 			map.put("channels", links.stream().filter(l -> one.id().equals(l.characterId())).map(IfWealthCharacterDao.Link::channelId).toList());
 			map.put("models", models(models, one.id()));
+			// The AI video trial, or null when none was asked for.
+			map.put("trial", trials.stream().filter(t -> one.id().equals(t.characterId())).findFirst().map(t -> {
+				Map<String, Object> trial = new LinkedHashMap<>();
+				trial.put("state", t.state());
+				trial.put("progress", t.progress());
+				trial.put("note", t.note());
+				trial.put("laptop", t.laptop());
+				trial.put("at", t.at());
+				trial.put("clips", t.clips());
+				trial.put("result", read(t.result()));
+				return trial;
+			}).orElse(null));
 			map.put("versions", versions.stream().filter(v -> one.id().equals(v.characterId())).map(v -> {
 				Map<String, Object> version = new LinkedHashMap<>();
 				version.put("version", v.version());
@@ -375,6 +406,35 @@ public class CharacterServiceImple implements IfCharacterService {
 		return result("file", "ok", "", answer);
 	}
 
+	// Asks a designer laptop for three AI clips of the character, drawn from the reference images ticked for AI video.
+	private AiCallResultDto trial(String userId, Map<String, Object> data) {
+		String id = id(data, "id");
+		if (!owns(userId, id)) {
+			return list(userId, NOTE_NOT_NOW);
+		}
+		if (aiReferences(userId, id).isEmpty()) {
+			return list(userId, NOTE_TRIAL_REFS);
+		}
+		return list(userId, dao.startTrial(userId, id) ? NOTE_TRIAL_SENT : NOTE_TRIAL_MAKING);
+	}
+
+	// The owner's reference images of a character that may guide an AI video.
+	private List<IfWealthCharacterDao.FileInfo> aiReferences(String userId, String id) {
+		List<String> off = dao.findAiOff(userId);
+		return dao.findFiles(userId).stream().filter(f -> id.equals(f.characterId()) && f.version() == 0 && REFERENCES.contains(f.kind()) && !off.contains(id + ":" + f.kind())).toList();
+	}
+
+	private AiCallResultDto trialClip(String userId, Map<String, Object> data) {
+		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
+		IfWealthCharacterDao.Piece piece = offset < 0 ? null : dao.readTrialClip(userId, id(data, "id"), number(data, "n"), offset, CHUNK_MAX);
+		if (piece == null || offset >= piece.size()) {
+			return result("trial-clip", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		Map<String, Object> answer = map("bytes", Base64.getEncoder().encodeToString(piece.bytes()));
+		answer.put("size", piece.size());
+		return result("trial-clip", "ok", "", answer);
+	}
+
 	// The test clip is too large for one answer, so the screen asks for it a piece at a time.
 	private AiCallResultDto clip(String userId, Map<String, Object> data) {
 		long offset = data.get("offset") instanceof Number n ? n.longValue() : -1;
@@ -516,6 +576,9 @@ public class CharacterServiceImple implements IfCharacterService {
 		if ("design-next".equals(call)) {
 			return next(userId, laptopId);
 		}
+		if (call.startsWith("design-trial-")) {
+			return trialWork(userId, laptopId, call, data);
+		}
 		String id = id(data, "id");
 		int version = number(data, "version");
 		if (!dao.holds(id, version, laptopId) || dao.findCharacters(userId).stream().noneMatch(c -> c.id().equals(id))) {
@@ -540,6 +603,110 @@ public class CharacterServiceImple implements IfCharacterService {
 		default:
 			return result(call, "unknown_call", RenderServiceImple.NOTE_UNKNOWN, new LinkedHashMap<>());
 		}
+	}
+
+	// A designer laptop's side of an AI video trial: take it, say how far it is, send the clips, finish.
+	private AiCallResultDto trialWork(String userId, String laptopId, String call, Map<String, Object> data) {
+		if ("design-trial-next".equals(call)) {
+			String id = dao.claimTrial(userId, laptopId);
+			IfWealthCharacterDao.Character character = id == null ? null : dao.findCharacters(userId).stream().filter(c -> c.id().equals(id)).findFirst().orElse(null);
+			if (character == null) {
+				return result(call, "ok", NOTE_NO_TRIAL, new LinkedHashMap<>());
+			}
+			Map<String, Object> answer = map("id", id);
+			answer.put("name", character.name());
+			answer.put("details", read(character.details()));
+			answer.put("files", aiReferences(userId, id).stream().map(f -> Map.<String, Object>of("version", 0, "kind", f.kind(), "mime", f.mime(), "size", f.size())).toList());
+			return result(call, "ok", "", answer);
+		}
+		String id = id(data, "id");
+		if (!dao.holdsTrial(id, laptopId) || !owns(userId, id)) {
+			return result(call, "refused", NOTE_NOT_YOUR_TRIAL, new LinkedHashMap<>());
+		}
+		switch (call) {
+		case "design-trial-progress":
+			dao.trialProgress(id, laptopId, cut(data.get("text"), 200));
+			return result(call, "ok", "", new LinkedHashMap<>());
+		case "design-trial-chunk":
+			return trialChunk(id, data);
+		case "design-trial-done":
+			// No clip at all is a trial that failed; the note says why.
+			boolean any = false;
+			for (int n = 1; n <= TRIAL_CLIPS; n++) {
+				any = any || dao.trialClipSize(id, n) > 0;
+			}
+			dao.finishTrial(id, laptopId, any ? "done" : "failed", cut(data.get("note"), 1000), write(measured(data.get("result"))));
+			return result(call, "ok", "", new LinkedHashMap<>());
+		default:
+			return result(call, "unknown_call", RenderServiceImple.NOTE_UNKNOWN, new LinkedHashMap<>());
+		}
+	}
+
+	// One piece of a trial clip. The first piece must be an MP4; nothing else is taken.
+	private AiCallResultDto trialChunk(String id, Map<String, Object> data) {
+		int n = number(data, "n");
+		long offset = data.get("offset") instanceof Number sent ? sent.longValue() : -1;
+		byte[] bytes = bytes(data);
+		if (n < 1 || n > TRIAL_CLIPS || bytes == null || bytes.length == 0 || offset < 0 || offset + bytes.length > TRIAL_CLIP_MAX) {
+			return result("design-trial-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		if (offset == 0) {
+			if (!"video/mp4".equals(mime(bytes))) {
+				return result("design-trial-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+			}
+			dao.saveTrialClip(id, n, bytes);
+		} else if (!dao.appendTrialClip(id, n, offset, bytes) && dao.trialClipSize(id, n) != offset + bytes.length) {
+			return result("design-trial-chunk", "refused", NOTE_FILE, new LinkedHashMap<>());
+		}
+		return result("design-trial-chunk", "ok", "", map("have", offset + bytes.length));
+	}
+
+	// What the laptop measured, kept by name only: short texts, plain numbers, and one line for each clip.
+	static Map<String, Object> measured(Object sent) {
+		Map<String, Object> kept = new LinkedHashMap<>();
+		if (!(sent instanceof Map<?, ?> given)) {
+			return kept;
+		}
+		for (String name : TRIAL_TEXTS) {
+			String text = cut(given.get(name), name.equals("fewerPictures") ? 300 : 80);
+			if (!text.isEmpty()) {
+				kept.put(name, text);
+			}
+		}
+		for (String name : TRIAL_NUMBERS) {
+			if (plain(given.get(name))) {
+				kept.put(name, given.get(name));
+			}
+		}
+		List<Map<String, Object>> clips = new ArrayList<>();
+		if (given.get("clips") instanceof List<?> list) {
+			for (Object each : list) {
+				if (clips.size() == TRIAL_CLIPS || !(each instanceof Map<?, ?> clip)) {
+					continue;
+				}
+				Map<String, Object> one = new LinkedHashMap<>();
+				for (String name : CLIP_NUMBERS) {
+					if (plain(clip.get(name))) {
+						one.put(name, clip.get(name));
+					}
+				}
+				String shot = cut(clip.get("shot"), 200), weak = cut(clip.get("weak"), 300);
+				if (!shot.isEmpty()) {
+					one.put("shot", shot);
+				}
+				if (!weak.isEmpty()) {
+					one.put("weak", weak);
+				}
+				clips.add(one);
+			}
+		}
+		kept.put("clips", clips);
+		return kept;
+	}
+
+	// A number that is a real amount: not negative, not endless, at most a million.
+	private static boolean plain(Object value) {
+		return value instanceof Number n && !Double.isNaN(n.doubleValue()) && n.doubleValue() >= 0 && n.doubleValue() <= 1_000_000;
 	}
 
 	// One part of the owner's model, for the laptop that holds this design.

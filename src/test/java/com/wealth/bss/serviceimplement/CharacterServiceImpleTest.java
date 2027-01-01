@@ -247,4 +247,107 @@ class CharacterServiceImpleTest {
 		assertEquals("refused", service.laptop("user", "laptop", "design-model", Map.of("id", ID, "version", 2, "form", 1, "offset", 0)).getCode());
 		assertEquals("refused", service.laptop("user", "laptop", "design-model", Map.of("id", ID, "version", 1, "form", 2, "offset", 0)).getCode());
 	}
+
+	@Test
+	void anAiTrialNeedsAReferenceImageTickedForAiVideo() {
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_REFS, service.owner(ask("trial", Map.of("id", ID))).getNote());
+		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10), new IfWealthCharacterDao.FileInfo(ID, 1, "front", "image/png", 10)));
+		when(dao.findAiOff(any())).thenReturn(List.of(ID + ":ref1"));
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_REFS, service.owner(ask("trial", Map.of("id", ID))).getNote());
+		verify(dao, never()).startTrial(any(), anyString());
+		when(dao.findAiOff(any())).thenReturn(List.of());
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_MAKING, service.owner(ask("trial", Map.of("id", ID))).getNote());
+		when(dao.startTrial(any(), eq(ID))).thenReturn(true);
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_SENT, service.owner(ask("trial", Map.of("id", ID))).getNote());
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("trial", Map.of("id", "22222222-2222-3333-4444-555555555555"))).getNote());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void theSheetShowsTheTrialWithItsClipsAndWhatWasMeasured() {
+		when(dao.findTrials(any())).thenReturn(List.of(new IfWealthCharacterDao.Trial(ID, "done", "", "All three made.", "{\"model\":\"Free model\",\"clips\":[{\"n\":1,\"minutes\":14}]}", "Designer", "2027-01-02T10:15", List.of(1, 2, 3))));
+		var characters = (List<Map<String, Object>>) service.owner(ask("list", Map.of())).getData().get("characters");
+		Map<String, Object> trial = (Map<String, Object>) characters.get(0).get("trial");
+		assertEquals("done", trial.get("state"));
+		assertEquals(List.of(1, 2, 3), trial.get("clips"));
+		assertEquals("Free model", ((Map<String, Object>) trial.get("result")).get("model"));
+		when(dao.findTrials(any())).thenReturn(List.of());
+		characters = (List<Map<String, Object>>) service.owner(ask("list", Map.of())).getData().get("characters");
+		assertEquals(null, characters.get(0).get("trial"));
+	}
+
+	@Test
+	void aTrialClipIsReadInPiecesAndATrialIsTakenBack() {
+		when(dao.readTrialClip(any(), eq(ID), eq(2), eq(0L), anyInt())).thenReturn(new IfWealthCharacterDao.Piece("video/mp4", 5, new byte[] { 1, 2, 3, 4, 5 }));
+		var answer = service.owner(ask("trial-clip", Map.of("id", ID, "n", 2, "offset", 0)));
+		assertEquals("ok", answer.getCode());
+		assertEquals(5, answer.getData().get("size"));
+		assertEquals("refused", service.owner(ask("trial-clip", Map.of("id", ID, "n", 3, "offset", 0))).getCode());
+		assertEquals("refused", service.owner(ask("trial-clip", Map.of("id", ID, "n", 2))).getCode());
+		assertEquals(CharacterServiceImple.NOTE_NOT_NOW, service.owner(ask("untrial", Map.of("id", ID))).getNote());
+		when(dao.dropTrial(any(), eq(ID))).thenReturn(true);
+		assertEquals(CharacterServiceImple.NOTE_TRIAL_REMOVED, service.owner(ask("untrial", Map.of("id", ID))).getNote());
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void aDesignerLaptopTakesATrialWithOnlyTheImagesTickedForAiVideo() {
+		assertEquals(CharacterServiceImple.NOTE_NO_TRIAL, service.laptop("user", "laptop", "design-trial-next", Map.of()).getNote());
+		assertEquals(CharacterServiceImple.NOTE_NOT_DESIGNER, service.laptop("user", "other", "design-trial-next", Map.of()).getNote());
+		when(dao.claimTrial("user", "laptop")).thenReturn(ID);
+		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10), new IfWealthCharacterDao.FileInfo(ID, 0, "ref2", "image/png", 20),
+				new IfWealthCharacterDao.FileInfo(ID, 1, "front", "image/png", 10)));
+		when(dao.findAiOff(any())).thenReturn(List.of(ID + ":ref2"));
+		var answer = service.laptop("user", "laptop", "design-trial-next", Map.of());
+		assertEquals("Meera", answer.getData().get("name"));
+		var files = (List<Map<String, Object>>) answer.getData().get("files");
+		assertEquals(1, files.size());
+		assertEquals("ref1", files.get(0).get("kind"));
+	}
+
+	@Test
+	void onlyTheHoldingLaptopSendsTrialClipsAndOnlyMp4IsTaken() {
+		byte[] mp4 = new byte[] { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0 };
+		Map<String, Object> first = Map.of("id", ID, "n", 1, "offset", 0, "bytes", Base64.getEncoder().encodeToString(mp4));
+		assertEquals(CharacterServiceImple.NOTE_NOT_YOUR_TRIAL, service.laptop("user", "laptop", "design-trial-chunk", first).getNote());
+		when(dao.holdsTrial(ID, "laptop")).thenReturn(true);
+		assertEquals("ok", service.laptop("user", "laptop", "design-trial-chunk", first).getCode());
+		verify(dao).saveTrialClip(eq(ID), eq(1), any());
+		assertEquals("refused", service.laptop("user", "laptop", "design-trial-chunk", Map.of("id", ID, "n", 4, "offset", 0, "bytes", Base64.getEncoder().encodeToString(mp4))).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-trial-chunk", Map.of("id", ID, "n", 2, "offset", 0, "bytes", Base64.getEncoder().encodeToString("<html>not a clip</html>".getBytes()))).getCode());
+		verify(dao, never()).saveTrialClip(eq(ID), eq(2), any());
+		// a later piece is added only at the clip's present end; a repeat of the last piece is fine
+		Map<String, Object> later = Map.of("id", ID, "n", 1, "offset", 16, "bytes", "AAAA");
+		assertEquals("refused", service.laptop("user", "laptop", "design-trial-chunk", later).getCode());
+		when(dao.trialClipSize(ID, 1)).thenReturn(19L);
+		assertEquals("ok", service.laptop("user", "laptop", "design-trial-chunk", later).getCode());
+		when(dao.appendTrialClip(eq(ID), eq(1), eq(16L), any())).thenReturn(true);
+		assertEquals("ok", service.laptop("user", "laptop", "design-trial-chunk", later).getCode());
+		assertEquals("refused", service.laptop("user", "laptop", "design-trial-chunk", Map.of("id", ID, "n", 1, "offset", CharacterServiceImple.TRIAL_CLIP_MAX, "bytes", "AAAA")).getCode());
+		service.laptop("user", "laptop", "design-trial-progress", Map.of("id", ID, "text", "x".repeat(300)));
+		verify(dao).trialProgress(ID, "laptop", "x".repeat(200));
+	}
+
+	@Test
+	void aFinishedTrialKeepsOnlyTheNamedMeasuresAndFailsWithoutAClip() {
+		when(dao.holdsTrial(ID, "laptop")).thenReturn(true);
+		Map<String, Object> clip = new LinkedHashMap<>();
+		clip.put("n", 1);
+		clip.put("minutes", 14.5);
+		clip.put("shot", "Walks to the camera");
+		clip.put("odd", "<script>");
+		clip.put("seconds", -3);
+		Map<String, Object> sent = new LinkedHashMap<>();
+		sent.put("model", "Free model");
+		sent.put("odd", Map.of("deep", "x"));
+		sent.put("diskGb", 21);
+		sent.put("clips", List.of(clip, "junk", clip, clip, clip));
+		service.laptop("user", "laptop", "design-trial-done", Map.of("id", ID, "note", "No clip: the card ran out of memory.", "result", sent));
+		verify(dao).finishTrial(ID, "laptop", "failed", "No clip: the card ran out of memory.",
+				"{\"model\":\"Free model\",\"diskGb\":21,\"clips\":[{\"n\":1,\"minutes\":14.5,\"shot\":\"Walks to the camera\"},{\"n\":1,\"minutes\":14.5,\"shot\":\"Walks to the camera\"},{\"n\":1,\"minutes\":14.5,\"shot\":\"Walks to the camera\"}]}");
+		when(dao.trialClipSize(ID, 2)).thenReturn(100L);
+		service.laptop("user", "laptop", "design-trial-done", Map.of("id", ID, "note", "Two of three."));
+		verify(dao).finishTrial(ID, "laptop", "done", "Two of three.", "{}");
+		assertEquals("refused", service.laptop("user", "other", "design-trial-done", Map.of("id", ID)).getCode());
+	}
 }
