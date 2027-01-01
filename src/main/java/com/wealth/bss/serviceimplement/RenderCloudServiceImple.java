@@ -64,6 +64,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	// A laptop row that called in this long ago is at work.
 	static final long HEARD_SECONDS = 150;
 	static final long START_LIMIT_SECONDS = 20 * 60;
+	// How long a session Kaggle still holds may wait for its machine.
+	static final long QUEUE_LIMIT_SECONDS = 90 * 60;
 	// The note columns hold 300 characters.
 	private static final int NOTE_MAX = 300;
 	static final long SILENT_LIMIT_SECONDS = 15 * 60;
@@ -90,6 +92,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String NOTE_REMOVED = "The Kaggle key is removed.";
 	static final String NOTE_UNREADABLE = "The saved key cannot be read on the server. Add it again.";
 	static final String NOTE_NOT_STARTED = "Kaggle did not start the work.";
+	static final String NOTE_QUEUED = "Kaggle has it in its queue and has not given a machine yet. It is kept waiting for up to 90 minutes.";
+	static final String NOTE_BOOTING = "Kaggle has started the machine; the script has not called yet.";
 	static final String NOTE_SILENT = "Kaggle went silent.";
 	static final String NOTE_UNKNOWN = "There is no such call.";
 	static final String NOTE_WHICH = "Say which Kaggle account.";
@@ -477,7 +481,16 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		String key = cipher.decrypt(cloud.keyEnc());
 		KaggleClient.Status status = key == null ? null : kaggle.status(cloud.account(), key, SLUG);
 		boolean alive = status != null && status.answer() == KaggleClient.Answer.OK && ("running".equals(status.status()) || "queued".equals(status.status()));
-		String failure = alive && silent >= 0 && silent <= SILENT_LIMIT_SECONDS ? "" : said(status, key == null ? "" : kaggle.log(cloud.account(), key, SLUG));
+		boolean waits = alive && (silent < 0 ? cloud.runSeconds() < QUEUE_LIMIT_SECONDS : silent <= SILENT_LIMIT_SECONDS);
+		String failure = waits ? "" : said(status, key == null ? "" : kaggle.log(cloud.account(), key, SLUG));
+		if (silent < 0 && alive && cloud.runSeconds() < QUEUE_LIMIT_SECONDS) {
+			// Kaggle still has it and has not given a machine yet: the wait goes on, and the owner is told.
+			String note = "queued".equals(status.status()) ? NOTE_QUEUED : NOTE_BOOTING;
+			if (!note.equals(cloud.note())) {
+				dao.saveState(cloud.id(), STARTING, note);
+			}
+			return true;
+		}
 		if (silent < 0) {
 			String note = cut(NOTE_NOT_STARTED + failure);
 			end(cloud, READY, note, note);

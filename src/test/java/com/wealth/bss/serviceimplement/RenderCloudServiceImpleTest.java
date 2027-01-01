@@ -606,6 +606,19 @@ class RenderCloudServiceImpleTest {
 	}
 
 	@Test
+	void aSessionKaggleKeepsInItsQueueWaitsLongerAndSaysSo() {
+		when(kaggle.status("meera-k", KAGGLE_KEY, RenderCloudServiceImple.SLUG)).thenReturn(new KaggleClient.Status(KaggleClient.Answer.OK, "queued", ""));
+		when(dao.findAll()).thenReturn(List.of(cloud("starting", "laptop", 0, 1300, -1)));
+		service.tick();
+		verify(dao).saveState(MINE, "starting", RenderCloudServiceImple.NOTE_QUEUED);
+		verify(dao, never()).closeRun(anyString(), anyString(), anyString());
+		verify(renderDao, never()).revokeLaptop(anyString(), anyString());
+		when(dao.findAll()).thenReturn(List.of(cloud("starting", "laptop", 0, 5500, -1)));
+		service.tick();
+		verify(dao).closeRun(MINE, RenderCloudServiceImple.NOTE_NOT_STARTED + " Kaggle says: queued.", "");
+	}
+
+	@Test
 	void aFinishedSessionIsClosedWithoutAComplaint() {
 		when(dao.findAll()).thenReturn(List.of(cloud("working", "laptop", 0, 3000, 200)));
 		when(kaggle.status(anyString(), anyString(), anyString())).thenReturn(new KaggleClient.Status(KaggleClient.Answer.OK, "complete", ""));
