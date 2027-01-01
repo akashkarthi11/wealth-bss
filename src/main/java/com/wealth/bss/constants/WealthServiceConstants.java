@@ -1057,6 +1057,7 @@ public final class WealthServiceConstants {
 	public static final String VIDEO_IDEAS_RENDER_CREATE = "/render-laptops/create";
 	public static final String VIDEO_IDEAS_RENDER_REVOKE = "/render-laptops/revoke";
 	public static final String VIDEO_IDEAS_RENDER_REMOVE = "/render-laptops/remove";
+	public static final String VIDEO_IDEAS_RENDER_CLOUD = "/render-laptops/cloud";
 	public static final String VIDEO_IDEAS_CHARACTERS = "/characters";
 	// Under AI_KEY_BASE, which is already public.
 	public static final String RENDER_KEY_CALL = "/render";

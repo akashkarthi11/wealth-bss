@@ -106,6 +106,9 @@ public interface IfVideoIdeaServiceContract {
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_REMOVE)
 	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRemove(@RequestBody(required = false) AiKeyDto request) throws KarthiException;
 
+	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_RENDER_CLOUD)
+	ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderCloud(@RequestBody(required = false) com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException;
+
 	@PostMapping(WealthServiceConstants.VIDEO_IDEAS_AI_KEYS)
 	ResponseEntity<ApiResponse<AiKeysDto, Void>> aiKeys() throws KarthiException;
 

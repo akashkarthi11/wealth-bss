@@ -1,0 +1,115 @@
+package com.wealth.bss.config;
+
+import java.net.URLEncoder;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.function.Supplier;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+// Kaggle's API for one user's key: is the key good, start a private script with a graphics card, and how that script is doing.
+// The key goes only in the Authorization header and is never logged. Every call is counted as outside usage (provider kaggle).
+@Component
+public class KaggleClient {
+
+	public enum Answer {
+		OK, KEY_REFUSED, REFUSED, UNREACHABLE
+	}
+
+	// note: Kaggle's own words when it refused, cut short; empty otherwise.
+	public record Result(Answer answer, String note) {
+	}
+
+	// status: Kaggle's word for the script (queued, running, complete, error, cancelled); failure: its message for an error.
+	public record Status(Answer answer, String status, String failure) {
+	}
+
+	private static final String PROVIDER = "kaggle";
+	private static final String LABEL = "Kaggle";
+	private static final String NEW_KEY_PREFIX = "KGAT_";
+	private static final int NOTE_MAX = 200;
+
+	private final ObjectMapper mapper = new ObjectMapper();
+	private final ExternalApiCaller caller;
+	private final String base;
+
+	public KaggleClient(ExternalApiCaller caller, @Value("${WEALTH_KAGGLE_URL:https://www.kaggle.com/api/v1}") String base) {
+		this.caller = caller;
+		this.base = base;
+	}
+
+	public Result check(String account, String key) {
+		return send("check", true, () -> request(account, key, "/kernels/list?user=" + encode(account) + "&pageSize=1").GET().build());
+	}
+
+	// Saves the script as the user's private kernel <account>/<slug> and runs it with a graphics card and internet.
+	public Result push(String account, String key, String slug, String title, String script) {
+		ObjectNode body = mapper.createObjectNode();
+		body.put("slug", account + "/" + slug);
+		body.put("newTitle", title);
+		body.put("text", script);
+		body.put("language", "python");
+		body.put("kernelType", "script");
+		body.put("isPrivate", true);
+		body.put("enableGpu", true);
+		body.put("enableInternet", true);
+		return send("push", false,
+				() -> request(account, key, "/kernels/push").header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString())).build());
+	}
+
+	public Status status(String account, String key, String slug) {
+		try {
+			HttpRequest request = request(account, key, "/kernels/status?userName=" + encode(account) + "&kernelSlug=" + encode(slug)).GET().build();
+			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, "status", request, true), reply -> {
+				JsonNode json = reply.json();
+				return new Status(answerOf(reply.status()), json.path("status").asText("").toLowerCase(), cut(json.path("failureMessage").asText("")));
+			});
+		} catch (ExternalApiException | IllegalArgumentException e) {
+			return new Status(Answer.UNREACHABLE, "", "");
+		}
+	}
+
+	private Result send(String endpoint, boolean retry, Supplier<HttpRequest> request) {
+		try {
+			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, endpoint, request.get(), retry), reply -> {
+				JsonNode json = reply.json();
+				// A push can come back 200 with the reason it was not accepted in "error".
+				String error = cut(json.path("error").asText(""));
+				Answer answer = answerOf(reply.status());
+				if (answer == Answer.OK) {
+					return new Result(error.isEmpty() ? Answer.OK : Answer.REFUSED, error);
+				}
+				return new Result(answer, error.isEmpty() ? cut(json.path("message").asText("")) : error);
+			});
+		} catch (ExternalApiException | IllegalArgumentException e) {
+			return new Result(Answer.UNREACHABLE, "");
+		}
+	}
+
+	private HttpRequest.Builder request(String account, String key, String path) {
+		String proof = key.startsWith(NEW_KEY_PREFIX) ? "Bearer " + key : "Basic " + Base64.getEncoder().encodeToString((account + ":" + key).getBytes(StandardCharsets.UTF_8));
+		return ExternalApiCaller.request(ExternalApiCaller.root(LABEL, base) + path).header("Authorization", proof);
+	}
+
+	private static Answer answerOf(int status) {
+		if (status >= 200 && status < 300) {
+			return Answer.OK;
+		}
+		return status == 401 || status == 403 ? Answer.KEY_REFUSED : Answer.REFUSED;
+	}
+
+	private static String encode(String text) {
+		return URLEncoder.encode(text, StandardCharsets.UTF_8);
+	}
+
+	private static String cut(String text) {
+		String clean = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+		return clean.length() > NOTE_MAX ? clean.substring(0, NOTE_MAX) : clean;
+	}
+}

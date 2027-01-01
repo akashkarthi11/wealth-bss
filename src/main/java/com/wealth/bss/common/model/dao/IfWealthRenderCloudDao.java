@@ -1,0 +1,52 @@
+package com.wealth.bss.common.model.dao;
+
+import java.util.List;
+
+// Online graphics (Kaggle): one key per user, kept encrypted, and the sessions the app started with it.
+public interface IfWealthRenderCloudDao {
+
+	// usedMinutes: the last 7 days. runSeconds: the open session's age, -1 when none. silentSeconds: since its laptop row last called, -1 when never.
+	record Cloud(String id, String userId, String account, String keyEnc, String hint, int hoursMax, boolean video, String state, String note, String laptopId, String createdAt,
+			long usedMinutes, long runSeconds, long silentSeconds) {
+	}
+
+	record Run(String startedAt, String endedAt, String why, String card, String endedAs) {
+	}
+
+	record Work(String title, int part, int parts) {
+	}
+
+	// The user's Kaggle key, or null.
+	Cloud find(String userId);
+
+	// Every active user's key, for the timed check.
+	List<Cloud> findAll();
+
+	void save(String userId, String account, String keyEnc, String hint, int hoursMax, boolean video);
+
+	boolean saveSettings(String userId, int hoursMax, boolean video);
+
+	void saveState(String id, String state, String note);
+
+	void saveLaptop(String id, String laptopId);
+
+	boolean delete(String userId);
+
+	// False when a session is already open.
+	boolean openRun(String id, String why);
+
+	void closeRun(String id, String endedAs, String card);
+
+	Run lastRun(String id);
+
+	// How many parts of the user's open video no laptop took for five minutes.
+	int waiting(String userId);
+
+	// Gives the laptop row a new key; false when the row is gone.
+	boolean newKey(String userId, String laptopId, String keyHash, String hint);
+
+	String laptopHealth(String laptopId);
+
+	// The part the laptop row renders now, or null.
+	Work workingOn(String laptopId);
+}

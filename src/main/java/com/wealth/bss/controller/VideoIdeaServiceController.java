@@ -8,6 +8,7 @@ import com.wealth.bss.serviceinterface.IfAiAccessService;
 import com.wealth.bss.serviceinterface.IfChannelBlogSeoService;
 import com.wealth.bss.serviceinterface.IfChannelBlogService;
 import com.wealth.bss.serviceinterface.IfCharacterService;
+import com.wealth.bss.serviceinterface.IfRenderCloudService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfVideoGuideService;
@@ -38,6 +39,7 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	private final IfVideoChannelService videoChannelService;
 	private final IfAiAccessService aiAccessService;
 	private final IfRenderService renderService;
+	private final IfRenderCloudService renderCloudService;
 	private final IfCharacterService characterService;
 	private final IfVideoGuideService videoGuideService;
 	private final IfChannelBlogService channelBlogService;
@@ -46,7 +48,8 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 
 	public VideoIdeaServiceController(IfVideoIdeaService videoIdeaService, IfVideoChannelService videoChannelService, IfAiAccessService aiAccessService, IfVideoGuideService videoGuideService,
 			ApiResponseTemplate responseTemplate, IfRenderService renderService, IfCharacterService characterService, IfChannelBlogService channelBlogService,
-			IfChannelBlogSeoService channelBlogSeoService) {
+			IfChannelBlogSeoService channelBlogSeoService, IfRenderCloudService renderCloudService) {
+		this.renderCloudService = renderCloudService;
 		this.channelBlogService = channelBlogService;
 		this.channelBlogSeoService = channelBlogSeoService;
 		this.characterService = characterService;
@@ -243,5 +246,10 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 	@Override
 	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderLaptopRemove(AiKeyDto request) throws KarthiException {
 		return responseTemplate.apires(renderService.remove(request), BaseError.Success);
+	}
+
+	@Override
+	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderCloud(com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException {
+		return responseTemplate.apires(renderCloudService.owner(request), BaseError.Success);
 	}
 }

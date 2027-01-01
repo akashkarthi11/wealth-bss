@@ -1,0 +1,54 @@
+package com.wealth.bss.query;
+
+// SQL for online graphics (Kaggle) that render waiting video parts (migration 0179).
+public final class RenderCloudQueryConstants {
+
+	private RenderCloudQueryConstants() {
+	}
+
+	private static final String IST = " AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD\"T\"HH24:MI')";
+
+	// USED_MINUTES: the sessions of the last 7 days. RUN_SECONDS: the open session's age, -1 when none. SILENT_SECONDS: since its laptop row last called, -1 when never.
+	private static final String COLUMNS = "c.id::text AS ID, c.user_id::text AS USER_ID, c.account AS ACCOUNT, c.key_enc AS KEY_ENC, c.key_hint AS KEY_HINT, c.hours_max AS HOURS_MAX, c.video AS VIDEO, "
+			+ "c.state AS STATE, coalesce(c.note, '') AS NOTE, c.laptop_id::text AS LAPTOP_ID, to_char(c.created_at" + IST + " AS CREATED_AT, "
+			+ "coalesce((SELECT round(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at)) / 60) FROM wealth_render_cloud_runs r "
+			+ "WHERE r.cloud_id = c.id AND r.started_at > now() - interval '7 days'), 0)::bigint AS USED_MINUTES, "
+			+ "coalesce((SELECT round(extract(epoch FROM now() - r.started_at)) FROM wealth_render_cloud_runs r WHERE r.cloud_id = c.id AND r.ended_at IS NULL), -1)::bigint AS RUN_SECONDS, "
+			+ "coalesce((SELECT round(extract(epoch FROM now() - l.last_used_at)) FROM wealth_render_laptops l WHERE l.id = c.laptop_id AND l.revoked_at IS NULL), -1)::bigint AS SILENT_SECONDS ";
+
+	public static final String FIND = "SELECT " + COLUMNS + "FROM wealth_render_clouds c WHERE c.user_id = ?::uuid AND c.provider = 'kaggle'";
+
+	public static final String FIND_ALL = "SELECT " + COLUMNS + "FROM wealth_render_clouds c JOIN wealth_users u ON u.id = c.user_id WHERE c.provider = 'kaggle' AND u.active ORDER BY c.created_at";
+
+	public static final String SAVE = "INSERT INTO wealth_render_clouds (user_id, provider, account, key_enc, key_hint, hours_max, video) VALUES (?::uuid, 'kaggle', ?, ?, ?, ?, ?) "
+			+ "ON CONFLICT (user_id, provider) DO UPDATE SET account = EXCLUDED.account, key_enc = EXCLUDED.key_enc, key_hint = EXCLUDED.key_hint, hours_max = EXCLUDED.hours_max, "
+			+ "video = EXCLUDED.video, state = 'ready', note = NULL";
+
+	public static final String SAVE_SETTINGS = "UPDATE wealth_render_clouds SET hours_max = ?, video = ? WHERE user_id = ?::uuid AND provider = 'kaggle'";
+
+	public static final String SAVE_STATE = "UPDATE wealth_render_clouds SET state = ?, note = ? WHERE id = ?::uuid";
+
+	public static final String SAVE_LAPTOP = "UPDATE wealth_render_clouds SET laptop_id = ?::uuid WHERE id = ?::uuid";
+
+	public static final String DELETE = "DELETE FROM wealth_render_clouds WHERE user_id = ?::uuid AND provider = 'kaggle'";
+
+	// The index on open sessions lets only one in.
+	public static final String OPEN_RUN = "INSERT INTO wealth_render_cloud_runs (cloud_id, why) VALUES (?::uuid, ?) ON CONFLICT DO NOTHING";
+
+	public static final String CLOSE_RUN = "UPDATE wealth_render_cloud_runs SET ended_at = now(), ended_as = ?, card = ? WHERE cloud_id = ?::uuid AND ended_at IS NULL";
+
+	public static final String LAST_RUN = "SELECT to_char(started_at" + IST + " AS STARTED_AT, coalesce(to_char(ended_at" + IST + ", '') AS ENDED_AT, why AS WHY, coalesce(card, '') AS CARD, "
+			+ "coalesce(ended_as, '') AS ENDED_AS FROM wealth_render_cloud_runs WHERE cloud_id = ?::uuid ORDER BY started_at DESC LIMIT 1";
+
+	// Parts of the user's open video that no laptop took for five minutes.
+	public static final String WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes'";
+
+	// The row works again with a new key; what the last session said about itself is dropped.
+	public static final String NEW_KEY = "UPDATE wealth_render_laptops SET key_hash = ?, key_hint = ?, revoked_at = NULL, health = NULL, last_used_at = NULL WHERE id = ?::uuid AND user_id = ?::uuid";
+
+	public static final String LAPTOP_HEALTH = "SELECT coalesce(health, '') FROM wealth_render_laptops WHERE id = ?::uuid";
+
+	public static final String WORKING_ON = "SELECT j.title AS TITLE, p.part_no AS PART_NO, j.parts AS PARTS FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id "
+			+ "WHERE p.laptop_id = ?::uuid AND p.state = 'rendering' AND j.status = 'open' ORDER BY p.part_no LIMIT 1";
+}
