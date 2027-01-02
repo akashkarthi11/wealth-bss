@@ -12,12 +12,12 @@ public final class VideoShotQueryConstants {
 			+ "coalesce(c.languages ->> 0, 'en') AS LANGUAGE, coalesce(c.languages::text, '[]') AS LANGUAGES, coalesce(c.topic, '') AS TOPIC, c.title AS CHANNEL "
 			+ "FROM wealth_video_ideas i JOIN wealth_video_channels c ON c.id = i.channel_id WHERE c.user_id = ?::uuid AND i.id = ?::uuid AND i.status IN ('approved', 'built')";
 
-	public static final String FIND_SHOTS = "SELECT n AS N, seconds AS SECONDS, array_to_string(who, ',') AS WHO, form AS FORM, action AS ACTION, say AS SAY FROM wealth_video_shots WHERE idea_id = ?::uuid ORDER BY n";
+	public static final String FIND_SHOTS = "SELECT n AS N, seconds AS SECONDS, array_to_string(who, ',') AS WHO, form AS FORM, action AS ACTION, say AS SAY, quality AS QUALITY FROM wealth_video_shots WHERE idea_id = ?::uuid ORDER BY n";
 
 	// The shots as JSON rows: each is written or changed, and DROP_SHOTS_AFTER then removes the ones past the last.
-	public static final String SAVE_SHOTS = "INSERT INTO wealth_video_shots (idea_id, n, seconds, who, form, action, say) "
-			+ "SELECT ?::uuid, r.n, r.seconds, coalesce(r.who, '{}')::uuid[], r.form, r.action, r.say FROM jsonb_to_recordset(?::jsonb) AS r(n smallint, seconds smallint, who text[], form smallint, action text, say text) "
-			+ "ON CONFLICT (idea_id, n) DO UPDATE SET seconds = EXCLUDED.seconds, who = EXCLUDED.who, form = EXCLUDED.form, action = EXCLUDED.action, say = EXCLUDED.say, updated_at = now()";
+	public static final String SAVE_SHOTS = "INSERT INTO wealth_video_shots (idea_id, n, seconds, who, form, action, say, quality) "
+			+ "SELECT ?::uuid, r.n, r.seconds, coalesce(r.who, '{}')::uuid[], r.form, r.action, r.say, r.quality FROM jsonb_to_recordset(?::jsonb) AS r(n smallint, seconds smallint, who text[], form smallint, action text, say text, quality text) "
+			+ "ON CONFLICT (idea_id, n) DO UPDATE SET seconds = EXCLUDED.seconds, who = EXCLUDED.who, form = EXCLUDED.form, action = EXCLUDED.action, say = EXCLUDED.say, quality = EXCLUDED.quality, updated_at = now()";
 
 	public static final String DROP_SHOTS_AFTER = "DELETE FROM wealth_video_shots WHERE idea_id = ?::uuid AND n > ?";
 
@@ -77,6 +77,17 @@ public final class VideoShotQueryConstants {
 	// What the voice of a job's video says, shot by shot.
 	public static final String FIND_LINES = "SELECT s.n AS N, s.seconds AS SECONDS, s.say AS SAY, i.voice AS VOICE, coalesce(c.languages ->> 0, 'en') AS LANGUAGE FROM wealth_render_jobs j "
 			+ "JOIN wealth_video_ideas i ON i.id = j.idea_id JOIN wealth_video_channels c ON c.id = i.channel_id JOIN wealth_video_shots s ON s.idea_id = i.id WHERE j.id = ?::uuid AND s.n <= j.parts ORDER BY s.n";
+
+	// "Make by itself" (migration 0187).
+	public static final String FIND_AUTO = "SELECT i.auto AS AUTO, i.auto_note AS NOTE FROM wealth_video_ideas i JOIN wealth_video_channels c ON c.id = i.channel_id WHERE c.user_id = ?::uuid AND i.id = ?::uuid";
+
+	public static final String SAVE_AUTO = "UPDATE wealth_video_ideas i SET auto = ?, auto_note = '', auto_fails = 0, auto_at = NULL FROM wealth_video_channels c "
+			+ "WHERE c.id = i.channel_id AND c.user_id = ?::uuid AND i.id = ?::uuid AND i.status IN ('approved', 'built')";
+
+	public static final String FIND_AUTO_DUE = "SELECT c.user_id::text AS USER_ID, i.id::text AS ID, i.auto_fails AS FAILS FROM wealth_video_ideas i JOIN wealth_video_channels c ON c.id = i.channel_id "
+			+ "WHERE i.auto AND i.status IN ('approved', 'built') AND (i.auto_at IS NULL OR i.auto_at < now() - interval '5 minutes') ORDER BY i.auto_at NULLS FIRST LIMIT 5";
+
+	public static final String AUTO_STEP = "UPDATE wealth_video_ideas SET auto_at = now(), auto_note = ?, auto_fails = CASE WHEN ? THEN 0 ELSE auto_fails + 1 END, auto = auto AND NOT ? WHERE id = ?::uuid";
 
 	public static final String SAVE_UPLOAD_NOTE = "UPDATE wealth_video_uploads SET note = ? WHERE idea_id = ?::uuid AND state <> 'released'";
 

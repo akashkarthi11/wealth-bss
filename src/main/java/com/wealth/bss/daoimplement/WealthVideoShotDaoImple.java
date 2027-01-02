@@ -34,7 +34,7 @@ public class WealthVideoShotDaoImple extends WealthBaseDaoImple implements IfWea
 	@Override
 	public List<Shot> findShots(String ideaId) {
 		return jdbcTemplate.query(VideoShotQueryConstants.FIND_SHOTS,
-				(rs, n) -> new Shot(rs.getInt("N"), rs.getInt("SECONDS"), ids(rs.getString("WHO")), rs.getInt("FORM"), rs.getString("ACTION"), rs.getString("SAY")), ideaId);
+				(rs, n) -> new Shot(rs.getInt("N"), rs.getInt("SECONDS"), ids(rs.getString("WHO")), rs.getInt("FORM"), rs.getString("ACTION"), rs.getString("SAY"), rs.getString("QUALITY")), ideaId);
 	}
 
 	@Override
@@ -50,6 +50,7 @@ public class WealthVideoShotDaoImple extends WealthBaseDaoImple implements IfWea
 			row.put("form", shot.form());
 			row.put("action", shot.action());
 			row.put("say", shot.say());
+			row.put("quality", shot.quality());
 			rows.add(row);
 		}
 		try {
@@ -149,6 +150,28 @@ public class WealthVideoShotDaoImple extends WealthBaseDaoImple implements IfWea
 	public List<Brief> findBriefs(String userId) {
 		return jdbcTemplate.query(VideoShotQueryConstants.BRIEF, (rs, n) -> new Brief(rs.getString("ID"), rs.getInt("SHOTS"), rs.getInt("SECONDS"), rs.getBoolean("VOICE"), rs.getString("KIND"),
 				rs.getInt("FAILED"), rs.getString("UPLOAD_NOTE"), rs.getString("UPLOAD_BY"), rs.getString("YOUTUBE_ID")), userId);
+	}
+
+	@Override
+	public Auto findAuto(String userId, String ideaId) {
+		return jdbcTemplate.query(VideoShotQueryConstants.FIND_AUTO, (rs, n) -> new Auto(rs.getBoolean("AUTO"), rs.getString("NOTE")), userId, ideaId).stream().findFirst().orElse(null);
+	}
+
+	@Override
+	public boolean saveAuto(String userId, String ideaId, boolean on) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoShotQueryConstants.SAVE_AUTO, on, userId, ideaId) == 1;
+	}
+
+	@Override
+	public List<AutoDue> findAutoDue() {
+		return jdbcTemplate.query(VideoShotQueryConstants.FIND_AUTO_DUE, (rs, n) -> new AutoDue(rs.getString("USER_ID"), rs.getString("ID"), rs.getInt("FAILS")));
+	}
+
+	@Override
+	public void autoStep(String ideaId, String note, boolean ok, boolean off) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		jdbcTemplate.update(VideoShotQueryConstants.AUTO_STEP, note == null ? "" : note, ok, off, ideaId);
 	}
 
 	@Override

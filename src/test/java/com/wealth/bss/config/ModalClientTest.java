@@ -71,7 +71,18 @@ class ModalClientTest {
 		assertEquals("https://wealth.example", sent.path("site").asText());
 		assertEquals("wrk_made-up", sent.path("key").asText());
 		assertEquals(10, sent.path("idle").asInt());
+		assertEquals("parts", sent.path("work").asText());
 		assertFalse(body.get().contains(WORKER_KEY));
+	}
+
+	@Test
+	void aStartForShotsSaysSo() throws IOException {
+		assertEquals(KaggleClient.Answer.OK, client.startShots("meera-videos", WORKER_KEY, "https://wealth.example", "wrk_made-up", 3).answer());
+		assertEquals("shots", new ObjectMapper().readTree(body.get()).path("work").asText());
+		assertFalse(new ObjectMapper().readTree(body.get()).has("high"));
+		assertEquals(KaggleClient.Answer.OK, client.startShotsBig("meera-videos", WORKER_KEY, "https://wealth.example", "wrk_made-up", 3).answer());
+		assertEquals("shots", new ObjectMapper().readTree(body.get()).path("work").asText());
+		assertTrue(new ObjectMapper().readTree(body.get()).path("high").asBoolean());
 	}
 
 	@Test

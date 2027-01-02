@@ -97,6 +97,11 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	}
 
 	@Override
+	public boolean openRun(String id, String why, int costTimes) {
+		return jdbcTemplate.update(RenderCloudQueryConstants.OPEN_RUN_TIMES, id, why, costTimes) == 1;
+	}
+
+	@Override
 	public void closeRun(String id, String endedAs, String card) {
 		jdbcTemplate.update(RenderCloudQueryConstants.CLOSE_RUN, endedAs, card, id);
 	}
@@ -116,6 +121,18 @@ public class WealthRenderCloudDaoImple extends WealthBaseDaoImple implements IfW
 	@Override
 	public int waitingFor(String userId, String laptopId) {
 		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.WAITING_FOR, Integer.class, userId, laptopId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
+	public int shotsWaiting(String userId, String laptopId) {
+		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.SHOTS_WAITING, Integer.class, userId, laptopId);
+		return count == null ? 0 : count;
+	}
+
+	@Override
+	public int hardShotsWaiting(String userId) {
+		Integer count = jdbcTemplate.queryForObject(RenderCloudQueryConstants.HARD_SHOTS_WAITING, Integer.class, userId);
 		return count == null ? 0 : count;
 	}
 

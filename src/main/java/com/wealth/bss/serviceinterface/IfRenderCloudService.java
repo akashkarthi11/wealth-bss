@@ -21,6 +21,13 @@ public interface IfRenderCloudService {
 
 	List<Device> devices(String userId);
 
+	// Modal as the maker of AI shots. state: ready, starting, working or problem; starts: the app may start it now; note: why not, or what it said last.
+	record ShotMaker(String state, boolean starts, String note, long usedCents, long maxCents) {
+	}
+
+	// Null when the user has no Modal account.
+	ShotMaker shotMaker(String userId);
+
 	// The laptop row that stands for the account among a planned video's ticked devices, made when there is none; null when the id is no account of the user.
 	String deviceFor(String userId, String id);
 }

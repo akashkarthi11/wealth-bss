@@ -11,7 +11,11 @@ public interface IfWealthVideoShotDao {
 	}
 
 	// who: at most two character ids. form: which form of the first one. say: the voice's words, may be empty.
-	record Shot(int n, int seconds, List<String> who, int form, String action, String say) {
+	// quality: "high" for a shot that needs the better model, else "low".
+	record Shot(int n, int seconds, List<String> who, int form, String action, String say, String quality) {
+		public Shot(int n, int seconds, List<String> who, int form, String action, String say) {
+			this(n, seconds, who, form, action, say, "low");
+		}
 	}
 
 	record Job(String id, String status, int parts, int fps, long videoBytes, String joinNote) {
@@ -33,6 +37,14 @@ public interface IfWealthVideoShotDao {
 	}
 
 	record Upload(String state, String keyId, String youtubeId, String note) {
+	}
+
+	// "Make by itself" of a planned video: whether it is on, and what its last step said.
+	record Auto(boolean on, String note) {
+	}
+
+	// A planned video whose next step is due. fails: how many steps in a row did not work.
+	record AutoDue(String userId, String ideaId, int fails) {
 	}
 
 	// Null when the video is not the user's or no longer planned.
@@ -85,4 +97,15 @@ public interface IfWealthVideoShotDao {
 
 	// The live upload of a planned video, or null.
 	Upload findUpload(String ideaId);
+
+	Auto findAuto(String userId, String ideaId);
+
+	// Switching it on or off starts its count and its note afresh.
+	boolean saveAuto(String userId, String ideaId, boolean on);
+
+	// At most five planned videos whose last step is five minutes old, every user's.
+	List<AutoDue> findAutoDue();
+
+	// What a step ended with. ok clears the failure count; off switches "make by itself" off.
+	void autoStep(String ideaId, String note, boolean ok, boolean off);
 }

@@ -37,10 +37,28 @@ public class ModalClient {
 
 	// Starts one session: the worker renders waiting parts with the render key and stops by itself after idle minutes without work.
 	public Result start(String account, String key, String site, String renderKey, int idleMinutes) {
+		return start(account, key, site, renderKey, idleMinutes, "parts", false);
+	}
+
+	// The same for a session that makes the shots of AI videos with the small Wan model.
+	public Result startShots(String account, String key, String site, String renderKey, int idleMinutes) {
+		return start(account, key, site, renderKey, idleMinutes, "shots", false);
+	}
+
+	// The same on the larger card, which can hold the better model for shots marked high.
+	public Result startShotsBig(String account, String key, String site, String renderKey, int idleMinutes) {
+		return start(account, key, site, renderKey, idleMinutes, "shots", true);
+	}
+
+	private Result start(String account, String key, String site, String renderKey, int idleMinutes, String work, boolean high) {
 		ObjectNode body = mapper.createObjectNode();
 		body.put("site", site);
 		body.put("key", renderKey);
 		body.put("idle", idleMinutes);
+		body.put("work", work);
+		if (high) {
+			body.put("high", true);
+		}
 		return send("start", false, account, key, builder -> builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString())).build(), "/start");
 	}
 

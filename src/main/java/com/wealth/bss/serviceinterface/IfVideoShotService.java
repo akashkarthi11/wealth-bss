@@ -10,7 +10,7 @@ public interface IfVideoShotService {
 
 	boolean handles(String call);
 
-	// The owner's calls: shots-view, -write, -save, -voice, -start, -stop, -retry, -remake, -rejoin, -clip. The menu was already checked.
+	// The owner's calls: shots-view, -write, -save, -voice, -start, -stop, -retry, -remake, -rejoin, -clip, -auto. The menu was already checked.
 	AiCallResultDto owner(String userId, String call, Map<String, Object> data);
 
 	// For the Videos waiting list, by planned video.

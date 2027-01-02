@@ -2,6 +2,7 @@ package com.wealth.bss.serviceimplement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -69,6 +70,7 @@ class RenderCloudModalTest {
 		when(kaggle.owner(anyString(), anyString())).thenReturn("");
 		when(modal.check(anyString(), anyString())).thenReturn(OK);
 		when(modal.start(anyString(), anyString(), anyString(), anyString(), anyInt())).thenReturn(OK);
+		when(modal.startShots(anyString(), anyString(), anyString(), anyString(), anyInt())).thenReturn(OK);
 		when(modal.stop(anyString(), anyString())).thenReturn(OK);
 		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, modal, CENTS_HOUR, cipher, context, "https://wealth.example", Runnable::run);
 	}
@@ -264,6 +266,57 @@ class RenderCloudModalTest {
 		assertEquals("Modal", devices.get(0).name());
 		assertTrue(devices.get(0).starts());
 		assertEquals("laptop", service.deviceFor("user", MODAL_ID));
+	}
+
+	@Test
+	void waitingShotsStartModalAndNeverKaggle() {
+		Cloud kaggleFree = kaggleRow("ready");
+		Cloud modalFree = modalRow("ready", null, 25, 0, -1, -1);
+		when(dao.findAll()).thenReturn(List.of(kaggleFree, modalFree));
+		when(dao.shotsWaiting(eq("user"), any())).thenReturn(4);
+		service.tick();
+		verify(modal).startShots(anyString(), anyString(), eq("https://wealth.example"), anyString(), eq(RenderCloudServiceImple.SHOTS_IDLE_MINUTES));
+		verify(modal, never()).start(anyString(), anyString(), anyString(), anyString(), anyInt());
+		verify(kaggle, never()).push(anyString(), anyString(), anyString(), anyString(), anyString());
+		// The run's reason is one the table takes.
+		verify(dao).openRun(MODAL_ID, "work");
+	}
+
+	@Test
+	void aHardShotStartsTheLargerCardAndItsMinutesCountDouble() {
+		when(dao.findAll()).thenReturn(List.of(modalRow("ready", null, 25, 0, -1, -1)));
+		when(dao.shotsWaiting(eq("user"), any())).thenReturn(4);
+		when(dao.hardShotsWaiting("user")).thenReturn(1);
+		when(dao.openRun(anyString(), anyString(), anyInt())).thenReturn(true);
+		when(modal.startShotsBig(anyString(), anyString(), anyString(), anyString(), anyInt())).thenReturn(OK);
+		service.tick();
+		verify(modal).startShotsBig(anyString(), anyString(), eq("https://wealth.example"), anyString(), eq(RenderCloudServiceImple.SHOTS_IDLE_MINUTES));
+		verify(modal, never()).startShots(anyString(), anyString(), anyString(), anyString(), anyInt());
+		verify(dao).openRun(MODAL_ID, "work", 2);
+		verify(dao, never()).openRun(anyString(), anyString());
+	}
+
+	@Test
+	void shotsDoNotStartModalPastItsMoneyOrWhenSwitchedOffOrAlreadyOn() {
+		when(dao.shotsWaiting(eq("user"), any())).thenReturn(4);
+		for (Cloud cloud : List.of(modalRow("ready", null, 25, 25 * 60, -1, -1), modalRow("problem", null, 25, 0, -1, -1), modalRow("working", "laptop", 25, 10, 600, 20))) {
+			when(dao.findAll()).thenReturn(List.of(cloud));
+			service.tick();
+		}
+		verify(modal, never()).startShots(anyString(), anyString(), anyString(), anyString(), anyInt());
+	}
+
+	@Test
+	void theShotMakerSaysWhetherItMayStartAndWhatIsLeft() {
+		assertNull(service.shotMaker("user"));
+		savedModal(modalRow("ready", null, 25, 60, -1, -1));
+		IfRenderCloudService.ShotMaker maker = service.shotMaker("user");
+		assertTrue(maker.starts());
+		assertEquals(100, maker.usedCents());
+		assertEquals(2500, maker.maxCents());
+		savedModal(modalRow("ready", null, 25, 25 * 60, -1, -1));
+		assertFalse(service.shotMaker("user").starts());
+		assertEquals(RenderCloudServiceImple.NOTE_MONEY, service.shotMaker("user").note());
 	}
 
 	@Test

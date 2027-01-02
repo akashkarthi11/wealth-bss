@@ -443,6 +443,7 @@ public class RenderServiceImple implements IfRenderService {
 		data.put("action", one.action());
 		data.put("say", one.say());
 		data.put("form", one.form());
+		data.put("quality", one.quality());
 		data.put("characters", characters.aiBrief(key.userId(), one.who()));
 		return result("shot-next", "ok", "", data);
 	}

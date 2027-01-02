@@ -65,12 +65,17 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	// A session that makes an AI video trial; the run is kept as a test.
 	static final String WHY_TRIAL = "trial";
 	static final String WHY_TEST = "test";
+	// A Modal session that makes AI shots; the run is kept as work.
+	static final String WHY_SHOTS = "shots";
+	static final int BIG_COST_TIMES = 2;
+	static final String WHY_WORK = "work";
 	static final int MOST = 3;
 	static final String DEFAULT_SITE = "https://wealthapp-pro.vercel.app";
 	static final int HOURS_DEFAULT = 25;
 	static final int HOURS_MAX = 30;
 	static final int IDLE_MINUTES = 10;
 	static final int CLEAR_TRIES = 3;
+	static final int SHOTS_IDLE_MINUTES = 3;
 	// A laptop row that called in this long ago is at work.
 	static final long HEARD_SECONDS = 150;
 	static final long START_LIMIT_SECONDS = 20 * 60;
@@ -161,7 +166,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	private final IfWealthCharacterDao characterDao;
 	private final KaggleClient kaggle;
 	private final ModalClient modal;
-	// What an hour of a Modal session costs, in cents, rounded up.
+	// What an hour of a Modal session costs, in cents, rounded up: the dearer one, which makes AI shots.
 	private final int centsHour;
 	private final SettingsCipher cipher;
 	private final IfRequestContextService requestContextService;
@@ -173,7 +178,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 
 	@Autowired
 	public RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, ModalClient modal, SettingsCipher cipher,
-			IfRequestContextService requestContextService, @Value("${WEALTH_PUBLIC_URL:}") String publicUrl, @Value("${WEALTH_MODAL_CENTS_HOUR:100}") int centsHour) {
+			IfRequestContextService requestContextService, @Value("${WEALTH_PUBLIC_URL:}") String publicUrl, @Value("${WEALTH_MODAL_CENTS_HOUR:150}") int centsHour) {
 		this(dao, renderDao, characterDao, kaggle, modal, centsHour, cipher, requestContextService, publicUrl, Executors.newSingleThreadExecutor(runnable -> {
 			Thread thread = new Thread(runnable, "render-cloud");
 			thread.setDaemon(true);
@@ -508,6 +513,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		if (free.isEmpty()) {
 			return;
 		}
+		shots(userId, free);
 		long need = dao.waiting(userId) - spare;
 		// Kaggle is free of charge, so it goes first; Modal takes what is left.
 		free.sort(Comparator.comparing(RenderCloudServiceImple::isModal).thenComparingLong(Cloud::usedMinutes));
@@ -520,11 +526,35 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 				if (dao.waitingFor(userId, cloud.laptopId()) <= 0) {
 					continue;
 				}
-				need -= NOTE_STARTED.equals(start(cloud, "work")) ? 1 : 0;
+				need -= NOTE_STARTED.equals(start(cloud, WHY_WORK)) ? 1 : 0;
 			} catch (RuntimeException e) {
 				LOGGER.error("Online graphics start failed: " + e.getClass().getSimpleName());
 			}
 		}
+	}
+
+	// Shots of an AI video go to Modal only; an account started for them takes no video part.
+	private void shots(String userId, List<Cloud> free) {
+		for (Cloud cloud : List.copyOf(free)) {
+			try {
+				if (isModal(cloud) && dao.shotsWaiting(userId, cloud.laptopId()) > 0) {
+					free.remove(cloud);
+					start(cloud, WHY_SHOTS);
+				}
+			} catch (RuntimeException e) {
+				LOGGER.error("Modal start for shots failed: " + e.getClass().getSimpleName());
+			}
+		}
+	}
+
+	@Override
+	public ShotMaker shotMaker(String userId) {
+		Cloud cloud = dao.findModal(userId).stream().findFirst().orElse(null);
+		if (cloud == null) {
+			return null;
+		}
+		boolean left = hoursLeft(cloud);
+		return new ShotMaker(cloud.state(), READY.equals(cloud.state()) && cloud.video() && left, left ? cloud.note() == null ? "" : cloud.note() : NOTE_MONEY, cents(cloud), cloud.moneyMax() * 100L);
 	}
 
 	private boolean rendering(Cloud cloud) {
@@ -612,8 +642,10 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			dao.saveState(cloud.id(), PROBLEM, NOTE_UNREADABLE);
 			return NOTE_UNREADABLE;
 		}
-		boolean trial = WHY_TRIAL.equals(why);
-		if (!dao.openRun(cloud.id(), trial ? WHY_TEST : why)) {
+		boolean trial = WHY_TRIAL.equals(why), shots = WHY_SHOTS.equals(why);
+		// A shot marked for the better model needs the larger card, whose minutes count double.
+		boolean big = shots && isModal(cloud) && dao.hardShotsWaiting(cloud.userId()) > 0;
+		if (!(big ? dao.openRun(cloud.id(), WHY_WORK, BIG_COST_TIMES) : dao.openRun(cloud.id(), trial ? WHY_TEST : shots ? WHY_WORK : why))) {
 			return NOTE_RUNNING;
 		}
 		byte[] bytes = new byte[32];
@@ -628,7 +660,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		// Only a trial session may take character work, and only until it ends.
 		dao.setDesign(laptopId, trial);
 		if (isModal(cloud)) {
-			return started(cloud, laptopId, modal.start(cloud.account(), key, site, renderKey, IDLE_MINUTES));
+			return started(cloud, laptopId, big ? modal.startShotsBig(cloud.account(), key, site, renderKey, SHOTS_IDLE_MINUTES)
+					: shots ? modal.startShots(cloud.account(), key, site, renderKey, SHOTS_IDLE_MINUTES) : modal.start(cloud.account(), key, site, renderKey, IDLE_MINUTES));
 		}
 		String script = (trial ? TRIAL : WORKER).replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES)).replace("@@MODEL@@", String.valueOf(model));
 		// A name saved wrongly is put right here; when another row already has the real name, only this start uses it.

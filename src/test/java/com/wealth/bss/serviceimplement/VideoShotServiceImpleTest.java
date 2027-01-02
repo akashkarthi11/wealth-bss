@@ -71,6 +71,21 @@ class VideoShotServiceImpleTest {
 	}
 
 	@Test
+	void theViewTellsWhatModalNeedsForTheShots() {
+		assertFalse(call("shots-view", Map.of()).getData().containsKey("modal"));
+		com.wealth.bss.serviceinterface.IfRenderCloudService cloud = mock(com.wealth.bss.serviceinterface.IfRenderCloudService.class);
+		service.setCloud(cloud);
+		assertFalse(call("shots-view", Map.of()).getData().containsKey("modal"));
+		when(cloud.shotMaker(USER)).thenReturn(new com.wealth.bss.serviceinterface.IfRenderCloudService.ShotMaker("ready", true, "", 82, 2500));
+		when(dao.findShots(IDEA)).thenReturn(List.of(new Shot(1, 5, List.of(), 1, "River", ""), new Shot(2, 8, List.of(), 1, "Hill", "")));
+		Map<?, ?> modal = (Map<?, ?>) call("shots-view", Map.of()).getData().get("modal");
+		assertEquals(2418L, modal.get("leftCents"));
+		// Three pieces of five seconds.
+		assertEquals(87, modal.get("costCents"));
+		assertEquals(35, modal.get("minutes"));
+	}
+
+	@Test
 	void theWritersAnswerIsRepairedIntoShots() {
 		List<Map<String, Object>> cast = List.of(Map.of("id", ARUN, "name", "Arun", "forms", List.of("Normal", "Rain coat")), Map.of("id", MEENA, "name", "Meena", "forms", List.of("Normal")));
 		List<Shot> shots = VideoShotServiceImple.read("Sure!\n{\"shots\":[{\"seconds\":5,\"who\":[\"ARUN\",\"Stranger\",\"Meena\",\"Arun\"],\"form\":\"rain coat\",\"action\":\" He  walks \",\"say\":\"x\"},"
@@ -81,6 +96,44 @@ class VideoShotServiceImpleTest {
 		assertEquals(List.of(), VideoShotServiceImple.read("no json here", cast, 2));
 		assertEquals(List.of(), VideoShotServiceImple.read("{broken", cast, 2));
 		assertEquals(List.of(), VideoShotServiceImple.read(null, cast, 2));
+	}
+
+	@Test
+	void aShotSaysWhetherItNeedsTheBetterModel() {
+		List<Map<String, Object>> cast = List.of(Map.of("id", ARUN, "name", "Arun", "forms", List.of("Normal"), "on", true));
+		List<Shot> shots = VideoShotServiceImple.read("{\"shots\":[{\"action\":\"Face close up\",\"quality\":\" HIGH \"},{\"action\":\"River\",\"quality\":\"best\"},{\"action\":\"Hill\"}]}", cast, 3);
+		assertEquals(List.of("high", "low", "low"), shots.stream().map(Shot::quality).toList());
+		assertTrue(VideoShotServiceImple.prompt(idea(30), cast, 6).contains("\"quality\":\"low\""));
+		// One hard shot puts the session on the larger card: start 25 cents, 100 for the hard piece, 35 for the other.
+		List<Shot> two = List.of(new Shot(1, 5, List.of(), 1, "Fire", "", "high"), new Shot(2, 5, List.of(), 1, "River", ""));
+		assertEquals(160, VideoShotServiceImple.costCents(two));
+		assertEquals(32, VideoShotServiceImple.minutes(two));
+	}
+
+	@Test
+	void makeByItselfIsSwitchedOnlyForAnAiVideoAndShownInTheView() {
+		when(dao.findAuto(USER, IDEA)).thenReturn(new IfWealthVideoShotDao.Auto(true, "Shots written."));
+		AiCallResultDto on = call("shots-auto", Map.of("auto", true));
+		assertEquals(VideoShotServiceImple.NOTE_AUTO_ON, on.getNote());
+		verify(dao).saveAuto(USER, IDEA, true);
+		assertEquals(true, on.getData().get("auto"));
+		assertEquals("Shots written.", on.getData().get("autoNote"));
+		assertEquals(VideoShotServiceImple.NOTE_AUTO_OFF, call("shots-auto", Map.of()).getNote());
+		verify(dao).saveAuto(USER, IDEA, false);
+		// A video that is not an AI video cannot be switched on.
+		when(makeDao.findChannels(USER)).thenReturn(List.of());
+		assertEquals(VideoShotServiceImple.NOTE_NOT_AI, call("shots-auto", Map.of("auto", true)).getNote());
+		verify(dao, org.mockito.Mockito.times(1)).saveAuto(USER, IDEA, true);
+	}
+
+	@Test
+	void savingKeepsTheNeedOfEachShot() {
+		Map<String, Object> hard = new LinkedHashMap<>(shot(5, "Fire", List.of()));
+		hard.put("quality", "high");
+		Map<String, Object> odd = new LinkedHashMap<>(shot(5, "River", List.of()));
+		odd.put("quality", "best");
+		assertTrue(call("shots-save", Map.of("shots", List.of(hard, odd, shot(5, "Hill", List.of())))).isOk());
+		verify(dao).saveShots(IDEA, List.of(new Shot(1, 5, List.of(), 1, "Fire", "", "high"), new Shot(2, 5, List.of(), 1, "River", ""), new Shot(3, 5, List.of(), 1, "Hill", "")));
 	}
 
 	@Test

@@ -22,6 +22,7 @@ import com.wealth.bss.common.model.dao.IfWealthVideoShotDao;
 import com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Idea;
 import com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Job;
 import com.wealth.bss.common.model.dao.IfWealthVideoShotDao.Shot;
+import com.wealth.bss.serviceinterface.IfRenderCloudService;
 import com.wealth.bss.serviceinterface.IfRenderService;
 import com.wealth.bss.serviceinterface.IfVideoShotService;
 import com.wealth.common.logger.KarthiLogger;
@@ -42,6 +43,9 @@ public class VideoShotServiceImple implements IfVideoShotService {
 	static final int FORMS = 3;
 	static final int ACTION_MAX = 600;
 	static final int SAY_MAX = 300;
+	// A shot marked high is made with the better model where a machine can hold it.
+	static final String LOW = "low";
+	static final String HIGH = "high";
 	static final int STORY_MAX = 12000;
 	// The length the AI writes for when the video has none of its own.
 	static final int LENGTH_USUAL = 60;
@@ -71,6 +75,8 @@ public class VideoShotServiceImple implements IfVideoShotService {
 	static final String NOTE_UPLOADING = "This video is on its way to YouTube. It cannot change now.";
 	static final String NOTE_NO_CLIP = "This clip is not here yet.";
 	static final String NOTE_UNKNOWN = "There is no such call.";
+	static final String NOTE_AUTO_ON = "On. The app now writes the shots, has the clips made, joins them and uploads the video as Private. It goes public at the time the app sets, without asking you again.";
+	static final String NOTE_AUTO_OFF = "Off. Nothing more happens by itself.";
 
 	private static final String SYSTEM = "You plan the shots of a short video that an AI video model makes clip by clip. Answer with one JSON object only, no other text.";
 
@@ -79,10 +85,17 @@ public class VideoShotServiceImple implements IfVideoShotService {
 	private final IfWealthCharacterDao characterDao;
 	private final IfRenderService render;
 	private final ChatClient chat;
+	// Modal makes the shots when no laptop does; null in tests that do not need it.
+	private IfRenderCloudService cloud;
 
 	@Autowired
 	public VideoShotServiceImple(IfWealthVideoShotDao dao, IfWealthVideoMakeDao makeDao, IfWealthCharacterDao characterDao, IfRenderService render, ObjectProvider<ChatClient.Builder> chat) {
 		this(dao, makeDao, characterDao, render, built(chat));
+	}
+
+	@Autowired(required = false)
+	void setCloud(IfRenderCloudService cloud) {
+		this.cloud = cloud;
 	}
 
 	VideoShotServiceImple(IfWealthVideoShotDao dao, IfWealthVideoMakeDao makeDao, IfWealthCharacterDao characterDao, IfRenderService render, ChatClient chat) {
@@ -128,6 +141,8 @@ public class VideoShotServiceImple implements IfVideoShotService {
 			case "shots-voice":
 				dao.saveVoice(userId, ideaId, Boolean.TRUE.equals(data.get("voice")));
 				return view(userId, dao.findIdea(userId, ideaId), true, NOTE_SAVED);
+			case "shots-auto":
+				return auto(userId, idea, Boolean.TRUE.equals(data.get("auto")));
 			case "shots-start":
 				return start(userId, idea);
 			case "shots-stop":
@@ -192,6 +207,9 @@ public class VideoShotServiceImple implements IfVideoShotService {
 		data.put("lengthSeconds", idea.lengthSeconds());
 		data.put("voice", idea.voice());
 		data.put("canWrite", chat != null);
+		IfWealthVideoShotDao.Auto auto = dao.findAuto(userId, idea.id());
+		data.put("auto", auto != null && auto.on());
+		data.put("autoNote", auto == null || auto.note() == null ? "" : auto.note());
 		data.put("seconds", shots.stream().mapToInt(Shot::seconds).sum());
 		data.put("shots", shots.stream().map(one -> {
 			Map<String, Object> map = new LinkedHashMap<>();
@@ -201,6 +219,7 @@ public class VideoShotServiceImple implements IfVideoShotService {
 			map.put("form", one.form());
 			map.put("action", one.action());
 			map.put("say", one.say());
+			map.put("quality", one.quality());
 			return map;
 		}).toList());
 		data.put("cast", cast(userId, idea));
@@ -212,6 +231,11 @@ public class VideoShotServiceImple implements IfVideoShotService {
 		limits.put("say", SAY_MAX);
 		limits.put("who", WHO_MAX);
 		data.put("limits", limits);
+		IfRenderCloudService.ShotMaker maker = cloud == null ? null : cloud.shotMaker(userId);
+		if (maker != null) {
+			data.put("modal", Map.of("state", maker.state(), "starts", maker.starts(), "note", maker.note(), "leftCents", Math.max(0, maker.maxCents() - maker.usedCents()),
+					"costCents", costCents(shots), "minutes", minutes(shots)));
+		}
 		if (job != null) {
 			Map<String, Object> made = new LinkedHashMap<>();
 			made.put("id", job.id());
@@ -232,6 +256,26 @@ public class VideoShotServiceImple implements IfVideoShotService {
 			data.put("job", made);
 		}
 		return result(ok, note, data);
+	}
+
+	// The small model makes a piece of five seconds in about ten minutes for 25 cents, after a start of five minutes.
+	// One hard shot puts the whole session on the larger card: the figures for it are a first guess until a real run.
+	static int minutes(List<Shot> shots) {
+		boolean big = shots.stream().anyMatch(VideoShotServiceImple::hard);
+		return shots.isEmpty() ? 0 : 5 + shots.stream().mapToInt(one -> pieces(one) * (hard(one) ? 20 : big ? 7 : 10)).sum();
+	}
+
+	static int costCents(List<Shot> shots) {
+		boolean big = shots.stream().anyMatch(VideoShotServiceImple::hard);
+		return shots.isEmpty() ? 0 : (big ? 25 : 12) + shots.stream().mapToInt(one -> pieces(one) * (hard(one) ? 100 : big ? 35 : 25)).sum();
+	}
+
+	private static int pieces(Shot one) {
+		return one.seconds() > 5 ? 2 : 1;
+	}
+
+	private static boolean hard(Shot one) {
+		return HIGH.equals(one.quality());
 	}
 
 	private boolean aiVideo(String userId, Idea idea) {
@@ -286,8 +330,10 @@ public class VideoShotServiceImple implements IfVideoShotService {
 		text.append("Rules: one simple action and one camera view in each shot; at most two characters in a shot; no text or writing in the picture; ");
 		text.append("\"action\" is in English, at most 300 letters, and says what is seen: place, light, who does what, how the camera moves; ");
 		text.append("\"say\" is what the story teller says during the shot, in ").append(language).append(", at most 12 words, and together the lines tell the whole story; ");
-		text.append("\"who\" lists the names of the characters seen (may be empty); \"form\" is the form of the first character, or \"Normal\".\n");
-		text.append("Answer: {\"shots\":[{\"seconds\":5,\"who\":[\"Name\"],\"form\":\"Normal\",\"action\":\"...\",\"say\":\"...\"}]}");
+		text.append("\"who\" lists the names of the characters seen (may be empty); \"form\" is the form of the first character, or \"Normal\"; ");
+		text.append("\"quality\" is \"high\" only for a shot that is hard for a small video model (a face close to the camera, two characters together, fast movement, ");
+		text.append("fire, water, a crowd, a change of form) and \"low\" for every other shot; most shots are \"low\".\n");
+		text.append("Answer: {\"shots\":[{\"seconds\":5,\"who\":[\"Name\"],\"form\":\"Normal\",\"quality\":\"low\",\"action\":\"...\",\"say\":\"...\"}]}");
 		return text.toString();
 	}
 
@@ -317,7 +363,8 @@ public class VideoShotServiceImple implements IfVideoShotService {
 					}
 				}
 				int seconds = one.path("seconds").asInt(SECONDS_USUAL);
-				shots.add(new Shot(shots.size() + 1, Math.max(SECONDS_MIN, Math.min(SECONDS_MAX, seconds)), who, form, action, cut(one.path("say").asText("").replaceAll("\\s+", " ").trim(), SAY_MAX)));
+				shots.add(new Shot(shots.size() + 1, Math.max(SECONDS_MIN, Math.min(SECONDS_MAX, seconds)), who, form, action, cut(one.path("say").asText("").replaceAll("\\s+", " ").trim(), SAY_MAX),
+						HIGH.equalsIgnoreCase(one.path("quality").asText("").trim()) ? HIGH : LOW));
 			}
 		} catch (IOException e) {
 			return List.of();
@@ -354,7 +401,7 @@ public class VideoShotServiceImple implements IfVideoShotService {
 			if (who.size() > WHO_MAX) {
 				return view(userId, idea, false, NOTE_WHO);
 			}
-			shots.add(new Shot(shots.size() + 1, seconds, who, form, action, say));
+			shots.add(new Shot(shots.size() + 1, seconds, who, form, action, say, HIGH.equals(one.get("quality")) ? HIGH : LOW));
 		}
 		Job job = dao.findJob(userId, idea.id());
 		if (job != null && job.parts() != shots.size()) {
@@ -365,6 +412,15 @@ public class VideoShotServiceImple implements IfVideoShotService {
 			dao.saveVoice(userId, idea.id(), voice);
 		}
 		return view(userId, dao.findIdea(userId, idea.id()), true, NOTE_SAVED);
+	}
+
+	// Switched on only for a video that is set to be made as an AI video: the owner's yes to every step up to the upload.
+	private AiCallResultDto auto(String userId, Idea idea, boolean on) {
+		if (on && !aiVideo(userId, idea)) {
+			return view(userId, idea, false, NOTE_NOT_AI);
+		}
+		dao.saveAuto(userId, idea.id(), on);
+		return view(userId, idea, true, on ? NOTE_AUTO_ON : NOTE_AUTO_OFF);
 	}
 
 	private AiCallResultDto start(String userId, Idea idea) throws IOException {

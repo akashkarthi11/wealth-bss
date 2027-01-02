@@ -13,7 +13,7 @@ public final class RenderCloudQueryConstants {
 			+ "c.state AS STATE, coalesce(c.note, '') AS NOTE, c.laptop_id::text AS LAPTOP_ID, c.person AS PERSON, c.provider AS PROVIDER, c.money_max AS MONEY_MAX, to_char(c.created_at" + IST + " AS CREATED_AT, "
 			+ "coalesce((SELECT round(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at)) / 60) FROM wealth_render_cloud_runs r "
 			+ "WHERE r.cloud_id = c.id AND r.started_at > now() - interval '7 days'), 0)::bigint AS USED_MINUTES, "
-			+ "coalesce((SELECT ceil(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at)) / 60) FROM wealth_render_cloud_runs r "
+			+ "coalesce((SELECT ceil(sum(extract(epoch FROM coalesce(r.ended_at, now()) - r.started_at) * r.cost_times) / 60) FROM wealth_render_cloud_runs r "
 			+ "WHERE r.cloud_id = c.id AND r.started_at >= date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'), 0)::bigint AS MONTH_MINUTES, "
 			+ "coalesce((SELECT round(extract(epoch FROM now() - r.started_at)) FROM wealth_render_cloud_runs r WHERE r.cloud_id = c.id AND r.ended_at IS NULL), -1)::bigint AS RUN_SECONDS, "
 			+ "coalesce((SELECT round(extract(epoch FROM now() - l.last_used_at)) FROM wealth_render_laptops l WHERE l.id = c.laptop_id AND l.revoked_at IS NULL), -1)::bigint AS SILENT_SECONDS ";
@@ -52,6 +52,9 @@ public final class RenderCloudQueryConstants {
 	// The index on open sessions lets only one in.
 	public static final String OPEN_RUN = "INSERT INTO wealth_render_cloud_runs (cloud_id, why) VALUES (?::uuid, ?) ON CONFLICT DO NOTHING";
 
+	// A session on a dearer card: its minutes count cost_times against the month's money (migration 0187).
+	public static final String OPEN_RUN_TIMES = "INSERT INTO wealth_render_cloud_runs (cloud_id, why, cost_times) VALUES (?::uuid, ?, ?) ON CONFLICT DO NOTHING";
+
 	public static final String CLOSE_RUN = "UPDATE wealth_render_cloud_runs SET ended_at = now(), ended_as = ?, card = ? WHERE cloud_id = ?::uuid AND ended_at IS NULL";
 
 	public static final String LAST_RUN = "SELECT to_char(started_at" + IST + " AS STARTED_AT, coalesce(to_char(ended_at" + IST + ", '') AS ENDED_AT, why AS WHY, coalesce(card, '') AS CARD, "
@@ -68,6 +71,16 @@ public final class RenderCloudQueryConstants {
 	public static final String WAITING_FOR = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
 			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'cartoon' AND p.state = 'waiting' AND p.updated_at < now() - interval '5 minutes' "
 			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 OR ?::uuid = ANY(i.film_on))))";
+
+	// Shots of an AI video that no laptop took for two minutes and that this account's laptop row may take.
+	public static final String SHOTS_WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id LEFT JOIN wealth_video_ideas i ON i.id = j.idea_id "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'ai' AND p.state = 'waiting' AND p.tries < 3 AND p.updated_at < now() - interval '2 minutes' "
+			+ "AND (i.id IS NULL OR ((i.film_at IS NULL OR i.film_at <= now()) AND (cardinality(i.film_on) = 0 OR ?::uuid = ANY(i.film_on))))";
+
+	// Waiting shots marked for the better model: one is enough to start the session on the larger card.
+	public static final String HARD_SHOTS_WAITING = "SELECT count(*) FROM wealth_render_parts p JOIN wealth_render_jobs j ON j.id = p.job_id "
+			+ "JOIN wealth_video_shots s ON s.idea_id = j.idea_id AND s.n = p.part_no "
+			+ "WHERE j.user_id = ?::uuid AND j.status = 'open' AND j.kind = 'ai' AND p.state = 'waiting' AND p.tries < 3 AND s.quality = 'high'";
 
 	// The row works again with a new key; what the last session said about itself is dropped.
 	public static final String NEW_KEY = "UPDATE wealth_render_laptops SET name = ?, key_hash = ?, key_hint = ?, revoked_at = NULL, health = NULL, last_used_at = NULL WHERE id = ?::uuid AND user_id = ?::uuid";

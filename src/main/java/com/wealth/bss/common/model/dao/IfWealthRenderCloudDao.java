@@ -59,6 +59,9 @@ public interface IfWealthRenderCloudDao {
 	// False when a session is already open.
 	boolean openRun(String id, String why);
 
+	// The same for a session whose minutes count this many times against the money limit.
+	boolean openRun(String id, String why, int costTimes);
+
 	void closeRun(String id, String endedAs, String card);
 
 	Run lastRun(String id);
@@ -68,6 +71,12 @@ public interface IfWealthRenderCloudDao {
 
 	// Those of them this account may take; laptopId is the account's laptop row, or null when it has none.
 	int waitingFor(String userId, String laptopId);
+
+	// Shots of an AI video this account may take and no laptop took.
+	int shotsWaiting(String userId, String laptopId);
+
+	// Waiting shots of the user's open AI video that are marked for the better model.
+	int hardShotsWaiting(String userId);
 
 	// Gives the laptop row a new key; false when the row is gone.
 	boolean newKey(String userId, String laptopId, String name, String keyHash, String hint);
