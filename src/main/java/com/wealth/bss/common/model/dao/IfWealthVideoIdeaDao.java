@@ -38,6 +38,9 @@ public interface IfWealthVideoIdeaDao {
 	// Moves an idea from one status to another with its planned day (null clears it); false when its status had changed.
 	boolean decide(String id, String from, String to, LocalDate plannedOn);
 
+	// New title and text of an idea still to decide or planned; false when it is neither any more.
+	boolean editIdea(String id, String title, String angle);
+
 	// The planned days, from `from` on, of ideas approved or built.
 	List<LocalDate> findPlannedDays(String channelId, LocalDate from);
 

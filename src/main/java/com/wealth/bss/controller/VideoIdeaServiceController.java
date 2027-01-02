@@ -253,8 +253,11 @@ public class VideoIdeaServiceController implements IfVideoIdeaServiceContract {
 
 	@Override
 	public ResponseEntity<ApiResponse<AiCallResultDto, Void>> renderCloud(com.wealth.common.model.dto.videoideas.AiCallRequestDto request) throws KarthiException {
-		// The same route carries the calls about how and where a planned video is made.
-		boolean making = request != null && request.getCall() != null && request.getCall().startsWith("make-");
-		return responseTemplate.apires(making ? videoMakeService.owner(request) : renderCloudService.owner(request), BaseError.Success);
+		// The same route carries the calls about how and where a planned video is made, and the owner's change to an idea.
+		String call = request == null || request.getCall() == null ? "" : request.getCall();
+		if ("idea-edit".equals(call)) {
+			return responseTemplate.apires(videoIdeaService.edit(request), BaseError.Success);
+		}
+		return responseTemplate.apires(call.startsWith("make-") ? videoMakeService.owner(request) : renderCloudService.owner(request), BaseError.Success);
 	}
 }

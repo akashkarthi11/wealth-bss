@@ -33,6 +33,9 @@ public final class VideoIdeaQueryConstants {
 	// Changes the status only when it is still the one the decision was made on.
 	public static final String DECIDE_IDEA = "UPDATE WEALTH_VIDEO_IDEAS SET STATUS = ?, PLANNED_ON = ?, DECIDED_AT = NOW() WHERE ID = CAST(? AS UUID) AND STATUS = ?";
 
+	// Only an idea still to decide or planned: a made or rejected one keeps its words.
+	public static final String EDIT_IDEA = "UPDATE WEALTH_VIDEO_IDEAS SET TITLE = ?, ANGLE = ? WHERE ID = CAST(? AS UUID) AND STATUS IN ('proposed', 'approved')";
+
 	public static final String FIND_PLANNED_DAYS = "SELECT CAST(PLANNED_ON AS TEXT) FROM WEALTH_VIDEO_IDEAS WHERE CHANNEL_ID = CAST(? AS UUID) AND STATUS IN ('approved', 'built') AND PLANNED_ON >= ?";
 
 	// Starts a channel's run unless one of its own is going; the new run's id, or no row.

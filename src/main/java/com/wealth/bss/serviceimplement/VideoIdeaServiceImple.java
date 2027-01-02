@@ -52,6 +52,8 @@ import com.wealth.bss.serviceinterface.IfVideoIdeaService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
 import com.wealth.common.logger.KarthiLogger;
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
@@ -80,6 +82,9 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	static final String NOTE_DAY_TAKEN = "That day already has a video planned. Pick another day.";
 	static final String NOTE_DAY_RANGE = "Pick a day from today up to one year ahead.";
 	static final String NOTE_TITLE_LISTED = "An idea with this title is already in the list.";
+	static final String NOTE_EDIT_SAVED = "Saved.";
+	static final String NOTE_EDIT_TITLE = "Give the video a title.";
+	static final String NOTE_EDIT_CLOSED = "This idea is already made or rejected, so it cannot be changed.";
 	static final String NOTE_PAUSED = "This channel is paused. Turn it on again in Channels to gather ideas.";
 	static final String NOTE_NO_CHANNEL = "There is no channel yet. Ideas are gathered for a channel.";
 	static final String NOTE_NO_SEARCHES = "What people search could not be read today; the news was used instead.";
@@ -101,6 +106,8 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 	private static final int ID_LENGTH = 36;
 	private static final int TITLE_MAX = 100;
 	private static final int ANGLE_MAX = 400;
+	// A cartoon needs its whole story; the column (migration 0165) holds the same length.
+	static final int STORY_MAX = 30_000;
 	private static final int WHY_MAX = 300;
 	private static final int NOTE_MAX = 300;
 	private static final int SOURCES_MAX = 3;
@@ -316,6 +323,43 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 		}
 		dao.insertOwnIdea(channelId, title, text(request.getAngle(), ANGLE_MAX), format, today, asked == null ? nextSlot(slotDays(mine.chosen(), format), today, taken) : asked);
 		return read(mine, null);
+	}
+
+	@Override
+	public AiCallResultDto edit(AiCallRequestDto request) {
+		requestContextService.requireMenu(WealthServiceConstants.MENU_VIDEO_IDEAS);
+		Map<String, Object> data = request == null || request.getData() == null ? Map.of() : request.getData();
+		String id = data.get("ideaId") instanceof String value ? value : "";
+		VideoIdeaDto idea = id.length() == ID_LENGTH ? dao.findIdea(id) : null;
+		// An idea with no channel belongs to nobody in particular, so nobody may change it.
+		if (idea == null || blank(idea.getChannelId())) {
+			throw new KarthiException(BaseError.INVALID_REQUEST);
+		}
+		VideoChannelDto channel = owned(idea.getChannelId()).chosen();
+		String channelId = channel.getId();
+		if (!STATUS_PROPOSED.equals(idea.getStatus()) && !STATUS_APPROVED.equals(idea.getStatus())) {
+			return edited(false, NOTE_EDIT_CLOSED);
+		}
+		String title = text(data.get("title") instanceof String value ? value : "", TITLE_MAX);
+		if (title.isEmpty()) {
+			return edited(false, NOTE_EDIT_TITLE);
+		}
+		if (dao.findIdeas(channelId, LocalDate.now(clock).minusDays(LIST_DAYS), LIST_MAX).stream().anyMatch(other -> !id.equals(other.getId()) && title.equalsIgnoreCase(other.getTitle()))) {
+			return edited(false, NOTE_TITLE_LISTED);
+		}
+		String words = data.get("angle") instanceof String value ? value : "";
+		// false = it was made or rejected a moment ago.
+		boolean saved = dao.editIdea(id, title, channel.isCartoon() ? story(words) : text(words, ANGLE_MAX));
+		return edited(saved, saved ? NOTE_EDIT_SAVED : NOTE_EDIT_CLOSED);
+	}
+
+	private static AiCallResultDto edited(boolean ok, String note) {
+		AiCallResultDto result = new AiCallResultDto();
+		result.setCall("idea-edit");
+		result.setOk(ok);
+		result.setCode(ok ? "ok" : "refused");
+		result.setNote(note);
+		return result;
 	}
 
 	// The day the owner typed; null when none was given. A text that is no day is refused.
@@ -753,6 +797,12 @@ public class VideoIdeaServiceImple implements IfVideoIdeaService {
 
 	private static String text(String value, int max) {
 		return value == null ? "" : cut(value.replaceAll("<[^>]*>", " ").replaceAll("\\p{Cntrl}", " ").replaceAll("\\s+", " ").trim(), max);
+	}
+
+	// Like text(), but the lines and paragraphs of a story stay.
+	private static String story(String value) {
+		String lines = value.replaceAll("\\R", "\n").replaceAll("<[^>]*>", " ").replaceAll("[\\p{Cntrl}&&[^\n]]", " ");
+		return cut(lines.replaceAll("[ \\u00A0]+", " ").replaceAll(" ?\n ?", "\n").replaceAll("\n{3,}", "\n\n").trim(), STORY_MAX);
 	}
 
 	private static String cut(String value, int max) {

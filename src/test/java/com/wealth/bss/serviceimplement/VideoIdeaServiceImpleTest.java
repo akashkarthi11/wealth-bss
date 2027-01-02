@@ -52,6 +52,8 @@ import com.wealth.bss.serviceinterface.IfVideoChannelService;
 import com.wealth.bss.serviceinterface.IfRequestContextService;
 import com.wealth.common.generic.BaseError;
 import com.wealth.common.generic.KarthiException;
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 import com.wealth.common.model.dto.videoideas.VideoChannelDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
@@ -202,6 +204,7 @@ class VideoIdeaServiceImpleTest {
 		assertThrows(KarthiException.class, () -> service.gather(null));
 		assertThrows(KarthiException.class, () -> service.decide(decision(ID, "approve")));
 		assertThrows(KarthiException.class, () -> service.add(own("Mine", "", "long", null)));
+		assertThrows(KarthiException.class, () -> service.edit(change(ID, "Mine", "")));
 		verifyNoInteractions(dao, agent);
 	}
 
@@ -991,6 +994,107 @@ class VideoIdeaServiceImpleTest {
 		verify(dao).decide(ID, "proposed", "approved", LocalDate.of(2026, 12, 27));
 		// its shorts have no days of their own: the usual Wednesday and Saturday
 		assertEquals(LocalDate.of(2026, 12, 26), VideoIdeaServiceImple.nextSlot(VideoIdeaServiceImple.slotDays(sundays, "short"), TODAY, Set.of()));
+	}
+
+	// The owner's change to an idea, as the screen sends it.
+	private static AiCallRequestDto change(String id, String title, String angle) {
+		AiCallRequestDto request = new AiCallRequestDto();
+		request.setCall("idea-edit");
+		request.setData(new java.util.HashMap<>(Map.of("ideaId", id, "title", title, "angle", angle)));
+		return request;
+	}
+
+	// A stored idea of the caller's own channel.
+	private static VideoIdeaDto mineStored(String status) {
+		VideoIdeaDto idea = stored(status, "long");
+		idea.setChannelId(CH);
+		return idea;
+	}
+
+	@Test
+	void anIdeaStillToDecideOrPlannedCanBeEdited() {
+		for (String status : List.of("proposed", "approved")) {
+			when(dao.findIdea(ID)).thenReturn(mineStored(status));
+			when(dao.editIdea(ID, "A new title", "What it says now")).thenReturn(true);
+			AiCallResultDto result = service.edit(change(ID, "  A new <b>title</b> ", "What it\nsays now"));
+			assertTrue(result.isOk());
+			assertEquals(VideoIdeaServiceImple.NOTE_EDIT_SAVED, result.getNote());
+		}
+		verify(dao, times(2)).editIdea(ID, "A new title", "What it says now");
+	}
+
+	@Test
+	void anEditKeepsTheLimitsOfANewIdea() {
+		when(dao.findIdea(ID)).thenReturn(mineStored("approved"));
+		when(dao.editIdea(eq(ID), anyString(), anyString())).thenReturn(true);
+		service.edit(change(ID, "t".repeat(150), "a".repeat(500)));
+		verify(dao).editIdea(ID, "t".repeat(100), "a".repeat(400));
+	}
+
+	@Test
+	void aCartoonChannelKeepsTheWholeStoryWithItsLines() {
+		VideoChannelDto cartoon = channel(CH);
+		cartoon.setCartoon(true);
+		when(channels.findByUser(any())).thenReturn(List.of(cartoon));
+		when(dao.findIdea(ID)).thenReturn(mineStored("approved"));
+		when(dao.editIdea(eq(ID), anyString(), anyString())).thenReturn(true);
+		service.edit(change(ID, "Episode 01", "  Scene 1:   the hill.\r\nA lamp <i>glows</i>.\n\n\n\n\nScene 2:\tthe river.  "));
+		verify(dao).editIdea(ID, "Episode 01", "Scene 1: the hill.\nA lamp glows .\n\nScene 2: the river.");
+		service.edit(change(ID, "Episode 02", "s".repeat(30_500)));
+		verify(dao).editIdea(ID, "Episode 02", "s".repeat(VideoIdeaServiceImple.STORY_MAX));
+	}
+
+	@Test
+	void anEditThatCannotBeSavedSaysWhy() {
+		when(dao.findIdea(ID)).thenReturn(mineStored("approved"));
+		AiCallResultDto blank = service.edit(change(ID, "   ", "text"));
+		assertFalse(blank.isOk());
+		assertEquals(VideoIdeaServiceImple.NOTE_EDIT_TITLE, blank.getNote());
+
+		VideoIdeaDto other = stored("proposed", "short");
+		other.setId("99999999-9999-9999-9999-999999999999");
+		other.setTitle("Taken Title");
+		when(dao.findIdeas(eq(CH), eq(TODAY.minusDays(30)), anyInt())).thenReturn(List.of(mineStored("approved"), other));
+		AiCallResultDto listed = service.edit(change(ID, "taken title", "text"));
+		assertFalse(listed.isOk());
+		assertEquals(VideoIdeaServiceImple.NOTE_TITLE_LISTED, listed.getNote());
+		verify(dao, never()).editIdea(any(), any(), any());
+
+		// its own title is not in its way: only the text changes
+		when(dao.editIdea(ID, "a stored idea", "new text")).thenReturn(true);
+		assertTrue(service.edit(change(ID, "a stored idea", "new text")).isOk());
+
+		for (String status : List.of("rejected", "expired", "built", "uploaded")) {
+			when(dao.findIdea(ID)).thenReturn(mineStored(status));
+			AiCallResultDto closed = service.edit(change(ID, "Another title", "text"));
+			assertFalse(closed.isOk());
+			assertEquals(VideoIdeaServiceImple.NOTE_EDIT_CLOSED, closed.getNote());
+		}
+		verify(dao, never()).editIdea(eq(ID), eq("Another title"), any());
+
+		// made or rejected between the read and the save
+		when(dao.findIdea(ID)).thenReturn(mineStored("approved"));
+		when(dao.editIdea(ID, "Late title", "text")).thenReturn(false);
+		AiCallResultDto late = service.edit(change(ID, "Late title", "text"));
+		assertFalse(late.isOk());
+		assertEquals(VideoIdeaServiceImple.NOTE_EDIT_CLOSED, late.getNote());
+	}
+
+	@Test
+	void onlyTheOwnersOwnIdeaCanBeEdited() {
+		VideoIdeaDto others = mineStored("approved");
+		others.setChannelId(CH2);
+		when(dao.findIdea(ID)).thenReturn(others);
+		assertThrows(KarthiException.class, () -> service.edit(change(ID, "Mine now", "")));
+		// an idea with no channel, one that is not there, a bad id, and a call with nothing in it
+		when(dao.findIdea(ID)).thenReturn(stored("approved", "long"));
+		assertThrows(KarthiException.class, () -> service.edit(change(ID, "Mine now", "")));
+		when(dao.findIdea(ID)).thenReturn(null);
+		assertThrows(KarthiException.class, () -> service.edit(change(ID, "Mine now", "")));
+		assertThrows(KarthiException.class, () -> service.edit(change("1' OR '1'='1", "Mine now", "")));
+		assertThrows(KarthiException.class, () -> service.edit(new AiCallRequestDto()));
+		assertThrows(KarthiException.class, () -> service.edit(null));
+		verify(dao, never()).editIdea(any(), any(), any());
 	}
 
 	@Test

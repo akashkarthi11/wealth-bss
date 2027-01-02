@@ -117,6 +117,12 @@ public class WealthVideoIdeaDaoImple extends WealthBaseDaoImple implements IfWea
 	}
 
 	@Override
+	public boolean editIdea(String id, String title, String angle) {
+		setActor(WealthServiceConstants.ACTOR_OWNER);
+		return jdbcTemplate.update(VideoIdeaQueryConstants.EDIT_IDEA, title, angle, id) == 1;
+	}
+
+	@Override
 	public List<LocalDate> findPlannedDays(String channelId, LocalDate from) {
 		return jdbcTemplate.queryForList(VideoIdeaQueryConstants.FIND_PLANNED_DAYS, String.class, channelId, Date.valueOf(from)).stream().map(LocalDate::parse).toList();
 	}

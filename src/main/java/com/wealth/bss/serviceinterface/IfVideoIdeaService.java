@@ -1,5 +1,7 @@
 package com.wealth.bss.serviceinterface;
 
+import com.wealth.common.model.dto.videoideas.AiCallRequestDto;
+import com.wealth.common.model.dto.videoideas.AiCallResultDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDecisionDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeaDto;
 import com.wealth.common.model.dto.videoideas.VideoIdeasDto;
@@ -18,6 +20,9 @@ public interface IfVideoIdeaService {
 
 	// The owner's own idea, straight onto the plan: on the day given, or the next free one. The view carries a note when nothing was saved. Admin only.
 	VideoIdeasDto add(VideoIdeaDto request);
+
+	// Call idea-edit: a new title and text (data ideaId, title, angle) for an idea still to decide or planned. ok false with a note when nothing was saved. Admin only.
+	AiCallResultDto edit(AiCallRequestDto request);
 
 	// The BFF's tick (shared service key): starts the day's run of every active channel once, from 07:00 India time. How many runs it started.
 	int runDue(String serviceKey);
