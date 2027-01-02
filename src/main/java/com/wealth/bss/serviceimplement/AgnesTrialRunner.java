@@ -26,10 +26,9 @@ public class AgnesTrialRunner {
 	static final String SHOT = "The face: head turn, blink, small smile";
 	static final String WORDS = "The person in the picture turns the head slowly to one side and back, blinks once and smiles a little. "
 			+ "The camera does not move. The face, the hair and the clothes stay exactly the same. Realistic, cinematic light.";
-	static final int WIDTH = 720;
-	static final int HEIGHT = 1280;
-	static final int FRAMES = 121;
-	static final int RATE = 24;
+	static final int SECONDS = 5;
+	// Agnes's free queue is often full: the request is tried again this many times.
+	static final int FULL_TRIES = 30;
 	static final List<String> ENDED_WELL = List.of("completed", "succeeded", "success", "done");
 	static final List<String> ENDED_BADLY = List.of("failed", "error", "cancelled", "canceled");
 
@@ -60,6 +59,15 @@ public class AgnesTrialRunner {
 		return agnes.ready();
 	}
 
+	public String model() {
+		return agnes.model();
+	}
+
+	// Empty when Agnes accepts the key, else what it said.
+	public String check() {
+		return agnes.check();
+	}
+
 	public void start(String characterId, String mime, byte[] picture) {
 		workers.execute(() -> {
 			try {
@@ -75,7 +83,18 @@ public class AgnesTrialRunner {
 	void make(String characterId, String mime, byte[] picture) {
 		long began = System.currentTimeMillis();
 		dao.serviceTrialProgress(characterId, MAKER + ": sending the picture");
-		AgnesClient.Made made = agnes.make(WORDS, "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(picture), WIDTH, HEIGHT, FRAMES, RATE);
+		String data = "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(picture);
+		AgnesClient.Made made = agnes.make(WORDS, data, SECONDS);
+		for (int i = 1; !made.ok() && made.full() && i < FULL_TRIES; i++) {
+			dao.serviceTrialProgress(characterId, MAKER + "'s queue is full; asking again (" + i + ")");
+			try {
+				Thread.sleep(pauseMillis * 3);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+			made = agnes.make(WORDS, data, SECONDS);
+		}
 		if (!made.ok()) {
 			dao.finishServiceTrial(characterId, "failed", cut(MAKER + " did not take the request. It said: " + made.said()), "{}");
 			return;
@@ -108,14 +127,12 @@ public class AgnesTrialRunner {
 		Map<String, Object> about = new LinkedHashMap<>();
 		about.put("n", 1);
 		about.put("shot", SHOT);
-		about.put("seconds", FRAMES / RATE);
-		about.put("pictures", FRAMES);
-		about.put("picturesASecond", RATE);
+		about.put("seconds", SECONDS);
 		about.put("minutes", minutes);
 		Map<String, Object> result = new LinkedHashMap<>();
 		result.put("model", agnes.model());
 		result.put("software", MAKER);
-		result.put("size", WIDTH + " x " + HEIGHT);
+		result.put("size", "720P, the shape of the picture");
 		result.put("clips", List.of(about));
 		String text;
 		try {

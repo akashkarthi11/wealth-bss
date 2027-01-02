@@ -19,12 +19,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 // Agnes AI's video API: ask for one clip from a picture and words, ask how it is doing, fetch the finished clip.
-// The key goes only in the Authorization header and is never logged. The request shape is from public write-ups, not proven.
+// The key goes only in the Authorization header and is never logged. The request fields are the ones Agnes itself accepted on 2 Jan 2027.
 @Component
 public class AgnesClient {
 
-	// ok: Agnes took the request. id: the clip's id. said: Agnes's own words when it refused, cut short.
-	public record Made(boolean ok, String id, String said) {
+	// ok: Agnes took the request. id: the clip's id. said: Agnes's own words when it refused, cut short. full: its queue had no room, so asking again later may work.
+	public record Made(boolean ok, String id, String said, boolean full) {
+
+		public Made(boolean ok, String id, String said) {
+			this(ok, id, said, false);
+		}
 	}
 
 	// state: Agnes's word for the clip in small letters; address: where the finished clip is, or empty; said: its answer cut short.
@@ -45,7 +49,7 @@ public class AgnesClient {
 	private final String imageField;
 
 	public AgnesClient(ExternalApiCaller caller, @Value("${WEALTH_AGNES_URL:https://apihub.agnes-ai.com}") String base, @Value("${WEALTH_AGNES_KEY:}") String key,
-			@Value("${WEALTH_AGNES_MODEL:agnes-video-2.5-flash}") String model, @Value("${WEALTH_AGNES_IMAGE_FIELD:image}") String imageField) {
+			@Value("${WEALTH_AGNES_MODEL:agnes-video-2.5-flash}") String model, @Value("${WEALTH_AGNES_IMAGE_FIELD:first_frame}") String imageField) {
 		this.caller = caller;
 		this.base = base;
 		this.key = key == null ? "" : key.trim();
@@ -61,16 +65,28 @@ public class AgnesClient {
 		return model;
 	}
 
-	// Asks for one upright clip. picture is a data address of the first picture, or null for words alone.
-	public Made make(String words, String picture, int width, int height, int frames, int rate) {
+	// Asks Agnes for its model list, which proves the key: empty when it is accepted, else its answer cut short.
+	public String check() {
+		try {
+			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, "check", request("/v1/models").GET().build(), true),
+					reply -> reply.status() >= 200 && reply.status() < 300 ? "" : cut(reply.status() + " " + reply.body()));
+		} catch (ExternalApiException | IllegalArgumentException e) {
+			return cut(e.getMessage());
+		}
+	}
+
+	// Asks for one 720P clip. picture is a data address of the first picture, or null for words alone.
+	// With a picture the clip takes the picture's shape, and Agnes refuses a shape of its own; from words alone it is upright.
+	public Made make(String words, String picture, int seconds) {
 		ObjectNode body = mapper.createObjectNode();
 		body.put("model", model);
 		body.put("prompt", words);
-		body.put("width", width);
-		body.put("height", height);
-		body.put("num_frames", frames);
-		body.put("frame_rate", rate);
-		if (picture != null) {
+		body.put("mode", picture == null ? "text" : "keyframe");
+		body.put("seconds", String.valueOf(seconds));
+		body.put("size", "720P");
+		if (picture == null) {
+			body.put("aspect_ratio", "9:16");
+		} else {
 			body.put(imageField, picture);
 		}
 		try {
@@ -79,7 +95,7 @@ public class AgnesClient {
 				JsonNode json = reply.json();
 				String id = first(json, "video_id", "id", "task_id");
 				boolean ok = reply.status() >= 200 && reply.status() < 300 && !id.isEmpty();
-				return new Made(ok, id, ok ? "" : cut(reply.status() + " " + reply.body()));
+				return new Made(ok, id, ok ? "" : cut(reply.status() + " " + reply.body()), reply.status() == 503 || "video_queue_full".equals(json.path("code").asText("")));
 			});
 		} catch (ExternalApiException | IllegalArgumentException e) {
 			return new Made(false, "", cut(e.getMessage()));

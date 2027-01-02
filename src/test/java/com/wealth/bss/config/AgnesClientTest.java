@@ -44,7 +44,7 @@ class AgnesClientTest {
 			exchange.close();
 		});
 		server.start();
-		client = new AgnesClient(new ExternalApiCaller(null), "http://127.0.0.1:" + server.getAddress().getPort() + "/", KEY, "agnes-video-2.5-flash", "image");
+		client = new AgnesClient(new ExternalApiCaller(null), "http://127.0.0.1:" + server.getAddress().getPort() + "/", KEY, "agnes-video-2.5-flash", "first_frame");
 	}
 
 	@AfterEach
@@ -55,7 +55,7 @@ class AgnesClientTest {
 	@Test
 	void aClipIsAskedForWithThePictureAndTheKeyOnlyInTheHeader() throws IOException {
 		answer = "{\"video_id\":\"vid_1\",\"status\":\"queued\"}";
-		AgnesClient.Made made = client.make("turn the head", "data:image/jpeg;base64,AAAA", 720, 1280, 121, 24);
+		AgnesClient.Made made = client.make("turn the head", "data:image/jpeg;base64,AAAA", 5);
 		assertTrue(made.ok());
 		assertEquals("vid_1", made.id());
 		assertEquals("/v1/videos", path.get());
@@ -63,8 +63,12 @@ class AgnesClientTest {
 		JsonNode sent = new ObjectMapper().readTree(body.get());
 		assertEquals("agnes-video-2.5-flash", sent.path("model").asText());
 		assertEquals("turn the head", sent.path("prompt").asText());
-		assertEquals("data:image/jpeg;base64,AAAA", sent.path("image").asText());
-		assertEquals(121, sent.path("num_frames").asInt());
+		assertEquals("data:image/jpeg;base64,AAAA", sent.path("first_frame").asText());
+		assertEquals("keyframe", sent.path("mode").asText());
+		assertEquals("720P", sent.path("size").asText());
+		assertFalse(sent.has("aspect_ratio"));
+		assertFalse(sent.has("frame_rate"));
+		assertEquals("5", sent.path("seconds").asText());
 		assertFalse(body.get().contains(KEY));
 	}
 
@@ -72,16 +76,30 @@ class AgnesClientTest {
 	void aRefusalGivesAgnessOwnWords() {
 		code = 400;
 		answer = "{\"error\":{\"message\":\"unknown field image\"}}";
-		AgnesClient.Made made = client.make("words", null, 720, 1280, 121, 24);
+		AgnesClient.Made made = client.make("words", null, 5);
 		assertFalse(made.ok());
 		assertTrue(made.said().startsWith("400 "));
 		assertTrue(made.said().contains("unknown field image"));
 	}
 
 	@Test
+	void aFullQueueIsToldApartFromARefusal() throws IOException {
+		code = 503;
+		answer = "{\"code\":\"video_queue_full\",\"message\":\"video queue is full, please retry later\",\"data\":null}";
+		AgnesClient.Made made = client.make("words", null, 5);
+		assertFalse(made.ok());
+		assertTrue(made.full());
+		assertEquals("9:16", new ObjectMapper().readTree(body.get()).path("aspect_ratio").asText());
+		assertEquals("text", new ObjectMapper().readTree(body.get()).path("mode").asText());
+		code = 400;
+		answer = "{\"code\":\"invalid_request\"}";
+		assertFalse(client.make("words", null, 5).full());
+	}
+
+	@Test
 	void anAnswerWithoutAnIdIsNotTaken() {
 		answer = "{\"message\":\"ok\"}";
-		assertFalse(client.make("words", null, 720, 1280, 121, 24).ok());
+		assertFalse(client.make("words", null, 5).ok());
 	}
 
 	@Test
@@ -99,6 +117,16 @@ class AgnesClientTest {
 		assertEquals("", client.now("vid_1").address());
 		assertNull(client.fetch("http://127.0.0.1:" + server.getAddress().getPort() + "/clip.mp4", 100));
 		assertNull(client.fetch("file:///etc/passwd", 100));
+	}
+
+	@Test
+	void theKeyIsCheckedWithTheModelList() {
+		answer = "{\"data\":[]}";
+		assertEquals("", client.check());
+		assertEquals("/v1/models", path.get());
+		code = 401;
+		answer = "{\"error\":\"bad key\"}";
+		assertTrue(client.check().startsWith("401 "));
 	}
 
 	@Test

@@ -267,6 +267,21 @@ class CharacterServiceImpleTest {
 	}
 
 	@Test
+	void theAgnesBoxSaysWhetherAKeyIsSavedAndChecksItOnlyWhenAsked() {
+		AgnesTrialRunner agnes = mock(AgnesTrialRunner.class);
+		CharacterServiceImple withAgnes = new CharacterServiceImple(dao, mock(IfRequestContextService.class), agnes);
+		assertEquals(false, service.owner(ask("agnes", Map.of())).getData().get("ready"));
+		when(agnes.ready()).thenReturn(true);
+		when(agnes.model()).thenReturn("agnes-video-2.5-flash");
+		assertEquals(true, withAgnes.owner(ask("agnes", Map.of())).getData().get("ready"));
+		verify(agnes, never()).check();
+		when(agnes.check()).thenReturn("");
+		assertEquals(CharacterServiceImple.NOTE_AGNES_KEY_GOOD, withAgnes.owner(ask("agnes", Map.of("check", true))).getNote());
+		when(agnes.check()).thenReturn("401 Unauthorized");
+		assertEquals(CharacterServiceImple.NOTE_AGNES_KEY_BAD + "401 Unauthorized", withAgnes.owner(ask("agnes", Map.of("check", true))).getNote());
+	}
+
+	@Test
 	void anAiTrialNeedsAReferenceImageTickedForAiVideo() {
 		assertEquals(CharacterServiceImple.NOTE_TRIAL_REFS, service.owner(ask("trial", Map.of("id", ID))).getNote());
 		when(dao.findFiles(any())).thenReturn(List.of(new IfWealthCharacterDao.FileInfo(ID, 0, "ref1", "image/jpeg", 10), new IfWealthCharacterDao.FileInfo(ID, 1, "front", "image/png", 10)));

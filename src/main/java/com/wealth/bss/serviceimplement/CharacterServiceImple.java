@@ -89,6 +89,8 @@ public class CharacterServiceImple implements IfCharacterService {
 	static final String NOTE_TRIAL_MAKING = "A laptop is making the trial now. Take it back first, or wait until it is finished.";
 	static final String NOTE_AGNES_STARTED = "Agnes AI is making one clip from the first picture ticked for AI video. It shows here when it is ready, usually in some minutes.";
 	static final String NOTE_AGNES_NO_KEY = "No Agnes AI key is saved on the server.";
+	static final String NOTE_AGNES_KEY_GOOD = "Agnes AI accepts the key.";
+	static final String NOTE_AGNES_KEY_BAD = "Agnes AI did not accept the key. It said: ";
 	static final String NOTE_AGNES_NONE = "No AI trial is waiting for this character. Ask for the trial first.";
 	static final String NOTE_TRIAL_REMOVED = "The trial is removed.";
 	static final String NOTE_NO_TRIAL = "No AI trial is waiting.";
@@ -161,6 +163,8 @@ public class CharacterServiceImple implements IfCharacterService {
 			return trial(userId, data);
 		case "trial-agnes":
 			return trialAgnes(userId, data);
+		case "agnes":
+			return agnesState(call, Boolean.TRUE.equals(data == null ? null : data.get("check")));
 		case "untrial":
 			return list(userId, dao.dropTrial(userId, id(data, "id")) ? NOTE_TRIAL_REMOVED : NOTE_NOT_NOW);
 		case "trial-clip":
@@ -432,6 +436,20 @@ public class CharacterServiceImple implements IfCharacterService {
 	}
 
 	// The owner's reference images of a character that may guide an AI video.
+	// What the Agnes AI box shows: is a key saved, which model, and on request whether Agnes accepts the key.
+	private AiCallResultDto agnesState(String call, boolean check) {
+		boolean ready = agnes != null && agnes.ready();
+		Map<String, Object> answer = map("ready", ready);
+		answer.put("model", agnes == null ? "" : agnes.model());
+		String note = "";
+		if (check) {
+			String said = ready ? agnes.check() : NOTE_AGNES_NO_KEY;
+			answer.put("accepted", ready && said.isEmpty());
+			note = ready && said.isEmpty() ? NOTE_AGNES_KEY_GOOD : ready ? NOTE_AGNES_KEY_BAD + said : said;
+		}
+		return result(call, "ok", note, answer);
+	}
+
 	// Gives the waiting trial of a character to Agnes AI: the first picture ticked for AI video goes to that service.
 	private AiCallResultDto trialAgnes(String userId, Map<String, Object> data) {
 		String id = id(data, "id");

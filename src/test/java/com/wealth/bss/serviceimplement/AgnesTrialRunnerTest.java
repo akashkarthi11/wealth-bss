@@ -32,7 +32,7 @@ class AgnesTrialRunnerTest {
 	@Test
 	void aFinishedClipIsKeptAsClipOneAndTheTrialIsDone() {
 		when(agnes.model()).thenReturn("agnes-video-2.5-flash");
-		when(agnes.make(anyString(), startsWith("data:image/jpeg;base64,"), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
+		when(agnes.make(anyString(), startsWith("data:image/jpeg;base64,"), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
 		when(agnes.now("vid_1")).thenReturn(new AgnesClient.Now("processing", "", "{}"), new AgnesClient.Now("completed", "https://files.example.com/clip.mp4", "{}"));
 		when(agnes.fetch(eq("https://files.example.com/clip.mp4"), anyLong())).thenReturn(CLIP);
 		runner.make(ID, "image/jpeg", PICTURE);
@@ -46,15 +46,26 @@ class AgnesTrialRunnerTest {
 
 	@Test
 	void aRefusedRequestFailsTheTrialWithAgnessWords() {
-		when(agnes.make(anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(new AgnesClient.Made(false, "", "400 unknown field image"));
+		when(agnes.make(anyString(), anyString(), anyInt())).thenReturn(new AgnesClient.Made(false, "", "400 unknown field image"));
 		runner.make(ID, "image/jpeg", PICTURE);
 		verify(dao).finishServiceTrial(eq(ID), eq("failed"), contains("400 unknown field image"), eq("{}"));
 		verify(dao, never()).saveTrialClip(anyString(), anyInt(), any());
 	}
 
 	@Test
+	void aFullQueueIsAskedAgainUntilAgnesTakesIt() {
+		when(agnes.make(anyString(), anyString(), anyInt())).thenReturn(new AgnesClient.Made(false, "", "503 queue full", true), new AgnesClient.Made(false, "", "503 queue full", true),
+				new AgnesClient.Made(true, "vid_1", ""));
+		when(agnes.now("vid_1")).thenReturn(new AgnesClient.Now("completed", "https://files.example.com/clip.mp4", "{}"));
+		when(agnes.fetch(anyString(), anyLong())).thenReturn(CLIP);
+		runner.make(ID, "image/jpeg", PICTURE);
+		verify(dao).serviceTrialProgress(ID, "Agnes AI's queue is full; asking again (2)");
+		verify(dao).finishServiceTrial(eq(ID), eq("done"), anyString(), anyString());
+	}
+
+	@Test
 	void noClipInTimeFailsTheTrialWithTheLastAnswer() {
-		when(agnes.make(anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
+		when(agnes.make(anyString(), anyString(), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
 		when(agnes.now("vid_1")).thenReturn(new AgnesClient.Now("processing", "", "{\"status\":\"processing\"}"));
 		runner.make(ID, "image/jpeg", PICTURE);
 		verify(dao).finishServiceTrial(eq(ID), eq("failed"), contains("gave no clip"), eq("{}"));
@@ -62,7 +73,7 @@ class AgnesTrialRunnerTest {
 
 	@Test
 	void aClipThatCannotBeFetchedFailsTheTrial() {
-		when(agnes.make(anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
+		when(agnes.make(anyString(), anyString(), anyInt())).thenReturn(new AgnesClient.Made(true, "vid_1", ""));
 		when(agnes.now("vid_1")).thenReturn(new AgnesClient.Now("completed", "https://files.example.com/clip.mp4", "{}"));
 		when(agnes.fetch(anyString(), anyLong())).thenReturn(null);
 		runner.make(ID, "image/jpeg", PICTURE);
