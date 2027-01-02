@@ -1,13 +1,14 @@
 # Wealth AI video trial. Started by the Wealth app on Kaggle: takes the waiting AI trial of one character,
-# makes one 5-second clip of it with each of three free models, sends the clips back, then stops by itself.
+# makes one 5-second clip of it with the model the owner chose, sends the clip back, then stops by itself.
 # It holds the session's render key; nothing is printed or left in the output folder.
 import glob, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 
 SITE = "@@SITE@@"
+CHOSEN = "@@MODEL@@"     # the number of one model below
 HOME = "/tmp/wealth"
 LIMIT_MINUTES = 240      # the whole trial
 CLIP_MINUTES = 75        # one clip
-NEED_GB = 45
+NEED_GB = 30
 AREA = 832 * 480         # about 480p for every model, so the minutes can be compared
 NEGATIVE = "blurry, low quality, distorted face, extra fingers, deformed hands, text, watermark, still picture"
 SHOT = "The face: head turn, blink, small smile"
@@ -15,7 +16,7 @@ WORDS = ("The person turns the head slowly to one side and back, blinks once and
          "The camera does not move. The face, the hair and the clothes stay exactly the same. Realistic, cinematic light.")
 UMT5 = [("Comfy-Org/Wan_2.2_ComfyUI_Repackaged", ["text_encoders/", "umt5_xxl_fp8"]), ("Comfy-Org/Wan_2.1_ComfyUI_repackaged", ["text_encoders/", "umt5_xxl_fp8"])]
 
-# One clip a model. files: key -> (ComfyUI folder, places to look: repo and the words its path must hold; the last name in the list wins).
+# The models to choose from. files: key -> (ComfyUI folder, places to look: repo and the words its path must hold; the last name in the list wins).
 MODELS = [
     {"n": 1, "name": "LTX-Video 2B", "licence": "LTX-Video open weights licence", "graph": "ltx", "fps": 24, "frames": 121, "grid": 32, "seed": 11,
      "files": {"model": ("checkpoints", [("Lightricks/LTX-Video", ["2b", "distilled", ".safetensors"]), ("Lightricks/LTX-Video", ["2b", ".safetensors"])]),
@@ -30,6 +31,8 @@ MODELS = [
                "vae": ("vae", [("Comfy-Org/Wan_2.2_ComfyUI_Repackaged", ["vae/", "wan2.2_vae"])]),
                "text": ("text_encoders", UMT5)}},
 ]
+# Only the chosen one is fetched and run; its clip is clip 1.
+MODELS = [dict(model, n=1) for model in MODELS if str(model["n"]) == CHOSEN]
 
 START = time.time()
 state = {"folder": "", "percent": 0, "notes": []}
@@ -274,7 +277,7 @@ def main():
         return
     state["folder"] = os.path.dirname(folders[-1])
     threading.Thread(target=heartbeat, daemon=True).start()
-    progress(1, 60, "Kaggle has the trial; checking the machine")
+    progress(1, 40, "Kaggle has the trial; checking the machine")
     pictures = sorted(glob.glob(state["folder"] + "/ref[1-3].*"))
     if not pictures:
         raise RuntimeError("no reference image came with the trial")
@@ -283,7 +286,7 @@ def main():
     result.update(card=cards[0].split(",")[0].strip()[:80], memory=cards[0].split(",")[1].strip()[:80], ram=sh("free -g | awk 'NR==2{print $2\" GB\"}'", check=False, quiet=True).strip()[:80])
     comfy = os.path.join(roomy(), "ComfyUI")
     began = time.time()
-    progress(2, 60, "Installing ComfyUI")
+    progress(2, 40, "Installing ComfyUI")
     os.makedirs(os.path.dirname(comfy), exist_ok=True)
     sh("git clone -q --depth 1 https://github.com/comfyanonymous/ComfyUI " + comfy)
     sh(sys.executable + " -m pip install -q -r requirements.txt huggingface_hub", cwd=comfy)
@@ -310,7 +313,7 @@ def main():
             if time.time() - START > LIMIT_MINUTES * 60:
                 state["notes"].append(model["name"] + " not tried: the time limit was reached")
                 continue
-            make(comfy, model, picture, 5 + index * 30, 30)
+            make(comfy, model, picture, 5 + index * 30, 90)
     finally:
         server.terminate()
 

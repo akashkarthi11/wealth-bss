@@ -114,12 +114,15 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final String NOTE_TWICE = "That Kaggle account or that person is already added.";
 	static final String NOTE_NO_TRIAL = "No AI video trial is waiting. Ask for the trial clips on the character first.";
 	static final String NOTE_NONE_FREE = "No Kaggle account is free now. Try again when one has stopped, or when its week has hours left.";
-	static final String NOTE_TRIAL_STARTED = "Kaggle is starting. It gets three AI models first, then makes one clip with each. The clips show on the character's sheet.";
+	static final String NOTE_TRIAL_STARTED = "Kaggle is starting. It gets the AI model you chose, then makes one clip. The clip shows on the character's sheet.";
 	static final String NOTE_TRIAL_CUT = "Kaggle stopped before the trial was finished.";
 	static final String NOTE_MODAL_FIELDS = "Give your Modal workspace name and the worker key.";
 	static final String NOTE_MODAL_MOST = "You can keep one Modal account.";
 	static final String NOTE_MODAL_SAVED = "Saved. The Modal worker accepted the key.";
 	static final String NOTE_MONEY = "This month's money limit is used up.";
+	static final String NOTE_WHICH_MODEL = "Choose which AI model makes the clip first.";
+	// The AI models kaggle/ai-trial.py knows, by their number there.
+	static final int TRIAL_MODELS = 3;
 	static final String NOTE_NO_SCRIPT = "The AI trial cannot be started from this server.";
 
 	private static final SecureRandom RANDOM = new SecureRandom();
@@ -399,13 +402,17 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		if (dao.trialsWaiting(userId) <= 0) {
 			return view(userId, false, NOTE_NO_TRIAL);
 		}
+		int model = data.get("model") instanceof Number number ? number.intValue() : 0;
+		if (model < 1 || model > TRIAL_MODELS) {
+			return view(userId, false, NOTE_WHICH_MODEL);
+		}
 		String id = text(data, "id");
 		List<Cloud> free = all.stream().filter(cloud -> id.isEmpty() || cloud.id().equals(id))
 				.filter(cloud -> cloud.runSeconds() < 0 && !PROBLEM.equals(cloud.state()) && hoursLeft(cloud)).sorted(Comparator.comparingLong(Cloud::usedMinutes)).toList();
 		if (free.isEmpty()) {
 			return view(userId, false, NOTE_NONE_FREE);
 		}
-		String note = start(free.get(0), WHY_TRIAL);
+		String note = start(free.get(0), WHY_TRIAL, model);
 		boolean started = NOTE_STARTED.equals(note);
 		return view(userId, started, started ? NOTE_TRIAL_STARTED : note);
 	}
@@ -589,6 +596,11 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 
 	// Starts a session; the note says what happened. Only NOTE_STARTED means it started.
 	private String start(Cloud cloud, String why) {
+		return start(cloud, why, 0);
+	}
+
+	// model: the AI model of a trial; 0 for any other session.
+	private String start(Cloud cloud, String why, int model) {
 		if (cloud.runSeconds() >= 0) {
 			return NOTE_RUNNING;
 		}
@@ -618,7 +630,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 		if (isModal(cloud)) {
 			return started(cloud, laptopId, modal.start(cloud.account(), key, site, renderKey, IDLE_MINUTES));
 		}
-		String script = (trial ? TRIAL : WORKER).replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES));
+		String script = (trial ? TRIAL : WORKER).replace("@@SITE@@", site).replace("@@KEY@@", renderKey).replace("@@IDLE@@", String.valueOf(IDLE_MINUTES)).replace("@@MODEL@@", String.valueOf(model));
 		// A name saved wrongly is put right here; when another row already has the real name, only this start uses it.
 		String account = ownerOf(cloud.account(), key);
 		if (!account.equalsIgnoreCase(cloud.account())) {
