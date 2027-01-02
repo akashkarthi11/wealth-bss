@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -68,6 +69,7 @@ class RenderCloudKaggleClearTest {
 		when(modal.start(anyString(), anyString(), anyString(), anyString(), anyInt())).thenReturn(OK);
 		when(modal.stop(anyString(), anyString())).thenReturn(OK);
 		service = new RenderCloudServiceImple(dao, renderDao, characterDao, kaggle, modal, 100, cipher, context, "https://wealth.example", Runnable::run);
+		service.clearWaitMs = 0;
 	}
 
 	@AfterEach
@@ -119,12 +121,27 @@ class RenderCloudKaggleClearTest {
 	}
 
 	@Test
-	void aSecondRefusalAfterTheNotebookIsRemovedIsNotTriedAThirdTime() {
+	void aSlowKaggleIsTriedAgainUntilThePlacesAreFree() {
+		saved(cloud("ready", null, -1, -1));
+		when(kaggle.push(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(FULL, FULL, FULL, OK);
+		assertTrue(call("test").isOk());
+		verify(kaggle, times(1)).delete(anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void theScriptGivesChromeTheSettingsToFindTheCardOnLinux() {
+		saved(cloud("ready", null, -1, -1));
+		call("test");
+		verify(kaggle).push(anyString(), anyString(), anyString(), anyString(), contains("--ignore-gpu-blocklist --use-gl=angle --use-angle=gl-egl"));
+	}
+
+	@Test
+	void theTriesAfterARemovalEnd() {
 		saved(cloud("ready", null, -1, -1));
 		when(kaggle.push(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(FULL);
 		assertFalse(call("test").isOk());
 		verify(kaggle, times(1)).delete(anyString(), anyString(), anyString());
-		verify(kaggle, times(2)).push(anyString(), anyString(), anyString(), anyString(), anyString());
+		verify(kaggle, times(1 + RenderCloudServiceImple.CLEAR_TRIES)).push(anyString(), anyString(), anyString(), anyString(), anyString());
 	}
 
 	@Test

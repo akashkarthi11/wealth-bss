@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.function.Supplier;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -39,10 +40,19 @@ public class KaggleClient {
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final ExternalApiCaller caller;
 	private final String base;
+	// Kaggle's newer address; removing a notebook exists only there.
+	private final String service;
 
-	public KaggleClient(ExternalApiCaller caller, @Value("${WEALTH_KAGGLE_URL:https://www.kaggle.com/api/v1}") String base) {
+	@Autowired
+	public KaggleClient(ExternalApiCaller caller, @Value("${WEALTH_KAGGLE_URL:https://www.kaggle.com/api/v1}") String base,
+			@Value("${WEALTH_KAGGLE_SERVICE_URL:https://api.kaggle.com/v1}") String service) {
 		this.caller = caller;
 		this.base = base;
+		this.service = service;
+	}
+
+	KaggleClient(ExternalApiCaller caller, String base) {
+		this(caller, base, base);
 	}
 
 	public Result check(String account, String key) {
@@ -120,10 +130,11 @@ public class KaggleClient {
 
 	// Removes the user's kernel <account>/<slug> together with every session Kaggle still holds for it. The next push makes it again.
 	public Result delete(String account, String key, String slug) {
-		String path = "/kernels/delete/" + encode(account) + "/" + encode(slug);
-		Result result = send("delete", false, () -> request(account, key, path).POST(HttpRequest.BodyPublishers.noBody()).build());
-		// Some of Kaggle's addresses take the same path as a DELETE.
-		return result.answer() == Answer.REFUSED ? send("delete", false, () -> request(account, key, path).DELETE().build()) : result;
+		ObjectNode body = mapper.createObjectNode();
+		body.put("userName", account);
+		body.put("kernelSlug", slug);
+		return send("delete", false, () -> requestAt(service, account, key, "/kernels.KernelsApiService/DeleteKernel").header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build());
 	}
 
 	private Result send(String endpoint, boolean retry, Supplier<HttpRequest> request) {
@@ -131,7 +142,9 @@ public class KaggleClient {
 			return caller.send(new ExternalApiCaller.Call(PROVIDER, LABEL, endpoint, request.get(), retry), reply -> {
 				JsonNode json = reply.json();
 				// A push can come back 200 with the reason it was not accepted in "error".
-				String error = cut(json.path("error").asText(""));
+				// The newer address puts its words in error.message.
+				JsonNode said = json.path("error");
+				String error = cut(said.isObject() ? said.path("message").asText("") : said.asText(""));
 				Answer answer = answerOf(reply.status());
 				if (answer == Answer.OK) {
 					return new Result(error.isEmpty() ? Answer.OK : Answer.REFUSED, error);
@@ -144,8 +157,12 @@ public class KaggleClient {
 	}
 
 	private HttpRequest.Builder request(String account, String key, String path) {
+		return requestAt(base, account, key, path);
+	}
+
+	private HttpRequest.Builder requestAt(String address, String account, String key, String path) {
 		String proof = key.startsWith(NEW_KEY_PREFIX) ? "Bearer " + key : "Basic " + Base64.getEncoder().encodeToString((account + ":" + key).getBytes(StandardCharsets.UTF_8));
-		return ExternalApiCaller.request(ExternalApiCaller.root(LABEL, base) + path).header("Authorization", proof);
+		return ExternalApiCaller.request(ExternalApiCaller.root(LABEL, address) + path).header("Authorization", proof);
 	}
 
 	private static Answer answerOf(int status) {

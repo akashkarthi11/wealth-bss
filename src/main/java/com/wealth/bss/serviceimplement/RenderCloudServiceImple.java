@@ -70,6 +70,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	static final int HOURS_DEFAULT = 25;
 	static final int HOURS_MAX = 30;
 	static final int IDLE_MINUTES = 10;
+	static final int CLEAR_TRIES = 3;
 	// A laptop row that called in this long ago is at work.
 	static final long HEARD_SECONDS = 150;
 	static final long START_LIMIT_SECONDS = 20 * 60;
@@ -143,7 +144,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			sh("command -v ffmpeg > /dev/null || apt-get install -y -qq ffmpeg >> apt.log 2>&1")
 			sh("curl -fsSL -o get.mjs " + SITE + "/cartoon-kit/get.mjs && node get.mjs")
 			os.chdir("cartoon-kit")
-			os.environ.update(RENDER_KEY="@@KEY@@", FFMPEG="ffmpeg", FARM_HOME=home + "/.farm")
+			os.environ.update(RENDER_KEY="@@KEY@@", FFMPEG="ffmpeg", FARM_HOME=home + "/.farm",
+			    RENDER_CHROME_FLAGS="--disable-dev-shm-usage --ignore-gpu-blocklist --use-gl=angle --use-angle=gl-egl")
 			sh("node cartoon/farm.js setup " + SITE)
 			subprocess.run("node cartoon/farm.js work --until-idle @@IDLE@@", shell=True)
 			""";
@@ -163,6 +165,8 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 	private final String site;
 	private final Executor worker;
 	private final AtomicBoolean checking = new AtomicBoolean();
+	// The wait before each new try after a removal; a test sets it to nothing.
+	long clearWaitMs = 4000;
 
 	@Autowired
 	public RenderCloudServiceImple(IfWealthRenderCloudDao dao, IfWealthRenderDao renderDao, IfWealthCharacterDao characterDao, KaggleClient kaggle, ModalClient modal, SettingsCipher cipher,
@@ -625,11 +629,33 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			}
 		}
 		KaggleClient.Result pushed = kaggle.push(account, key, SLUG, TITLE, script);
-		if (full(pushed) && kaggle.delete(account, key, SLUG).answer() == KaggleClient.Answer.OK) {
-			// Kaggle still held old sessions of this notebook in its queue: they went with the notebook, and the start is tried once more.
-			pushed = kaggle.push(account, key, SLUG, TITLE, script);
+		if (full(pushed) && cleared(account, key)) {
+			// The old sessions in Kaggle's queue went with the notebook; Kaggle may need a moment to free their places.
+			for (int i = 0; i < CLEAR_TRIES && full(pushed) && paused(); i++) {
+				pushed = kaggle.push(account, key, SLUG, TITLE, script);
+			}
 		}
 		return started(cloud, laptopId, pushed);
+	}
+
+	// Removes the notebook with its sessions; Kaggle's words are logged when it will not.
+	private boolean cleared(String account, String key) {
+		KaggleClient.Result removed = kaggle.delete(account, key, SLUG);
+		if (removed == null || removed.answer() != KaggleClient.Answer.OK) {
+			LOGGER.warn("Kaggle did not remove the old notebook: " + (removed == null ? "" : removed.answer() + " " + removed.note()));
+			return false;
+		}
+		return true;
+	}
+
+	private boolean paused() {
+		try {
+			Thread.sleep(clearWaitMs);
+			return true;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return false;
+		}
 	}
 
 	// True when Kaggle refuses a start because the account already has its two graphics sessions.
@@ -679,7 +705,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			// A session that did not finish may still sit in Kaggle's queue and hold one of the account's two places: the notebook is removed with it.
 			String key = cipher.decrypt(cloud.keyEnc());
 			if (key != null) {
-				kaggle.delete(cloud.account(), key, SLUG);
+				cleared(cloud.account(), key);
 			}
 		}
 	}
