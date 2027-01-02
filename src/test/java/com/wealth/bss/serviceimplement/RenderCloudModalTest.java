@@ -108,7 +108,7 @@ class RenderCloudModalTest {
 
 	@Test
 	void aWorkerKeyTheWorkerAcceptsIsSavedLockedWithItsMoneyLimit() {
-		AiCallResultDto result = call("modalSave", Map.of("account", "meera-videos", "key", WORKER_KEY, "moneyMax", 10));
+		AiCallResultDto result = call("modal-save", Map.of("account", "meera-videos", "key", WORKER_KEY, "moneyMax", 10));
 		assertTrue(result.isOk());
 		assertEquals(RenderCloudServiceImple.NOTE_MODAL_SAVED, result.getNote());
 		verify(modal).check("meera-videos", WORKER_KEY);
@@ -118,14 +118,14 @@ class RenderCloudModalTest {
 
 	@Test
 	void theMoneyLimitNeverGoesPastTwentyFiveDollars() {
-		call("modalSave", Map.of("account", "meera-videos", "key", WORKER_KEY, "moneyMax", 500));
+		call("modal-save", Map.of("account", "meera-videos", "key", WORKER_KEY, "moneyMax", 500));
 		verify(dao).insertModal("user", "meera-videos", "locked-modal", "7k1d", RenderCloudServiceImple.MONEY_MAX, true);
 	}
 
 	@Test
 	void aKeyTheWorkerRefusesIsNotSaved() {
 		when(modal.check(anyString(), anyString())).thenReturn(new KaggleClient.Result(KaggleClient.Answer.KEY_REFUSED, ""));
-		AiCallResultDto result = call("modalSave", Map.of("account", "meera-videos", "key", WORKER_KEY));
+		AiCallResultDto result = call("modal-save", Map.of("account", "meera-videos", "key", WORKER_KEY));
 		assertFalse(result.isOk());
 		assertEquals("Modal did not accept the key.", result.getNote());
 		verify(dao, never()).insertModal(anyString(), anyString(), anyString(), anyString(), anyInt(), anyBoolean());
@@ -134,7 +134,7 @@ class RenderCloudModalTest {
 	@Test
 	void onlyOneModalAccountIsKept() {
 		savedModal(modalRow("ready", null, 25, 0, -1, -1));
-		AiCallResultDto result = call("modalSave", Map.of("account", "another-space", "key", WORKER_KEY, "id", "55555555-5555-4555-8555-555555555555"));
+		AiCallResultDto result = call("modal-save", Map.of("account", "another-space", "key", WORKER_KEY, "id", "55555555-5555-4555-8555-555555555555"));
 		assertFalse(result.isOk());
 		assertEquals(RenderCloudServiceImple.NOTE_MODAL_MOST, result.getNote());
 		verify(dao, never()).insertModal(anyString(), anyString(), anyString(), anyString(), anyInt(), anyBoolean());

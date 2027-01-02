@@ -204,7 +204,7 @@ public class RenderCloudServiceImple implements IfRenderCloudService {
 			return save(userId, data);
 		case "settings":
 			return settings(userId, data);
-		case "modalSave":
+		case "modal-save":
 			return modalSave(userId, data);
 		case "test":
 			return test(userId, data);
